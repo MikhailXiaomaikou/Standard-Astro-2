@@ -1273,7 +1273,7 @@ async def chat_message_stream(
                     len(timeout_tool_results),
                 )
                 yield f"data: {json.dumps({'type': 'status', 'message': f'AI workflow timed out after {timeout_s}s; returning a tool-grounded partial summary.'})}\n\n"
-                yield f"data: {json.dumps({'type': 'text', 'content': timeout_summary})}\n\n"
+                yield f"data: {json.dumps({'type': 'text', 'content': timeout_summary, 'validation_summary': timeout_validation_summary})}\n\n"
                 for action in _tool_results_to_actions(timeout_tool_results):
                     yield f"data: {json.dumps({'type': 'tool_result', 'tool': action.get('action'), 'result': _slim_tool_result_for_sse(action.get('tool_result')), 'tool_call_id': action.get('_tool_call_id')}, default=str)}\n\n"
             else:

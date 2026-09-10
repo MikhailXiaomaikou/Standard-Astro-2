@@ -15,12 +15,14 @@
 import { createContext, useContext, useState, useCallback, type ReactNode } from "react";
 import { accountTranslations } from "./account";
 import { chatTranslations } from "./chat";
+import { taskChannelTranslations } from "./taskChannel";
 
 export type Lang = "en" | "zh" | "fr" | "es";
 
 const translations: Record<string, Record<Lang, string>> = {
   ...accountTranslations,
   ...chatTranslations,
+  ...taskChannelTranslations,
   "tasks.stop_confirmed": { en: "The task has stopped.", zh: "已确认任务停止。", fr: "La tâche est arrêtée.", es: "La tarea se ha detenido." },
   "tasks.stop_unconfirmed": { en: "Stopping was requested; the calculation has not yet confirmed that it stopped.", zh: "已请求停止，但尚未确认计算已经结束。", fr: "Arrêt demandé, mais non encore confirmé.", es: "Parada solicitada, aún sin confirmar." },
   "tasks.current_plan": { en: "Current plan", zh: "当前计划版本", fr: "Plan actuel", es: "Plan actual" },
@@ -133,7 +135,7 @@ const translations: Record<string, Record<Lang, string>> = {
   "tasks.open_chat": { en: "Open with AI assistant", zh: "在 AI 助手中打开", fr: "Ouvrir avec l’assistant", es: "Abrir con el asistente" },
   "tasks.steps": { en: "Research steps", zh: "研究步骤", fr: "Étapes", es: "Pasos" },
   "tasks.result": { en: "Recorded result", zh: "已保存的结果", fr: "Résultat enregistré", es: "Resultado guardado" },
-  "tasks.result_scope": { en: "A saved research record with its original scientific limits. It is not publication-ready and is not automatically evidence for a new conversation turn.", zh: "这是保留原始科学限制的研究记录，不具备发表资格，也不会自动成为新一轮对话的证据。", fr: "Comparaison historique sourcée, non prête pour publication et non automatiquement réutilisable comme preuve.", es: "Comparación histórica con fuentes; no está lista para publicación ni es evidencia automática en otro turno." },
+  "tasks.result_scope": { en: "A saved research record with its original scientific limits. Publication and review status are shown separately; it is not automatically evidence for a new conversation turn.", zh: "这是保留原始科学限制的研究记录。发表与审查状态分别列示；它不会自动成为新一轮对话的证据。", fr: "Dossier conservant ses limites scientifiques. Publication et révision sont indiquées séparément ; il ne constitue pas automatiquement une preuve pour un nouveau tour.", es: "Registro con sus límites científicos. Publicación y revisión se muestran por separado; no constituye evidencia automática para un nuevo turno." },
   "tasks.download": { en: "Download record", zh: "下载记录", fr: "Télécharger", es: "Descargar" },
   "tasks.raw_result": { en: "Inspect result and source records", zh: "查看结果和来源记录", fr: "Examiner résultats et sources", es: "Examinar resultado y fuentes" },
   "tasks.history": { en: "Task history", zh: "任务历史", fr: "Historique", es: "Historial" },

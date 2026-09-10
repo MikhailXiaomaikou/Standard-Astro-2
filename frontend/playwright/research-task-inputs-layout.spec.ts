@@ -4,7 +4,7 @@ const taskId = "00000000-0000-4000-8000-000000000303";
 const task = {
   id: taskId, title: "Published H₀ anchor comparison", goal: "Compare the published anchors with their scientific limitations",
   workflow: "h0_anchor_comparison", status: "completed", version: 4, current_plan_version: 1,
-  scientific_status: "partial", publication_ready: false, can_start: false, can_cancel: false, can_retry: false,
+  scientific_status: "partial", publication_ready: false, text_release: "released", can_start: false, can_cancel: false, can_retry: false,
   stop_confirmed: false, error: null, executions: [], created_at: "2026-09-10T00:00:00Z", updated_at: "2026-09-10T00:01:00Z",
   plans: [{ version: 1, inputs: { baseline_cosmology: "planck18", target_cosmology: "riess22_shoes" }, inputs_hash: "anchor-inputs", created_at: "2026-09-10T00:00:00Z" }],
   steps: [{ id: "anchor-step", plan_version: 1, key: "compare_anchors", tool_name: "compare_luminosity_distances", status: "completed", inputs: {}, result_job_id: "anchor-job", error: null }],
@@ -33,7 +33,7 @@ async function mockResearchAccount(page: Page, language: "zh" | "en" = "zh") {
     };
     if (path === `/api/research/tasks/${taskId}/result`) value = {
       task_id: taskId, plan_version: 1, job_id: "anchor-job", read_only: true, new_turn_claim_trust: false,
-      scientific_status: "partial", publication_ready: false,
+      scientific_status: "partial", publication_ready: false, text_release: "released",
       result: { anchor_comparison: { baseline_H0_km_s_Mpc: 67.36, baseline_H0_err: .54, target_H0_km_s_Mpc: 73.04, target_H0_err: 1.04 } },
     };
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(value) });

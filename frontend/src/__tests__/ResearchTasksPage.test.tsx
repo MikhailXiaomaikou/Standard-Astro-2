@@ -60,15 +60,24 @@ describe("persistent research workbench", () => {
     expect(first.idempotency_key).toBe(second.idempotency_key);
     expect(second).toMatchObject({ workflow: "desi_dr2_bao_lcdm", inputs: { dataset: "desi_dr2_bao", model: "lcdm", n_samples: 4000 } });
   });
-  it("submits the largest supported seed unchanged when creating a research task", async () => {
-    render(app("/tasks"));
-    fireEvent.change(await screen.findByLabelText("tasks.name"), { target: { value: "Maximum seed study" } });
-    fireEvent.change(screen.getByLabelText("tasks.goal"), { target: { value: "Explore the fixed DR2 BAO workflow" } });
-    const seed = screen.getByRole("spinbutton", { name: "tasks.seed" });
-    fireEvent.change(seed, { target: { value: "4294967295" } });
-    expect(seed).toBeValid();
-    fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
-    await waitFor(() => expect(mock.create).toHaveBeenCalledWith(expect.objectContaining({ inputs: expect.objectContaining({ random_seed: 4294967295 }) })));
+  it("allows clearing and re-entering the largest supported seed without submitting an empty value", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      render(app("/tasks"));
+      fireEvent.change(await screen.findByLabelText("tasks.name"), { target: { value: "Maximum seed study" } });
+      fireEvent.change(screen.getByLabelText("tasks.goal"), { target: { value: "Explore the fixed DR2 BAO workflow" } });
+      const seed = screen.getByRole("spinbutton", { name: "tasks.seed" });
+      fireEvent.change(seed, { target: { value: "" } });
+      expect(seed).toHaveValue(null);
+      expect(seed).toBeInvalid();
+      fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+      expect(mock.create).not.toHaveBeenCalled();
+      fireEvent.change(seed, { target: { value: "4294967295" } });
+      expect(seed).toBeValid();
+      fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+      await waitFor(() => expect(mock.create).toHaveBeenCalledWith(expect.objectContaining({ inputs: expect.objectContaining({ random_seed: 4294967295 }) })));
+      expect(errors).not.toHaveBeenCalled();
+    } finally { errors.mockRestore(); }
   });
   it("preserves the largest supported seed in a new immutable plan", async () => {
     const inputs = { dataset: "desi_dr2_bao" as const, model: "lcdm" as const, n_samples: 4000 as const, random_seed: 1234 };
@@ -109,16 +118,14 @@ describe("persistent research workbench", () => {
     expect(screen.queryByText("tasks.stop_confirmed")).not.toBeInTheDocument();
   });
   it.each([409, 410, 503])("withdraws cached report after a failed %s result read and revalidates recovery", async (status) => {
-    const output = { task_id: "task-a", plan_version: 1, job_id: "job-a", read_only: true, new_turn_claim_trust: false, publication_ready: false, scientific_status: "partial", result: { markdown: "# Cached verified report" } };
+    const output = { task_id: "task-a", plan_version: 1, job_id: "job-a", read_only: true, new_turn_claim_trust: false, text_release: "released", publication_ready: false, scientific_status: "partial", result: { markdown: "# Cached verified report" } };
     mock.get.mockResolvedValue(task({ status: "completed", can_start: false }));
     mock.result.mockResolvedValue(output);
-    const view = render(app());
+    render(app());
     expect(await screen.findByRole("button", { name: "tasks.download_report" })).toBeInTheDocument();
     mock.result.mockRejectedValue({ response: { status, data: { detail: "Result evidence unavailable" } } });
-    // Changing language triggers the same authoritative reload as Refresh.
-    mock.translate = (key: string) => key;
-    view.rerender(app());
-    expect(await screen.findByRole("alert")).toHaveTextContent("tasks.error");
+    fireEvent.click(screen.getByRole("button", { name: "tasks.refresh" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(status === 410 ? "tasks.channel.unavailable" : "tasks.error");
     expect(screen.queryByRole("button", { name: "tasks.download_report" })).not.toBeInTheDocument();
     expect(screen.queryByText("Cached verified report")).not.toBeInTheDocument();
     mock.result.mockResolvedValue(output);
@@ -127,12 +134,11 @@ describe("persistent research workbench", () => {
     expect(mock.result).toHaveBeenCalledTimes(3);
   });
   it.each([401, 403, 404])("clears cached private detail when an authoritative read returns %s", async (status) => {
-    const view = render(app());
+    render(app());
     expect(await screen.findByText("Compare published anchors")).toBeInTheDocument();
     mock.get.mockRejectedValue({ response: { status } });
-    mock.translate = (key: string) => key;
-    view.rerender(app());
-    expect(await screen.findByRole("alert")).toHaveTextContent("tasks.error");
+    fireEvent.click(screen.getByRole("button", { name: "tasks.refresh" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("tasks.channel.unavailable");
     expect(screen.queryByText("Compare published anchors")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "tasks.start" })).not.toBeInTheDocument();
     expect(screen.queryByText("task.created")).not.toBeInTheDocument();
@@ -224,13 +230,44 @@ describe("persistent research workbench", () => {
     expect(screen.getByRole("button", { name: "tasks.start" })).toBeEnabled();
   });
   it("renders real numeric fields and keeps unsupported publication status visible", () => {
-    render(<TaskResultView result={{ task_id: "t", plan_version: 1, job_id: "j", read_only: true, new_turn_claim_trust: false, publication_ready: false, scientific_status: "partial", result: { anchor_comparison: { baseline_H0_km_s_Mpc: 67.36, baseline_H0_err: .54, target_H0_km_s_Mpc: 73.04, target_H0_err: 1.04 } } }} />);
+    render(<TaskResultView result={{ task_id: "t", plan_version: 1, job_id: "j", read_only: true, new_turn_claim_trust: false, text_release: "released", publication_ready: false, scientific_status: "partial", result: { anchor_comparison: { baseline_H0_km_s_Mpc: 67.36, baseline_H0_err: .54, target_H0_km_s_Mpc: 73.04, target_H0_err: 1.04 } } }} />);
     expect(screen.getByText("67.36")).toBeInTheDocument(); expect(screen.getByText("73.04")).toBeInTheDocument();
     expect(screen.getByText("tasks.result_scope")).toBeInTheDocument(); expect(screen.getByText("tasks.anchor_caveat")).toBeInTheDocument();
   });
   it("renders report as escaped Markdown and uses actual 94-percent interval fields", () => {
-    render(<TaskResultView result={{ task_id: "t", plan_version: 1, job_id: "j", read_only: true, new_turn_claim_trust: false, publication_ready: false, scientific_status: "partial", result: { markdown: "# Exploratory report\n<script>alert(1)</script>" }, step_results: [{ step_id: "s", key: "run_likelihood", job_id: "c", tool_name: "run_cosmology_likelihood_chain", result: { chain_tier: "exploratory", posterior_summary: { omegam: { median: .3, hdi_low_94: .2, hdi_high_94: .4 } } } }] }} />);
+    render(<TaskResultView result={{ task_id: "t", plan_version: 1, job_id: "j", read_only: true, new_turn_claim_trust: false, text_release: "released", publication_ready: false, scientific_status: "partial", result: { markdown: "# Exploratory report\n<script>alert(1)</script>" }, step_results: [{ step_id: "s", key: "run_likelihood", job_id: "c", tool_name: "run_cosmology_likelihood_chain", result: { chain_tier: "exploratory", posterior_summary: { omegam: { median: .3, hdi_low_94: .2, hdi_high_94: .4 } } } }] }} />);
     expect(screen.getByText("0.2 – 0.4")).toBeInTheDocument(); expect(document.querySelector("script")).toBeNull();
     expect(screen.getByRole("button", { name: "tasks.download_report" })).toBeInTheDocument();
+  });
+  it.each([false, true])("keeps matrix diagnostics separate from independently supported results when a cell readiness flag is %s", (cellReady) => {
+    const cell = { label: "BAO only", model: "lcdm", dataset_keys: ["desi_dr2_bao"], execution_level: "executed_not_ready", runnable: false,
+      publication_ready: cellReady, config_hash: "matrix-config", warnings: ["Original cell restriction"], result: { publication_ready: cellReady,
+        chain_tier: "exploratory", posterior_summary: { omegam: { median: .3, hdi_low_94: .2, hdi_high_94: .4 } },
+        publication_gate: { eligible: false, reasons: ["fewer_than_four_independent_chains"] } } };
+    render(<TaskResultView result={{ task_id: "matrix-task", plan_version: 1, job_id: "matrix-report", read_only: true, new_turn_claim_trust: false,
+      text_release: "released", publication_ready: false, scientific_status: "exploratory", result: { markdown: "Original restricted matrix report" },
+      step_results: [{ step_id: "matrix-step", key: "run_matrix", tool_name: "run_research_matrix", job_id: "matrix-job", result: {
+        analysis_status: "partial", __tool_status__: "PARTIAL", claim_scope: "research_matrix_diagnostic", publication_ready: false, __do_not_claim__: true,
+        do_not_claim_reasons: ["The aggregate is diagnostic only"], matrix: [cell], failure_categories: ["hallucination"] } }] }} />);
+    expect(screen.getByRole("table", { name: "tasks.matrix.title" })).toHaveTextContent("desi_dr2_bao");
+    expect(screen.getByText("executed not ready")).toBeInTheDocument();
+    expect(screen.getByText("tasks.matrix.scope")).toBeVisible();
+    expect(screen.queryByText("tasks.posterior")).not.toBeInTheDocument();
+    expect(screen.queryByText("tasks.chain_tier")).not.toBeInTheDocument();
+    expect(screen.queryByText("hallucination")).not.toBeInTheDocument();
+    expect(screen.getByText("0.2 – 0.4")).not.toBeVisible();
+    fireEvent.click(screen.getByText("BAO only · tasks.matrix.inspect"));
+    expect(screen.getByText("0.2 – 0.4")).toBeVisible();
+    expect(screen.getByText("Original cell restriction")).toBeVisible();
+    expect(screen.getByRole("table", { name: "tasks.matrix.posterior" })).toBeVisible();
+  });
+  it("does not expose a matrix or its nested numbers before server text release", () => {
+    render(<TaskResultView result={{ task_id: "matrix-task", plan_version: 1, job_id: "matrix-report", read_only: true, new_turn_claim_trust: false,
+      text_release: "withheld", publication_ready: false, scientific_status: "unverified", result: {}, step_results: [{ step_id: "matrix-step",
+        key: "run_matrix", tool_name: "run_research_matrix", job_id: "matrix-job", result: { matrix: [{ label: "UNRELEASED MATRIX CELL",
+          result: { posterior_summary: { H0: { median: 71.234 } } } }] } }] }} />);
+    expect(screen.getByText("tasks.channel.withheld")).toBeInTheDocument();
+    expect(screen.queryByText(/UNRELEASED MATRIX CELL|71.234/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "tasks.download" })).not.toBeInTheDocument();
   });
 });

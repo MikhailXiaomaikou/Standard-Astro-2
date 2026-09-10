@@ -243,6 +243,7 @@ export interface RuntimeConfig {
   claim_audit_execution_mode?: "inline" | "celery" | "https_worker";
   research_workspace_enabled?: boolean;
   research_tasks_enabled?: boolean;
+  research_tasks_union3_enabled?: boolean;
   arxiv_reader_enabled?: boolean;
   union3_reproduction_enabled?: boolean;
   evidence_pack_v2_enabled?: boolean;

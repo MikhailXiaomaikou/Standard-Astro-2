@@ -64,7 +64,8 @@ async def queued(factory, owner):
 
 async def success(_claim):
     if _claim.get("tool_name") == "plan_research_program":
-        return {"success": True, "research_plan": {"candidate_dataset_keys": ["desi_dr2_bao"], "model_families": ["lcdm"]}}
+        from app.services.research_program import plan_research_program
+        return plan_research_program(question=_claim["args"]["question"])
     return {"success": True, "__tool_status__": "PARTIAL", "publication_ready": False,
             "comparison_scope": "published_h0_anchors_only", "value": 67.4}
 
@@ -438,7 +439,7 @@ async def test_multistep_retry_reuses_only_verified_same_plan_predecessors(task_
         calls.append(claim["tool_name"])
         if claim["tool_name"] == "build_evidence_graph":
             assert len(claim["args"]["_turn_tool_results"]) == 3
-            assert claim["args"]["_turn_tool_results"][2]["input"]["dataset_keys"] == ["desi_dr2_bao"]
+            assert claim["args"]["_turn_tool_results"][2]["input"]["research_plan"]["candidate_dataset_keys"] == ["desi_dr2_bao"]
         return await success(claim)
     for _ in range(4):
         assert await tasks.run_pending_once(factory, executor=execute) == 1
@@ -458,7 +459,7 @@ async def test_tampered_predecessor_cannot_feed_evidence_graph(task_store):
     for _ in range(3):
         await tasks.run_pending_once(factory, executor=success)
     async with factory() as db:
-        row = await db.scalar(select(ResearchJob).where(ResearchJob.tool_name == "run_cosmology_likelihood_chain"))
+        row = await db.scalar(select(ResearchJob).where(ResearchJob.tool_name == "run_research_matrix"))
         row.result = {"success": True, "publication_ready": True, "H0": 999}
         await db.commit()
     async def forbidden(_claim):
@@ -500,13 +501,25 @@ async def test_plan_hash_rewrite_cannot_rebind_signed_execution(task_store):
 
 
 @pytest.mark.asyncio
-async def test_real_desi_dr2_workflow_preserves_original_gates(task_store, monkeypatch, tmp_path):
+@pytest.mark.parametrize("random_seed", [20260910, 4294967295])
+async def test_real_desi_dr2_workflow_preserves_original_gates(task_store, monkeypatch, tmp_path, random_seed):
     factory, owner, _ = task_store
     from app.config import settings
     from app.services import code_executor
     monkeypatch.setattr(settings, "local_storage_dir", str(tmp_path / "artifacts"))
     monkeypatch.setattr(code_executor, "register_user_session", lambda *_a: None)
-    task = await queued_bao(factory, owner)
+    from app.services import research_program
+    original_chain = research_program.run_likelihood_chain
+    calls = []
+    def counted_chain(**args):
+        calls.append(args)
+        return original_chain(**args)
+    monkeypatch.setattr(research_program, "run_likelihood_chain", counted_chain)
+    async with factory() as db:
+        request = bao_command()
+        request.inputs.random_seed = random_seed
+        task = await tasks.create_task(db, owner.id, request)
+        await tasks.start_task(db, owner.id, task.id, task.version)
     for _ in range(6):
         assert await tasks.run_pending_once(factory) == 1
     async with factory() as db:
@@ -514,7 +527,16 @@ async def test_real_desi_dr2_workflow_preserves_original_gates(task_store, monke
         assert row.status == "completed"
         output = await tasks.historical_result(db, owner.id, task.id)
         results = {item["key"]: item["result"] for item in output["step_results"]}
-        chain = results["run_likelihood"]
+        matrix = results["run_matrix"]
+        assert matrix["analysis_status"] == "partial"  # existing execute_tool normalization
+        assert matrix["claim_scope"] == "research_matrix_diagnostic"
+        assert matrix["publication_ready"] is False and matrix["__do_not_claim__"] is True
+        assert matrix["matrix_size"] == 1
+        cell = matrix["matrix"][0]
+        assert cell["dataset_keys"] == ["desi_dr2_bao"] and cell["model"] == "lcdm"
+        chain = cell["result"]
+        assert calls == [{"model": "lcdm", "dataset_keys": ["desi_dr2_bao"], "random_seed": random_seed,
+                          "n_samples": 4000, "allow_emcee_fallback": False}]
         assert chain["publication_ready"] is False
         assert chain["datasets_not_run"] == []
         assert chain["__tool_status__"] == "EXPLORATORY"
@@ -530,6 +552,8 @@ async def test_real_desi_dr2_workflow_preserves_original_gates(task_store, monke
         assert results["export_report"]["markdown"].startswith("# DESI DR2 BAO-only study")
         from app.services.research_program import _stable_hash
         inputs_by_tool = {item["tool_name"]: item["input"] for item in output["step_results"]}
+        assert inputs_by_tool["run_research_matrix"]["research_plan"] == results["plan_research"]["research_plan"]
+        assert "run_cosmology_likelihood_chain" not in inputs_by_tool
         graph_nodes = results["evidence_graph"]["evidence_graph"]["nodes"]
         for node in graph_nodes:
             if node["type"] == "tool_run":

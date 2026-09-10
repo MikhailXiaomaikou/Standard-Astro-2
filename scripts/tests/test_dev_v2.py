@@ -56,6 +56,25 @@ class LauncherIsolationTests(unittest.TestCase):
                 with self.assertRaises(launcher.IsolationError):
                     launcher.build_environment(False)
 
+    def test_local_redis_is_preferred_and_shared_binary_is_rejected(self):
+        binary = launcher.ROOT / ".local/bin/redis-server"
+        binary.parent.mkdir(parents=True)
+        binary.write_text("project executable")
+        binary.chmod(0o755)
+        with patch.object(launcher.shutil, "which", return_value="/system/redis-server"):
+            self.assertEqual(launcher.redis_executable(), str(binary))
+        borrowed = launcher.ROOT / "borrowed-redis"
+        os.link(binary, borrowed)
+        with self.assertRaises(launcher.IsolationError):
+            launcher.redis_executable()
+
+    def test_redis_symlink_is_not_followed(self):
+        binary = launcher.ROOT / ".local/bin/redis-server"
+        binary.parent.mkdir(parents=True)
+        binary.symlink_to("/unrelated/redis-server")
+        with self.assertRaises(launcher.IsolationError):
+            launcher.redis_executable()
+
     def test_astronomy_xdg_directories_exist_before_scientific_imports(self):
         env = launcher.build_environment(False)
         for key in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME"):

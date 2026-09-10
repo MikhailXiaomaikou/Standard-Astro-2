@@ -1,7 +1,7 @@
 import api from "./client";
 
 export type TaskStatus = "draft" | "pending" | "queued" | "running" | "completed" | "failed" | "cancel_requested" | "cancelled";
-export type TaskWorkflow = "h0_anchor_comparison" | "desi_dr2_bao_lcdm";
+export type TaskWorkflow = "h0_anchor_comparison" | "desi_dr2_bao_lcdm" | "union3_registered";
 export interface AnchorInputs {
   baseline_cosmology: string;
   target_cosmology: string;
@@ -12,7 +12,36 @@ export interface BaoInputs {
   random_seed: number;
   n_samples: 4000;
 }
-export type TaskInputs = AnchorInputs | BaoInputs;
+export interface Union3Inputs {
+  source_document_id: string;
+  candidate_id: string;
+  workflow_key: string;
+}
+export type TaskInputs = AnchorInputs | BaoInputs | Union3Inputs;
+export interface TaskScientificSummary {
+  status: string;
+  source_kind: "audit" | "tool_result" | "none";
+  source_id: string | null;
+  scientific_verdict: string | null;
+  review_status: string | null;
+  machine_support_eligible: boolean;
+  reproduction_ready: boolean;
+  publication_ready: boolean;
+  reasons: string[];
+}
+export interface TaskLinkedRecord {
+  kind: "job" | "audit" | "attempt" | "evidence_pack";
+  id: string;
+  plan_version: number | null;
+  status: string;
+  url: string | null;
+}
+export type TaskTextRelease = "pending" | "released" | "withheld";
+export interface TaskProjection {
+  scientific_summary?: TaskScientificSummary;
+  linked_records?: TaskLinkedRecord[];
+  text_release?: TaskTextRelease;
+}
 export interface TaskPlan {
   version: number;
   inputs: TaskInputs;
@@ -39,14 +68,25 @@ export interface TaskExecution {
   started_at: string;
   completed_at: string | null;
 }
-export interface ResearchTask {
+export interface ResearchTask extends TaskProjection {
   id: string;
   title: string;
   goal: string;
   status: TaskStatus;
   version: number;
   current_plan_version: number;
-  workflow: TaskWorkflow;
+  workflow: string;
+  workspace_id?: string | null;
+  chat_session_id?: string | null;
+  mode?: "execute" | "record_only";
+  execution_protocol?: string;
+  budget?: {
+    limits: { max_attempts?: number; wall_time_seconds?: number; step_timeout_seconds?: number; model_calls?: number; tokens?: number;
+      verification_max_attempts?: number; finalization_max_attempts?: number; control_timeout_seconds?: number; control_wall_time_seconds?: number };
+    usage: { attempts?: number; elapsed_seconds?: number; model_calls?: number; tokens?: number;
+      verification_attempts?: number; finalization_attempts?: number; control_elapsed_seconds?: number; primary_elapsed_seconds?: number };
+  };
+  pending_reason?: string | null;
   scientific_status: string;
   publication_ready: boolean;
   plans: TaskPlan[];
@@ -67,26 +107,27 @@ export interface TaskEvent {
   payload: Record<string, unknown>;
   created_at: string;
 }
-export interface TaskResult {
+export interface TaskResult extends TaskProjection {
   task_id: string;
   plan_version: number;
   job_id: string;
   read_only: true;
   new_turn_claim_trust: false;
-  publication_ready: false;
+  publication_ready: boolean;
   scientific_status: string;
   result: Record<string, unknown>;
   step_results?: Array<{ step_id: string; key: string; tool_name: string; job_id: string; result: Record<string, unknown> }>;
 }
 
 const base = "/api/research/tasks";
-export async function listTasks(offset = 0): Promise<{ items: ResearchTask[]; total: number }> {
-  return (await api.get(base, { params: { offset, limit: 50 } })).data;
+export async function listTasks(offset = 0, filters: { workspace_id?: string; chat_session_id?: string } = {}): Promise<{ items: ResearchTask[]; total: number }> {
+  return (await api.get(base, { params: { offset, limit: 50, ...filters } })).data;
 }
 export async function getTask(id: string): Promise<ResearchTask> {
   return (await api.get(`${base}/${encodeURIComponent(id)}`)).data;
 }
-export async function createTask(input: { title: string; goal: string; workflow: TaskWorkflow; inputs: TaskInputs; idempotency_key: string }): Promise<ResearchTask> {
+export interface TaskCreateInput { title: string; goal: string; workflow: TaskWorkflow; inputs: TaskInputs; idempotency_key: string; workspace_id?: string | null; chat_session_id?: string | null }
+export async function createTask(input: TaskCreateInput): Promise<ResearchTask> {
   return (await api.post(base, input)).data;
 }
 export async function taskCommand(id: string, command: "start" | "cancel" | "retry", version: number): Promise<ResearchTask> {

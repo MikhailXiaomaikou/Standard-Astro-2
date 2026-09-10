@@ -24,7 +24,7 @@ import {
 } from "../../api/client";
 import { useI18n } from "../../i18n";
 import { useAuth } from "../../context/AuthContext";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTracking } from "../../hooks/useTracking";
 import { useConversationProvenance } from "../../hooks/useConversationProvenance";
 import { readWorkspaceCache } from "../../utils/workspaceCache";
@@ -110,6 +110,9 @@ function NextStepsPanel({ onSend }: { onSend: (msg: string) => void }) {
 export default function ChatPage() {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const requestedTaskSessionId = new URLSearchParams(location.search).get("session");
+  const taskSessionOwnerId = user?.id;
   // PART Y Q3: depend on user?.id, not the user object — chatStorageScope
   // is a function of identity, not of the wrapping object's reference.
   // Re-computing on every user-object reference change would invalidate
@@ -119,6 +122,7 @@ export default function ChatPage() {
   const freshChatRequestedAtBoot = new URLSearchParams(window.location.search).has("fresh_chat");
   const { t } = useI18n();
   const { track } = useTracking();
+  const taskSessionLoadError = t("chat.ui.load_failed");
   const {
     hasKey,
     setHasKey,
@@ -163,6 +167,12 @@ export default function ChatPage() {
   const freshChatRequestRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentSessionScopeRef = useRef(storageScope);
+  const taskSessionScope = useRef({ active: true });
+  useEffect(() => {
+    const scope = { active: true };
+    taskSessionScope.current = scope;
+    return () => { scope.active = false; };
+  }, [storageScope, currentSessionId]);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -227,6 +237,34 @@ export default function ChatPage() {
     refreshSessions();
     return saved.id;
   }, [currentSessionId, messages, refreshSessions, user, t]);
+
+  const ensureResearchTaskSession = useCallback(async (goal: string) => {
+    if (!user) throw new Error(t("tasks.channel.sign_in"));
+    const scope = taskSessionScope.current;
+    const current = messageScope === storageScope ? messages : [];
+    const latestGoal = [...current].reverse().find((message) => message.role === "user")?.content;
+    const next: DisplayMessage[] = latestGoal === goal ? current : [...current, { id: crypto.randomUUID(), role: "user", content: goal }];
+    const saved = await saveChatSession(next.map(serializeDisplayMessage), currentSessionId || undefined);
+    if (!scope.active) throw new Error(t("tasks.channel.unavailable"));
+    setMessages(next);
+    setCurrentSessionId(saved.id);
+    refreshSessions();
+    return saved.id;
+  }, [user, t, messageScope, storageScope, messages, currentSessionId, refreshSessions]);
+
+  useEffect(() => {
+    if (!requestedTaskSessionId || !taskSessionOwnerId || authLoading) return;
+    let active = true;
+    void loadChatSession(requestedTaskSessionId).then((session) => {
+      if (!active) return;
+      const loaded = session.messages.map(deserializeDisplayMessage);
+      pythonSessionIdRef.current = crypto.randomUUID();
+      setMessages(loaded); setCurrentSessionId(session.id || requestedTaskSessionId);
+      setCurrentSessionTitle(session.title || "");
+      saveChatHistory(loaded, storageScope);
+    }).catch(() => { if (active) showToast(taskSessionLoadError, "error"); });
+    return () => { active = false; };
+  }, [requestedTaskSessionId, taskSessionOwnerId, authLoading, storageScope, showToast, taskSessionLoadError]);
 
   const {
     paperModalOpen,
@@ -1265,8 +1303,11 @@ export default function ChatPage() {
         <ChatTaskContext
           ownerId={user?.id || null}
           authLoading={authLoading}
+          chatSessionId={messageScope === storageScope ? currentSessionId : null}
+          conversationKey={pythonSessionIdRef.current}
+          ensureSession={ensureResearchTaskSession}
           latestUserMessage={messageScope === storageScope
-            ? [...messages].reverse().find((message) => message.role === "user")?.content || ""
+            ? input.trim() || [...messages].reverse().find((message) => message.role === "user")?.content || ""
             : ""}
         />
         {pageError && <div className="error-banner">{pageError}</div>}

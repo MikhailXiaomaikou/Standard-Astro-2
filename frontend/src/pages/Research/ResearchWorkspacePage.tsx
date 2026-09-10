@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   archiveResearchWorkspace,
@@ -44,6 +44,7 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import { useI18n } from "../../i18n";
 import { localizedApiError } from "../../utils/apiErrors";
+import { createTask } from "../../api/researchTasks";
 import "./ResearchWorkspace.css";
 
 type FeatureState = "loading" | "enabled" | "disabled" | "unreachable";
@@ -207,6 +208,13 @@ export default function ResearchWorkspacePage() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("overview");
   const [busy, setBusy] = useState(false);
   const [runningCandidateId, setRunningCandidateId] = useState<string | null>(null);
+  const taskCreationKeys = useRef(new Map<string, string>());
+  const taskCreationScope = useRef({ active: false });
+  useEffect(() => {
+    const scope = { active: true };
+    taskCreationScope.current = scope;
+    return () => { scope.active = false; };
+  }, [user?.id, workspaceId]);
   const [auditActionId, setAuditActionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -494,7 +502,18 @@ export default function ResearchWorkspacePage() {
     setRunningCandidateId(record.candidate.candidate_id);
     setError(null);
     setNotice(null);
+    const scope = taskCreationScope.current;
     try {
+      if (config?.research_tasks_union3_enabled) {
+        const inputs = { source_document_id: record.document.source_document_id, candidate_id: record.candidate.candidate_id, workflow_key: workflowId };
+        const signature = JSON.stringify({ workspaceId, ...inputs });
+        let idempotencyKey = taskCreationKeys.current.get(signature);
+        if (!idempotencyKey) { idempotencyKey = crypto.randomUUID(); taskCreationKeys.current.set(signature, idempotencyKey); }
+        const task = await createTask({ title: record.candidate.claim_text.slice(0, 180), goal: record.candidate.claim_text.slice(0, 4000),
+          workflow: "union3_registered", inputs, workspace_id: workspaceId, idempotency_key: idempotencyKey });
+        if (scope.active) navigate(`/tasks/${encodeURIComponent(task.id)}`);
+        return;
+      }
       const audit = await createWorkspaceClaimAudit(workspaceId, {
         source_document_id: record.document.source_document_id,
         candidate_id: record.candidate.candidate_id,
@@ -504,9 +523,9 @@ export default function ResearchWorkspacePage() {
       setActiveTab("runs");
       setNotice(t("research.run_started"));
     } catch (runError: unknown) {
-      setError(errorMessage(runError, t("research.error.start_run")));
+      if (scope.active) setError(errorMessage(runError, t("research.error.start_run")));
     } finally {
-      setRunningCandidateId(null);
+      if (scope.active) setRunningCandidateId(null);
     }
   }
 
@@ -719,6 +738,7 @@ export default function ResearchWorkspacePage() {
           <p>{workspace.description || t("research.no_description")}</p>
         </div>
         <div className="research-header-actions">
+          {config?.research_tasks_enabled && <Link className="btn-secondary" to={`/tasks?workspace=${encodeURIComponent(workspaceId || "")}`}>{t("nav.tasks")}</Link>}
           <span className={`research-badge status-${workspace.status.toLowerCase()}`}>
             {workspace.status}
           </span>
@@ -1129,7 +1149,7 @@ export default function ResearchWorkspacePage() {
                     >
                       {runningCandidateId === record.candidate.candidate_id
                         ? t("research.starting_run")
-                        : t("research.start_run")}
+                        : t(config?.research_tasks_union3_enabled ? "tasks.channel.review_task" : "research.start_run")}
                     </button>
                   </article>
                   );

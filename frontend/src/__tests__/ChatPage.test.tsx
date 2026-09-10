@@ -39,6 +39,13 @@ const authState = vi.hoisted(() => ({
   },
 }));
 
+const taskApi = vi.hoisted(() => ({ create: vi.fn(), get: vi.fn(), list: vi.fn(async () => ({ items: [], total: 0 })) }));
+vi.mock("../api/researchTasks", () => ({
+  createTask: taskApi.create, getTask: taskApi.get, listTasks: taskApi.list,
+  getTaskEvents: async () => ({ items: [], next_seq: 0 }),
+  taskError: (_error: unknown, fallback: string) => fallback,
+}));
+
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({
     user: authState.user,
@@ -178,6 +185,7 @@ describe("ChatPage", () => {
     i18nState.lang = "en";
     localStorage.clear();
     sessionStorage.clear();
+    window.history.replaceState({}, "", "/chat");
   });
 
   // ── Basic rendering ──
@@ -349,7 +357,7 @@ describe("ChatPage", () => {
       { id: "b-user", role: "user", content: "Owner B separate research goal" },
     ]));
     const view = renderChatPage();
-    const goal = () => new URL(screen.getByRole("link", { name: /Create a research plan/ }).getAttribute("href")!, "https://example.invalid").searchParams.get("goal");
+    const goal = () => new URL(screen.getByRole("link", { name: "tasks.channel.create_page →" }).getAttribute("href")!, "https://example.invalid").searchParams.get("goal");
     await waitFor(() => expect(goal()).toBe("Owner A private research goal"));
     authState.user = { ...authState.user!, id: "task-owner-b" };
     view.rerender(<BrowserRouter><ChatPage /></BrowserRouter>);
@@ -357,7 +365,31 @@ describe("ChatPage", () => {
     expect(sendChatMessage).not.toHaveBeenCalled();
     authState.user = null;
     view.rerender(<BrowserRouter><ChatPage /></BrowserRouter>);
-    expect(screen.queryByRole("link", { name: /Create a research plan/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "tasks.channel.create_page →" })).not.toBeInTheDocument();
+  });
+
+  it("saves a reviewed chat draft as a persistent task without an AI key", async () => {
+    authState.user = { id: "task-owner", username: "owner", email: "owner@example.com", subscription_tier: "solo",
+      stripe_customer_id: null, display_name: null, avatar_url: null, google_linked: false };
+    vi.mocked(getStoredApiKeys).mockReturnValue({});
+    vi.mocked(getAIBackendStatus).mockResolvedValue({ configured_backends: [], needs_setup: true });
+    vi.mocked(saveChatSession).mockResolvedValue({ id: "task-session" });
+    const savedTask = { id: "persisted-task", title: "Reviewed draft", goal: "Compare the registered anchors", workflow: "h0_anchor_comparison",
+      status: "draft", version: 1, current_plan_version: 1, scientific_status: "unverified", publication_ready: false,
+      text_release: "pending", can_start: true, can_cancel: false, can_retry: false, stop_confirmed: false, error: null,
+      created_at: "2026-09-10T00:00:00Z", updated_at: "2026-09-10T00:00:00Z", plans: [], steps: [], executions: [] };
+    taskApi.create.mockResolvedValue(savedTask); taskApi.get.mockResolvedValue(savedTask);
+    renderChatPage();
+    await screen.findByText("AI backend not configured.");
+    fireEvent.change(screen.getByRole("textbox", { name: "Message input" }), { target: { value: savedTask.goal } });
+    fireEvent.click(screen.getByRole("button", { name: "tasks.channel.create_here" }));
+    fireEvent.change(screen.getByLabelText("tasks.name"), { target: { value: "Reviewed draft" } });
+    fireEvent.change(screen.getByLabelText("tasks.workflow"), { target: { value: "h0_anchor_comparison" } });
+    fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+    expect(await screen.findByRole("button", { name: "tasks.start" })).toBeInTheDocument();
+    expect(saveChatSession).toHaveBeenCalledWith([expect.objectContaining({ role: "user", content: savedTask.goal })], undefined);
+    expect(taskApi.create).toHaveBeenCalledWith(expect.objectContaining({ chat_session_id: "task-session", goal: savedTask.goal, workflow: "h0_anchor_comparison" }));
+    expect(sendChatMessage).not.toHaveBeenCalled();
   });
 
   it.each([true, false])("restores a pending reply after refresh (validation metadata: %s)", async (hasMetadata) => {

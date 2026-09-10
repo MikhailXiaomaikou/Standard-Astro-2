@@ -206,7 +206,7 @@ function NavBar() {
 
       {/* Row 2 — issue meta + language chips + theme + user controls */}
       <div className="journal-issue-meta">
-        <span className="journal-issue-line">Standard Astro 2.0 · Alpha 1</span>
+        <span className="journal-issue-line">Standard Astro 2.0 · Alpha 2</span>
         <div className="journal-issue-right">
           <LangSwitch />
           <button

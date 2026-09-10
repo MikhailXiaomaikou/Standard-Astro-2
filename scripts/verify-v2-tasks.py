@@ -86,7 +86,11 @@ async def verify(*, restart=False):
         report["checks"].append("stale command and active-plan edit rejection")
         task = await completed(client, task_id, owner)
         result = await checked(client, "GET", path + "/result", headers=owner)
-        chain = next(item["result"] for item in result["step_results"] if item["key"] == "run_likelihood")
+        matrix = next(item["result"] for item in result["step_results"] if item["key"] == "run_matrix")
+        assert matrix["matrix_size"] == 1 and matrix["publication_ready"] is False and matrix["__do_not_claim__"] is True
+        cell = matrix["matrix"][0]
+        assert cell["dataset_keys"] == ["desi_dr2_bao"] and cell["model"] == "lcdm"
+        chain = cell["result"]
         assert len(result["step_results"]) == 6 and result["result"]["markdown"]
         assert chain["datasets_not_run"] == [] and chain["publication_ready"] is False
         assert result["publication_ready"] is False and result["new_turn_claim_trust"] is False

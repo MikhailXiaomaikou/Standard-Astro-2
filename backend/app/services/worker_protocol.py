@@ -547,6 +547,9 @@ async def lease_next_task(
     workflow_binding: dict[str, Any] | None = None
     workflow_key = ""
     for candidate in queued_jobs:
+        from app.services.research_tasks.budgets import job_protocol_is_supported
+        if not await job_protocol_is_supported(db, candidate):
+            continue
         required_protocol = str(
             (candidate.capability_requirements or {}).get("protocol_version")
             or (candidate.args or {}).get("worker_protocol_version")
@@ -700,6 +703,12 @@ async def lease_next_task(
             audit.completed_at = leased_at
         await db.commit()
         return None
+
+    if audit is not None:
+        from app.services.research_tasks.budgets import worker_admission
+        if not await worker_admission(db, audit, job):
+            await db.commit()
+            return None
 
     attempt_id = uuid.uuid4()
     lease_id = secrets.token_hex(32)

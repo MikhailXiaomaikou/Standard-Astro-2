@@ -20,14 +20,17 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models.research_records import ResearchJob
-from app.models.schemas import User
+from app.models.schemas import ChatSession, User
+from app.models.workspace_records import ResearchWorkspace
 from app.models.task_records import (
     ResearchTask, ResearchTaskEvent, ResearchTaskExecutionRef, ResearchTaskPlan,
     ResearchTaskStep,
 )
 from app.services.research_tasks.contracts import PlanCreate, TaskCreate
 from app.services.research_tasks.workflows import WORKFLOWS, execution_input, normalize_inputs, runtime_manifest, step_definitions
+from app.services.research_tasks.budgets import PROTOCOL, SUPPORTED_EXECUTION_PROTOCOLS, charge_elapsed, control_retry_available, empty_usage, exhausted, initial_budget
 
 logger = logging.getLogger(__name__)
 ACTIVE = {"queued", "running", "cancel_requested"}
@@ -39,6 +42,30 @@ class TaskError(Exception):
         self.status_code = status_code
         self.message = message
         super().__init__(message)
+
+
+def _require_intake(*, execution=False, workflow=None):
+    if not settings.research_tasks_intake_enabled:
+        raise TaskError(503, "Task intake is stopped; existing executions are draining")
+    if not settings.research_tasks_record_enabled:
+        raise TaskError(503, "Task recording is disabled")
+    if execution and not settings.research_tasks_execution_enabled:
+        raise TaskError(503, "Task execution takeover is disabled")
+    if execution and workflow == "union3_registered" and not settings.research_tasks_union3_enabled:
+        raise TaskError(503, "Registered Union3 task execution is disabled")
+
+
+def _require_protocol(task):
+    if task.mode != "execute":
+        raise TaskError(409, "Historical record-only tasks cannot execute commands")
+    if task.execution_protocol not in SUPPORTED_EXECUTION_PROTOCOLS:
+        raise TaskError(409, "execution_protocol_unavailable: use its matching coordinator or create a new plan")
+
+
+def _require_executable(task):
+    _require_protocol(task)
+    if exhausted(task):
+        raise TaskError(409, "Task cumulative execution budget is exhausted")
 
 
 def now() -> datetime:
@@ -61,7 +88,28 @@ async def owned_task(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid.UUID) 
     row = await db.scalar(select(ResearchTask).where(ResearchTask.id == task_id, ResearchTask.user_id == owner_id))
     if row is None:
         raise TaskError(404, "Research task not found")
+    await _validate_context(db, row)
     return row
+
+
+async def _validate_context(db, task):
+    if task.workspace_id:
+        workspace = await db.get(ResearchWorkspace, task.workspace_id)
+        if workspace is None or workspace.user_id != task.user_id:
+            raise TaskError(409, "Task workspace ownership is invalid")
+    if task.chat_session_id:
+        session = await db.get(ChatSession, task.chat_session_id)
+        if session is None or session.user_id != task.user_id:
+            raise TaskError(409, "Task chat session ownership is invalid")
+        if session.workspace_id and session.workspace_id != task.workspace_id:
+            raise TaskError(409, "Task chat and workspace binding changed")
+
+
+async def has_unconfirmed_execution(db, task):
+    if (task.budget_usage or {}).get("control_time_unconfirmed"):
+        return True
+    return bool(await db.scalar(select(ResearchTaskExecutionRef.id).join(ResearchTaskStep)
+        .where(ResearchTaskStep.task_id == task.id, ResearchTaskExecutionRef.disposition.in_({"interrupted", "expired"})).limit(1)))
 
 
 async def _transition(db: AsyncSession, task: ResearchTask, expected_version: int, kind: str, *, payload: dict | None = None, guards: tuple = (), **values) -> None:
@@ -104,7 +152,11 @@ async def _add_plan(db: AsyncSession, task: ResearchTask, inputs: dict, version:
         manifest = runtime_manifest(task.workflow)
     except OSError as exc:
         raise TaskError(409, "Workflow source or bundled scientific data is unavailable") from exc
-    db.add(ResearchTaskPlan(task_id=task.id, version=version, inputs=inputs,
+    if task.workflow == "union3_registered":
+        from app.services.research_tasks.formal import registry_binding, source_binding
+        manifest["source_binding"] = await source_binding(db, task, inputs)
+        manifest["registered_binding"] = registry_binding(inputs)
+    db.add(ResearchTaskPlan(task_id=task.id, version=version, parent_version=version - 1 if version > 1 else None, inputs=inputs,
                            inputs_hash=_plan_hash(task, version, inputs, manifest, definitions),
                            runtime_manifest=manifest, steps=definitions, created_at=now()))
     await db.flush()
@@ -116,21 +168,36 @@ async def _add_plan(db: AsyncSession, task: ResearchTask, inputs: dict, version:
 async def create_task(db: AsyncSession, owner_id: uuid.UUID, command: TaskCreate) -> ResearchTask:
     if not await _lock_active_owner(db, owner_id):
         raise TaskError(403, "Account is not active")
-    request_hash = digest(command.model_dump(exclude={"idempotency_key"}))
+    request_hash = digest(command.model_dump(mode="json", exclude={"idempotency_key"}, exclude_none=True))
     existing = await db.scalar(select(ResearchTask).where(ResearchTask.user_id == owner_id, ResearchTask.idempotency_key == command.idempotency_key))
     if existing:
         if existing.request_hash != request_hash:
             raise TaskError(409, "Idempotency key was already used for different task inputs")
         return existing
+    _require_intake()
+    if command.workspace_id is not None:
+        workspace = await db.get(ResearchWorkspace, command.workspace_id)
+        if workspace is None or workspace.user_id != owner_id or workspace.status != "ACTIVE":
+            raise TaskError(404, "Active workspace not found")
+    if command.chat_session_id is not None:
+        session = await db.get(ChatSession, command.chat_session_id)
+        if session is None or session.user_id != owner_id:
+            raise TaskError(404, "Chat session not found")
+        if session.workspace_id is not None and session.workspace_id != command.workspace_id:
+            raise TaskError(409, "Chat and task workspaces do not match")
     stamp = now()
     task = ResearchTask(id=uuid.uuid4(), user_id=owner_id, title=command.title, goal=command.goal,
                         workflow=command.workflow, status="draft", version=1, current_plan_version=1,
                         idempotency_key=command.idempotency_key, request_hash=request_hash, event_seq=1,
+                        workspace_id=command.workspace_id, chat_session_id=command.chat_session_id,
+                        mode="execute", execution_protocol=PROTOCOL,
+                        budget_limits=initial_budget(command.workflow, len(step_definitions(command.workflow, command.inputs.model_dump(mode="json")))),
+                        budget_usage=empty_usage(),
                         stop_confirmed=False, created_at=stamp, updated_at=stamp)
     try:
         db.add(task)
         await db.flush()
-        await _add_plan(db, task, command.inputs.model_dump(), 1)
+        await _add_plan(db, task, command.inputs.model_dump(mode="json"), 1)
         db.add(ResearchTaskEvent(task_id=task.id, seq=1, state_version=1, kind="task.created",
                                 payload={"status": "draft", "plan_version": 1}, created_at=stamp))
         await db.commit()
@@ -169,7 +236,12 @@ async def _validate_plan(db: AsyncSession, task: ResearchTask, step: ResearchTas
                                     "dependencies": step.dependencies, "position": step.position}
                  and step.inputs_hash == digest(step.inputs))
         if valid and for_execution:
-            valid = plan.steps == step_definitions(task.workflow, plan.inputs, title=task.title) and plan.runtime_manifest == runtime_manifest(task.workflow)
+            expected_manifest = runtime_manifest(task.workflow)
+            if task.workflow == "union3_registered":
+                from app.services.research_tasks.formal import registry_binding, source_binding
+                expected_manifest["source_binding"] = await source_binding(db, task, plan.inputs)
+                expected_manifest["registered_binding"] = registry_binding(plan.inputs)
+            valid = plan.steps == step_definitions(task.workflow, plan.inputs, title=task.title) and plan.runtime_manifest == expected_manifest
         if valid:
             valid = plan.steps == [{"key": item.key, "tool_name": item.tool_name, "inputs": item.inputs,
                                     "dependencies": item.dependencies, "position": item.position} for item in plan_steps]
@@ -183,13 +255,20 @@ async def add_plan(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid.UUID, co
     if not await _lock_active_owner(db, owner_id):
         raise TaskError(403, "Account is not active")
     task = await owned_task(db, owner_id, task_id)
+    _require_intake()
+    if task.mode != "execute":
+        raise TaskError(409, "Historical record-only tasks cannot create executable plans")
     if task.status in ACTIVE:
         raise TaskError(409, "Finish or cancel the active plan before creating a new plan version")
     version = task.current_plan_version + 1
     await _transition(db, task, command.expected_version, "plan.created", payload={"plan_version": version},
                       status="draft", current_plan_version=version, error=None, cancel_requested_at=None,
-                      stop_confirmed=False, lease_token=None, lease_expires_at=None)
-    await _add_plan(db, task, command.inputs.model_dump(), version)
+                      stop_confirmed=False, lease_token=None, lease_expires_at=None, execution_protocol=PROTOCOL, pending_reason=None)
+    await _add_plan(db, task, command.inputs.model_dump(mode="json"), version)
+    if not task.budget_limits:
+        task.budget_limits = initial_budget(task.workflow, len(step_definitions(task.workflow, command.inputs.model_dump(mode="json"))))
+        prior_count = await db.scalar(select(func.count()).select_from(ResearchTaskExecutionRef).join(ResearchTaskStep).where(ResearchTaskStep.task_id == task.id))
+        task.budget_usage = {**empty_usage(), "attempts": int(prior_count or 0)}
     await db.commit()
     return task
 
@@ -198,6 +277,8 @@ async def start_task(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid.UUID, 
     if not await _lock_active_owner(db, owner_id):
         raise TaskError(403, "Account is not active")
     task = await owned_task(db, owner_id, task_id)
+    _require_intake(execution=True, workflow=task.workflow)
+    _require_executable(task)
     if task.status != "draft":
         raise TaskError(409, "Only a draft plan can be started")
     step = await _current_step(db, task)
@@ -211,15 +292,26 @@ async def cancel_task(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid.UUID,
     if not await _lock_active_owner(db, owner_id):
         raise TaskError(403, "Account is not active")
     task = await owned_task(db, owner_id, task_id)
-    if task.status not in {"draft", "queued", "running"}:
+    _require_protocol(task)
+    if task.mode != "execute" or task.status not in {"draft", "queued", "running", "waiting_for_input"}:
         raise TaskError(409, "Task cannot be cancelled in its current state")
     running = task.status == "running"
+    physical_stop = not running
+    if task.workflow == "union3_registered":
+        from app.services.research_tasks.formal import request_cancel
+        running, physical_stop = await request_cancel(db, task)
+        if task.lease_token:
+            running, physical_stop = True, False
+    if await has_unconfirmed_execution(db, task):
+        physical_stop = False
     await _transition(db, task, expected_version, "task.cancel_requested" if running else "task.cancelled",
                       status="cancel_requested" if running else "cancelled", cancel_requested_at=now(),
-                      stop_confirmed=not running)
+                      stop_confirmed=physical_stop)
     if not running:
-        step = await _current_step(db, task)
-        step.status = "cancelled"
+        step = await db.scalar(select(ResearchTaskStep).where(ResearchTaskStep.task_id == task.id,
+            ResearchTaskStep.plan_version == task.current_plan_version, ResearchTaskStep.status != "completed").order_by(ResearchTaskStep.position).limit(1))
+        if step:
+            step.status = "cancelled"
     await db.commit()
     return task
 
@@ -228,24 +320,52 @@ async def retry_task(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid.UUID, 
     if not await _lock_active_owner(db, owner_id):
         raise TaskError(403, "Account is not active")
     task = await owned_task(db, owner_id, task_id)
-    if task.status not in {"failed", "cancelled"}:
+    _require_intake(execution=True, workflow=task.workflow)
+    _require_protocol(task)
+    if task.pending_reason in {"control_interrupted", "control_finalization_withheld"} and not control_retry_available(task):
+        raise TaskError(409, "Task cumulative control execution budget is exhausted")
+    if not control_retry_available(task):
+        _require_executable(task)
+    if task.status not in {"failed", "cancelled"} and not (task.status == "completed" and control_retry_available(task)):
         raise TaskError(409, "Only failed or cancelled tasks can be retried")
     step = await _current_step(db, task)
     await _validate_plan(db, task, step)
+    if task.workflow == "union3_registered":
+        from app.services.research_tasks.formal import retry
+        await retry(db, task)
     await _transition(db, task, expected_version, "task.retry_queued", status="queued", error=None,
-                      cancel_requested_at=None, stop_confirmed=False, lease_token=None, lease_expires_at=None)
+                      cancel_requested_at=None, stop_confirmed=False, lease_token=None, lease_expires_at=None, pending_reason=None)
     step.status, step.error, step.result_job_id = "pending", None, None
     await db.commit()
     return task
 
 
 async def serialize_task(db: AsyncSession, task: ResearchTask, *, detailed: bool = True) -> dict:
+    await _validate_context(db, task)
+    from app.services.research_tasks.projection import project_task
+    projection, records = await project_task(db, task, task.current_plan_version)
+    executable = (task.mode == "execute" and task.execution_protocol in SUPPORTED_EXECUTION_PROTOCOLS
+                  and settings.research_tasks_execution_enabled and settings.research_tasks_intake_enabled
+                  and (not exhausted(task) or control_retry_available(task)) and (task.workflow != "union3_registered" or settings.research_tasks_union3_enabled))
+    can_retry = task.status in {"failed", "cancelled"}
+    if task.workflow == "union3_registered" and records["audit"]:
+        can_retry = records["audit"][-1].lifecycle_status == "FAILED_RETRYABLE" or control_retry_available(task)
+    pending = task.pending_reason
+    if task.status == "draft" and task.workflow == "union3_registered" and not settings.research_tasks_union3_enabled:
+        pending = "union3_execution_disabled"
+    if task.mode == "execute" and task.execution_protocol not in SUPPORTED_EXECUTION_PROTOCOLS and task.status not in {"completed", "cancelled", "failed"}:
+        pending = "execution_protocol_unavailable"
     result = {"id": str(task.id), "title": task.title, "goal": task.goal, "workflow": task.workflow,
-              "status": task.status, "version": task.version, "current_plan_version": task.current_plan_version,
-              "scientific_status": "partial" if task.status == "completed" else "failed" if task.status == "failed" else "unverified",
-              "publication_ready": False, "can_start": task.status == "draft",
-              "can_cancel": task.status in {"draft", "queued", "running"},
-              "can_retry": task.status in {"failed", "cancelled"}, "stop_confirmed": task.stop_confirmed,
+              "status": projection.pop("projected_status"), "version": task.version, "current_plan_version": task.current_plan_version,
+              **projection, "can_start": executable and task.status == "draft",
+              "can_cancel": task.mode == "execute" and task.execution_protocol in SUPPORTED_EXECUTION_PROTOCOLS and task.status in {"draft", "queued", "running", "waiting_for_input"},
+              "can_retry": executable and can_retry, "stop_confirmed": task.stop_confirmed,
+              "workspace_id": str(task.workspace_id) if task.workspace_id else None,
+              "chat_session_id": str(task.chat_session_id) if task.chat_session_id else None,
+              "mode": task.mode, "execution_protocol": task.execution_protocol,
+              "budget": {"limits": task.budget_limits or {}, "usage": {key: value for key, value in (task.budget_usage or {}).items()
+                  if key in {"attempts", "elapsed_seconds", "model_calls", "tokens", "primary_elapsed_seconds", "control_elapsed_seconds",
+                             "verification_attempts", "finalization_attempts", "control_time_unconfirmed"}}}, "pending_reason": pending,
               "error": task.error, "created_at": _date(task.created_at), "updated_at": _date(task.updated_at),
               "plans": [], "steps": [], "executions": []}
     if not detailed:
@@ -254,13 +374,15 @@ async def serialize_task(db: AsyncSession, task: ResearchTask, *, detailed: bool
     steps = (await db.scalars(select(ResearchTaskStep).where(ResearchTaskStep.task_id == task.id).order_by(ResearchTaskStep.plan_version, ResearchTaskStep.position))).all()
     refs = (await db.scalars(select(ResearchTaskExecutionRef).join(ResearchTaskStep, ResearchTaskStep.id == ResearchTaskExecutionRef.step_id)
                              .where(ResearchTaskStep.task_id == task.id).order_by(ResearchTaskExecutionRef.started_at))).all()
-    result["plans"] = [{"version": row.version, "inputs": row.inputs, "inputs_hash": row.inputs_hash,
+    result["plans"] = [{"version": row.version, "parent_version": row.parent_version, "inputs": row.inputs, "inputs_hash": row.inputs_hash,
                           "runtime_manifest": row.runtime_manifest, "created_at": _date(row.created_at)} for row in plans]
     result["steps"] = [{"id": str(row.id), "plan_version": row.plan_version, "key": row.key, "tool_name": row.tool_name,
                          "inputs": row.inputs, "position": row.position, "dependencies": row.dependencies,
                          "status": row.status, "result_job_id": row.result_job_id, "error": row.error} for row in steps]
     result["executions"] = [{"id": str(row.id), "step_id": str(row.step_id), "attempt": row.attempt,
                               "job_id": row.job_id, "disposition": row.disposition,
+                              "science_attempt_id": str(row.science_attempt_id) if row.science_attempt_id else None,
+                              "previous_execution_ref_id": str(row.previous_execution_ref_id) if row.previous_execution_ref_id else None,
                               "started_at": _date(row.started_at), "completed_at": _date(row.completed_at)} for row in refs]
     return result
 
@@ -301,7 +423,11 @@ async def _bound_input(db: AsyncSession, task: ResearchTask, step: ResearchTaskS
     plan = await db.scalar(select(ResearchTaskPlan).where(ResearchTaskPlan.task_id == task.id, ResearchTaskPlan.version == step.plan_version))
     if plan is None:
         raise TaskError(409, "Execution plan is missing")
-    return {**execution_input(step, predecessors), "_task_execution_binding": {
+    try:
+        args = execution_input(step, predecessors)
+    except ValueError as exc:
+        raise TaskError(409, str(exc)) from exc
+    return {**args, "_task_execution_binding": {
         "task_id": str(task.id), "plan_version": plan.version, "plan_hash": plan.inputs_hash,
         "step_key": step.key, "runtime_manifest_hash": digest(plan.runtime_manifest),
     }}
@@ -324,7 +450,30 @@ async def _predecessors(db: AsyncSession, task: ResearchTask, step: ResearchTask
 
 async def historical_result(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid.UUID, plan_version: int | None = None) -> dict:
     task = await owned_task(db, owner_id, task_id)
-    selected_version = plan_version or task.current_plan_version
+    selected_version = task.current_plan_version if plan_version is None else plan_version
+    from app.services.research_tasks.projection import audit_result, project_task
+    projection, records = await project_task(db, task, selected_version)
+    projection.pop("projected_status")
+    if task.workflow == "union3_registered" or task.mode == "record_only":
+        if not records["job"] and not records["audit"]:
+            raise TaskError(404, "No original result exists for this task")
+        if records["audit"]:
+            audit = records["audit"][-1]
+            if audit.lifecycle_status != "COMPLETED":
+                raise TaskError(404, "No completed original Audit result exists")
+            result = audit_result(audit)
+            job_id = str((audit.evidence_graph or {}).get("primary_job_id") or (audit.child_job_ids or [""])[0])
+        else:
+            job = records["job"][-1]
+            if str(job.status).lower() != "completed" or projection["text_release"] != "released":
+                raise TaskError(409, "Historical result is unverified or incomplete")
+            from app.services.durable_research_records import hydrate_result
+            result = await asyncio.to_thread(hydrate_result, job.result)
+            job_id = job.job_id
+            if not isinstance(result, dict):
+                result = {"historical_result": result}
+        return {"task_id": str(task.id), "plan_version": selected_version, "job_id": job_id,
+                "read_only": True, "new_turn_claim_trust": False, **projection, "result": result, "step_results": []}
     steps = list(await db.scalars(select(ResearchTaskStep).where(ResearchTaskStep.task_id == task_id, ResearchTaskStep.plan_version == selected_version)
                                  .order_by(ResearchTaskStep.position)))
     if not steps or any(step.status != "completed" for step in steps):
@@ -338,8 +487,8 @@ async def historical_result(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid
         entries.append({"id": verified["job_id"], "tool": step.tool_name,
                         "input": verified["input"], "result": verified["result"]})
     return {"task_id": str(task.id), "plan_version": selected_version, "job_id": results[-1]["job_id"],
-            "read_only": True, "new_turn_claim_trust": False, "publication_ready": False,
-            "scientific_status": "partial", "result": results[-1]["result"], "step_results": results}
+            "read_only": True, "new_turn_claim_trust": False, **projection,
+            "result": results[-1]["result"], "step_results": results}
 
 
 async def _claim(db: AsyncSession, task_id: uuid.UUID) -> dict | None:
@@ -347,6 +496,24 @@ async def _claim(db: AsyncSession, task_id: uuid.UUID) -> dict | None:
     if task is None or task.status != "queued":
         return None
     if not await _lock_active_owner(db, task.user_id):
+        return None
+    await _validate_context(db, task)
+    if task.mode != "execute":
+        return None
+    if task.execution_protocol not in SUPPORTED_EXECUTION_PROTOCOLS:
+        if task.pending_reason != "execution_protocol_unavailable":
+            await _transition(db, task, task.version, "task.pending", pending_reason="execution_protocol_unavailable")
+            await db.commit()
+        return None
+    if exhausted(task):
+        await _transition(db, task, task.version, "task.budget_exhausted", status="failed", pending_reason="task_budget_exhausted",
+                          error="Task cumulative execution budget is exhausted")
+        await db.commit()
+        return None
+    if task.workflow == "union3_registered":
+        from app.services.research_tasks.formal import reconcile
+        await reconcile(db, task)
+        await db.commit()
         return None
     step = await _current_step(db, task)
     try:
@@ -366,21 +533,29 @@ async def _claim(db: AsyncSession, task_id: uuid.UUID) -> dict | None:
     token = str(uuid.uuid4())
     stamp = now()
     job_id = "task-" + uuid.uuid4().hex
+    usage = dict(task.budget_usage or empty_usage())
+    usage["attempts"] = usage.get("attempts", 0) + 1
     await _transition(db, task, task.version, "step.started", payload={"step_id": str(step.id), "job_id": job_id},
-                      status="running", lease_token=token, lease_expires_at=stamp + timedelta(seconds=LEASE_SECONDS))
+                      status="running", lease_token=token, lease_expires_at=stamp + timedelta(seconds=LEASE_SECONDS), budget_usage=usage)
     attempt = int(await db.scalar(select(func.max(ResearchTaskExecutionRef.attempt)).where(ResearchTaskExecutionRef.step_id == step.id)) or 0) + 1
     job = ResearchJob(job_id=job_id, user_id=task.user_id, tool_name=step.tool_name,
+                      workspace_id=task.workspace_id, session_id=task.chat_session_id,
                       inputs_hash=digest(args), args=args, args_replayable=True,
                       description=task.title, status="running", background_backend="task_inline",
                       created_at=stamp, started_at=stamp)
     db.add(job)
     await db.flush()
+    previous_ref = await db.scalar(select(ResearchTaskExecutionRef).where(ResearchTaskExecutionRef.step_id == step.id).order_by(ResearchTaskExecutionRef.attempt.desc()).limit(1))
     db.add(ResearchTaskExecutionRef(step_id=step.id, attempt=attempt, job_id=job_id, lease_token=token,
+                                   previous_execution_ref_id=previous_ref.id if previous_ref else None,
                                    disposition="running", started_at=stamp))
+    from app.services.research_tasks.projection import link_record
+    await link_record(db, task, "job", job_id, step.plan_version)
     step.status = "running"
     await db.commit()
     return {"task_id": task.id, "owner_id": task.user_id, "step_id": step.id,
-            "job_id": job_id, "token": token, "args": args, "tool_name": step.tool_name, "plan_version": step.plan_version}
+            "job_id": job_id, "token": token, "args": args, "tool_name": step.tool_name, "plan_version": step.plan_version,
+            "timeout_seconds": min(240, task.budget_limits.get("step_timeout_seconds", 240))}
 
 
 async def _finish(db: AsyncSession, claim: dict, result: dict | None, error: str | None, *, physical_stop_confirmed: bool = True) -> bool:
@@ -421,7 +596,8 @@ async def _finish(db: AsyncSession, claim: dict, result: dict | None, error: str
                       payload={"job_id": job.job_id, "step_id": str(step.id), "plan_version": step.plan_version},
                       guards=(ResearchTask.lease_expires_at > now(), ResearchTask.lease_token == claim["token"]),
                       status=task_status, error=error, lease_token=None, lease_expires_at=None,
-                      stop_confirmed=cancelled and physical_stop_confirmed)
+                      budget_usage=charge_elapsed(task, job.started_at, now()),
+                      stop_confirmed=cancelled and physical_stop_confirmed and not await has_unconfirmed_execution(db, task))
     stamp = now()
     job.status, job.completed_at = status, stamp
     job.error, job.error_class = error, "task_execution_failed" if failed else None
@@ -433,13 +609,15 @@ async def _finish(db: AsyncSession, claim: dict, result: dict | None, error: str
         step.result_job_id = job.job_id
     # Cancelled, failed and fenced output is never accepted as task evidence.
     step.status, step.error = status, error
-    ref.disposition, ref.completed_at = status, stamp
+    ref.disposition, ref.completed_at = status if physical_stop_confirmed else "interrupted", stamp
     await db.commit()
     return True
 
 
 async def recover_expired(db: AsyncSession) -> int:
     ids = list(await db.scalars(select(ResearchTask.id).where(ResearchTask.status.in_({"running", "cancel_requested"}),
+                                                            ResearchTask.mode == "execute", ResearchTask.execution_protocol.in_(SUPPORTED_EXECUTION_PROTOCOLS),
+                                                            ResearchTask.workflow != "union3_registered",
                                                             ResearchTask.lease_expires_at <= now()).limit(100)))
     recovered = 0
     for task_id in ids:
@@ -464,6 +642,7 @@ async def recover_expired(db: AsyncSession) -> int:
                 ref.disposition, ref.completed_at = "interrupted", now()
                 job = await db.get(ResearchJob, ref.job_id)
                 if job is not None:
+                    task.budget_usage = charge_elapsed(task, job.started_at, now())
                     job.status, job.error, job.error_class = "failed", message, "executor_interrupted"
                     job.completed_at = now()
             await db.commit()
@@ -483,7 +662,31 @@ async def run_pending_once(session_factory, *, executor: Callable[[dict], Awaita
     """Run bounded workflow steps; safe to call from multiple processes."""
     async with session_factory() as db:
         await recover_expired(db)
-        ids = list(await db.scalars(select(ResearchTask.id).where(ResearchTask.status == "queued").order_by(ResearchTask.created_at).limit(limit)))
+        formal_ids = list(await db.scalars(select(ResearchTask.id).where(ResearchTask.mode == "execute",
+            ResearchTask.execution_protocol.in_(SUPPORTED_EXECUTION_PROTOCOLS), ResearchTask.workflow == "union3_registered",
+            ResearchTask.status.in_({"queued", "running", "cancel_requested", "waiting_for_input"})).limit(limit)))
+    if formal_ids:
+        from app.services.research_tasks.formal import reconcile, run_existing_control_once
+        for task_id in formal_ids:
+            try:
+                async with session_factory() as db:
+                    task = await db.get(ResearchTask, task_id)
+                    if task and await _lock_active_owner(db, task.user_id):
+                        await db.refresh(task)
+                        await reconcile(db, task)
+                        await db.commit()
+            except TaskError as exc:
+                if exc.message.startswith("Task changed;"):
+                    continue
+                async with session_factory() as db:
+                    task = await db.get(ResearchTask, task_id)
+                    if task and await _lock_active_owner(db, task.user_id):
+                        await _transition(db, task, task.version, "task.integrity_failed", status="failed", error=exc.message)
+                        await db.commit()
+        await run_existing_control_once(session_factory)
+    async with session_factory() as db:
+        ids = list(await db.scalars(select(ResearchTask.id).where(ResearchTask.status == "queued",
+            ResearchTask.workflow != "union3_registered", ResearchTask.mode == "execute").order_by(ResearchTask.created_at).limit(limit)))
     completed = 0
     for task_id in ids:
         try:
@@ -492,7 +695,7 @@ async def run_pending_once(session_factory, *, executor: Callable[[dict], Awaita
             if claim is None:
                 continue
             try:
-                result = await asyncio.wait_for((executor or _execute)(claim), timeout=240)
+                result = await asyncio.wait_for((executor or _execute)(claim), timeout=claim.get("timeout_seconds", 240))
                 error, physical_stop_confirmed = None, True
             except asyncio.CancelledError:
                 # Preserve running state for lease recovery; no false stop confirmation.

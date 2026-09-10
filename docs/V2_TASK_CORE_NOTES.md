@@ -7,7 +7,7 @@ is in the new `standard-astro-2` repository. It does not modify or depend on the
 old project's database, credentials, artifact directory, or running processes.
 Scientific executors were retained from the baseline and are called through the
 existing `execute_tool` entry point. No model call or paid service is required for
-either implemented workflow.
+the bounded inline workflows.
 
 ## Implemented task paths
 
@@ -15,24 +15,33 @@ either implemented workflow.
    `h0_anchors` mode. Inputs select two different curated cosmology presets.
    It compares published anchors, not a galaxy sample or a new measurement.
 2. `desi_dr2_bao_lcdm`: six persisted steps: `plan_research_program`, `build_cosmology_likelihood`,
-   `run_cosmology_likelihood_chain`, `build_evidence_graph`,
+   `run_research_matrix`, `build_evidence_graph`,
    `verify_research_facts`, `export_research_report`. Dataset is fixed to
    `desi_dr2_bao`, model to `lcdm`, display samples to 4000. The random seed
    is explicit and bounded. The original released mean-vector and full
    covariance verification, priors, source provenance, numerical diagnostics,
    publication gate, and report sanitization remain authoritative. The real
-   planner's output is checked against the fixed dataset/model scope and becomes
+   planner's output is checked against the fixed dataset/model/probe/question
+   and exact single-cell matrix scope and becomes
    the report's authoritative plan. Successful configuration is not presented
    as a failed attempt when the same task plan records its matching non-blocked
    numerical execution; unmatched, failed, or blocked runs remain visible.
+3. `union3_registered`: the original registered Audit, Worker, independent
+   verification and review/pack stages, with actual record and attempt links.
 
 The coordinator does not support arbitrary tools, code, datasets, priors, or
-client-authored evidence. The generic research matrix was deliberately not used:
-existing matrix defaults may add scientific combinations outside BAO-only scope.
+client-authored evidence. New DESI plans execute the original research matrix
+from the exact signed planner predecessor, with one `desi_dr2_bao` / `lcdm`
+cell. No matrix defaults, alternate-probe combinations, extended-model sampler
+or duplicate direct-chain execution are added. The cell remains a diagnostic
+inside the signed matrix container; it is not represented as an independently
+signed scientific result. Earlier five- and six-step direct-chain histories
+remain readable with their original bindings; an existing active definition is
+never silently switched to the new matrix shape.
 
 ## Data and commands
 
-Five new tables store owner-scoped tasks, immutable plan versions, step state,
+Six new tables store owner-scoped tasks, immutable plan versions, step state,
 append-only execution identities, and sequenced events. Existing `ResearchJob`
 records retain every actual attempt and its existing server result attestation.
 
@@ -81,7 +90,7 @@ task-owned inline jobs, requiring the versioned task commands instead.
 
 Task creation/commands, dispatch, and result persistence lock the active owner
 and check the existing external deletion tombstone. The existing account-erasure
-FK traversal and reverse table ordering automatically cover all five tables;
+FK traversal and reverse table ordering automatically cover these task tables;
 tests confirm deletion of one owner's tasks/jobs while another owner's task
 survives. A late callback cannot resurrect a deleted or inactive owner.
 
@@ -97,9 +106,10 @@ upgrades the chain or task to publication-ready.
 The final result includes the exact final tool output and ordered `step_results`.
 The report's existing `markdown`, `paper_draft_markdown`, `bibtex`, and
 `report_package` fields can be downloaded by the user interface. Original
-numerical diagnostics remain in the `run_likelihood` step result.
+numerical diagnostics remain inside the `run_matrix` step's original matrix
+cell result; earlier histories retain their `run_likelihood` step result.
 
-## Verification checkpoint
+## Alpha 1 verification checkpoint
 
 - 38 focused task, report-integration and legacy-job tests passed on SQLite,
   including the actual original anchor tool and full six-step real DESI DR2
@@ -126,12 +136,82 @@ numerical diagnostics remain in the `run_likelihood` step result.
 
 ## Remaining boundaries
 
-This is a bounded task system supporting the two workflow definitions above.
-It does not claim to migrate every old scientific workflow. In particular,
-formal Union3 Worker execution still belongs to the existing signed registry,
-Worker enrollment, Claim Audit, and publication protocols; this coordinator
-does not manufacture a Worker receipt or promote inline runs into formal audits.
-The existing chat runtime remains available separately, and historical task
-links do not implicitly provide new-turn scientific evidence. Long scientific
-jobs beyond the bounded inline paths need an adapter to the existing Worker
-protocol before they can use task recovery guarantees.
+The full-design implementation adds `union3_registered` through the original
+signed registry, Claim Audit, HTTPS Worker, independent verifier and Evidence
+Pack services. It adds no primary numerical executor and changes no scientific
+gate. Enabling that workflow requires its separate takeover flag and all
+original source, registry, Worker and signing capabilities. A local fixture or
+an untrusted Worker environment is not formal reproduction acceptance. Existing
+history stays read-only and never grants new-turn scientific trust.
+
+## Full-design task-core checkpoint (2026-09-10)
+
+The schema migration is `0b21c5d6e7f8` over `0a20b4c5d6e7`. Executable new tasks
+use `standard-astro-task/2`; older tasks remain readable, and unknown execution
+protocols cannot be claimed, cancelled or controlled by this coordinator.
+Record-only associations use real owner-validated jobs, audits, attempts and
+packs, with no invented historical plans/events. The separate record,
+execution, intake and per-workflow switches permit stopping new work while a
+matching coordinator drains admitted work.
+
+Task plans now bind owned workspace/chat context, registered source extraction,
+registry/data/runtime identities and actual execution references. Retrying and
+editing plans preserve cumulative budgets. The original Worker remains the
+only primary-attempt allocator. Managed verification/finalization calls share
+one database admission ledger across Celery, its reconciler, public services
+and the task scanner: six calls maximum per control phase, the original
+15/30/60/120/240-second retry backoff, and durable elapsed-time limits. Original
+verification and finalization exception semantics are kept distinct. Waiting
+for independent human review performs no numerical recalculation and spends
+no control attempt. An explicit retry of withheld finalization reuses the
+primary result and the remaining control allowance.
+
+Original receipt/pack writes atomically record their admitted control binding.
+After a lost control acknowledgement, recovery validates the original signed
+receipt, source/artifacts and finalized pack before finishing that same attempt;
+it neither recomputes nor charges twice. An expired uncompleted control lease
+records an interrupted attempt and estimated elapsed time. Physical stopping
+remains unconfirmed across later retries/cancellation when an earlier Worker
+or inline/control execution has no stop acknowledgement. Lease identities and
+private retry scheduling records never appear in public budget responses.
+
+Final scoped command (SQLite):
+
+```text
+venv/bin/python -m pytest tests/test_research_tasks_control.py tests/test_research_tasks_formal.py tests/test_v2_task_adversarial.py tests/test_union3_research_loop.py tests/test_research_tasks.py tests/test_research_tasks_extended.py tests/test_v2_task_migration_drill.py -o addopts='' -q
+```
+
+Result: **94 passed in 18.68s**. Scoped Ruff over the task services, original
+Union3/Worker adapters and new tests passed; `git diff --check` passed. These
+tests include signed test-only protocol fixtures, not a claim of independent
+human approval or production Worker trust. The parent owns final PostgreSQL,
+whole-repository and real Worker acceptance records. App/test files were
+released for those checks after this checkpoint; this agent made no commit.
+
+## Matrix design completion checkpoint
+
+The design's explicit matrix-execution acceptance is now implemented for new
+DESI plans. The coordinator passes the actual same-plan, verified planner
+result to `run_research_matrix`; it rejects another question, probe, dataset,
+model, extra cell or comparison-anchor flag before dispatch. Both normal seed
+20260910 and maximum accepted seed 4294967295 were executed through the real
+six-step task path. Each used exactly one original likelihood-chain call with
+`allow_emcee_fallback=False`. Original matrix/cell diagnostics, the task's
+publication withholding, and the report's fact-check distinction were retained.
+
+The original `execute_tool` normalizes the matrix's top-level analysis status
+to `partial`; its `claim_scope=research_matrix_diagnostic`, `__do_not_claim__`
+and publication limits remain intact. No executor/normalization or science gate
+was changed. The report's existing task-specific configuration-classification
+helper now also recognizes its matching, non-blocked matrix cell under the same
+task/plan/runtime binding. Different bindings, changed result plans and blocked
+cells retain their original failure/limitation descriptions.
+
+Final task scope command adds `tests/test_research_tasks_matrix.py` to the
+previous command: **111 passed in 26.79s**. The unchanged original 84-test
+research-program suite passed after the report helper adjustment. Scoped Ruff
+and `git diff --check` passed. New regressions also preserve the old five- and
+six-step signed histories, reject hot replacement of queued definitions, and
+prevent a signed matrix container from upgrading whole-task publication status.
+The live API verifier script now requires the real matrix step. Final full
+backend, PostgreSQL and GUI checks remain owned by the parent acceptance run.

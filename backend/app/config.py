@@ -221,6 +221,13 @@ class Settings(BaseSettings):
     claim_audit_enabled: bool = False
     research_workspace_enabled: bool = False
     research_tasks_enabled: bool = False
+    # Keep Alpha 1 execution compatible behind the existing dark-launch gate.
+    # Intake can stop independently while accepted work drains; the new formal
+    # adapter requires its own opt-in after workflow-specific acceptance.
+    research_tasks_record_enabled: bool = True
+    research_tasks_execution_enabled: bool = True
+    research_tasks_intake_enabled: bool = True
+    research_tasks_union3_enabled: bool = False
     arxiv_reader_enabled: bool = False
     union3_reproduction_enabled: bool = False
     evidence_pack_v2_enabled: bool = False

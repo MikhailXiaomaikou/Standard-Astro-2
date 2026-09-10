@@ -65,31 +65,11 @@ def enqueue_union3_finalization(audit_id: uuid.UUID) -> None:
 
 
 async def _mark_verification_withheld(attempt_id: uuid.UUID, code: str) -> None:
-    from app.models.claim_audit_records import ClaimAudit
     from app.models.database import async_session
-    from app.models.worker_records import ScienceExecutionAttempt
+    from app.services.union3_research_loop import mark_union3_verification_withheld
 
     async with async_session() as db:
-        attempt = await db.get(ScienceExecutionAttempt, attempt_id)
-        if attempt is None or attempt.audit_id is None:
-            return
-        audit = await db.get(ClaimAudit, attempt.audit_id)
-        if (
-            audit is None
-            or audit.lifecycle_status != "RUNNING"
-            or audit.scientific_verdict is not None
-        ):
-            return
-        audit.lifecycle_status = "COMPLETED"
-        audit.scientific_verdict = "WITHHELD"
-        audit.machine_support_eligible = False
-        audit.reproduction_ready = False
-        audit.publication_ready = False
-        audit.review_status = "NOT_SUBMITTED"
-        audit.progress_stage = "machine_verification_withheld"
-        audit.error_class = code[:255]
-        audit.error = "Independent verification did not satisfy the registered gate"
-        await db.commit()
+        await mark_union3_verification_withheld(db, attempt_id=attempt_id, code=code)
 
 
 async def _verify(attempt_id: uuid.UUID) -> str:

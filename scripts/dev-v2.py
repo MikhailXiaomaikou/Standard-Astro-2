@@ -239,6 +239,18 @@ def commands(redis_executable: str | None) -> dict[str, tuple[list[str], Path]]:
     return result
 
 
+def redis_executable() -> str | None:
+    """Prefer this checkout's optional local installation over system Redis."""
+    candidate = ROOT / ".local/bin/redis-server"
+    if candidate.exists() or candidate.is_symlink():
+        if candidate.is_symlink() or not candidate.resolve().is_relative_to(ROOT) or candidate.stat().st_nlink != 1:
+            raise IsolationError("Project Redis executable is shared; refusing to run it")
+        if not os.access(candidate, os.X_OK):
+            raise IsolationError("Project Redis executable is not executable")
+        return str(candidate)
+    return shutil.which("redis-server")
+
+
 def serve(service: str, token: str) -> int:
     stopping = False
 
@@ -257,9 +269,9 @@ def serve(service: str, token: str) -> int:
         time.sleep(0.05)
     else:
         return 2
-    redis_executable = shutil.which("redis-server")
-    command, cwd = commands(redis_executable)[service]
-    env = build_environment(bool(redis_executable))
+    redis_path = redis_executable()
+    command, cwd = commands(redis_path)[service]
+    env = build_environment(bool(redis_path))
     env["APP_ROLE"] = {"worker": "control_worker", "beat": "beat"}.get(service, "api")
     child = subprocess.Popen(command, cwd=cwd, env=env)
     try:
@@ -308,10 +320,10 @@ def start() -> None:
     for port in PORTS.values():
         if not port_free(port):
             raise IsolationError(f"Port {port} is occupied; no existing process was stopped")
-    redis_executable = shutil.which("redis-server")
-    services = commands(redis_executable)
-    env = build_environment(bool(redis_executable))
-    state = {"services": {}, "background_jobs": bool(redis_executable)}
+    redis_path = redis_executable()
+    services = commands(redis_path)
+    env = build_environment(bool(redis_path))
+    state = {"services": {}, "background_jobs": bool(redis_path)}
     try:
         for service in services:
             token = secrets.token_hex(16)
@@ -343,7 +355,7 @@ def start() -> None:
         stop(state)
         raise
     print("Standard Astro 2.0: http://127.0.0.1:5220 (API: http://127.0.0.1:8020)")
-    if not redis_executable:
+    if not redis_path:
         print("Research tasks use the isolated database coordinator. Redis is not installed, so Celery background jobs are unavailable.")
     else:
         print("Dedicated Redis, Celery worker and scheduler started; scientific capabilities retain their configured gates")

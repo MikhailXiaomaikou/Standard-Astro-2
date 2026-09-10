@@ -261,7 +261,9 @@ async def test_sse_timeout_conclusion_error_preserves_persisted_summary_and_wire
     )
     assert response.status_code == 200, response.text
     frames = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
-    assert [frame for frame in frames if frame["type"] == "text"] == [{"type": "text", "content": _WORKFLOW_ERROR_REPLY}]
+    text_frames = [frame for frame in frames if frame["type"] == "text"]
+    assert len(text_frames) == 1
+    assert text_frames[0]["content"] == _WORKFLOW_ERROR_REPLY
     assert frames[-1]["type"] == "done"
     assert len(persisted) == 1
     assert persisted[0]["assistant_reply"] == _WORKFLOW_ERROR_REPLY
@@ -278,4 +280,5 @@ async def test_sse_timeout_conclusion_error_preserves_persisted_summary_and_wire
             "error_class": "RuntimeError",
         }],
     }
+    assert text_frames[0]["validation_summary"] == persisted[0]["validation_summary"]
     assert not boundary.calls

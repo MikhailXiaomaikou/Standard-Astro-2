@@ -5,8 +5,15 @@ import type { ResearchTask } from "../api/researchTasks";
 import { ChatTaskContext } from "../pages/Chat/ChatTaskContext";
 
 const getTask = vi.hoisted(() => vi.fn());
-vi.mock("../api/researchTasks", () => ({ getTask }));
-vi.mock("../i18n", () => ({ useI18n: () => ({ lang: "en" }) }));
+vi.mock("../api/researchTasks", () => ({ getTask,
+  getTaskEvents: async () => ({ items: [], next_seq: 0 }),
+  getTaskResult: async () => ({ task_id: "task-1", plan_version: 2, read_only: true, new_turn_claim_trust: false, text_release: "released", result: {} }),
+  taskError: (_failure: unknown, fallback: string) => fallback,
+}));
+vi.mock("../i18n", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../i18n")>();
+  return { ...actual, useI18n: () => ({ lang: "en", t: actual.t }) };
+});
 
 function task(id = "task-1", goal = "Compare the published anchors"): ResearchTask {
   return {
@@ -56,8 +63,9 @@ describe("Chat research task context", () => {
     getTask.mockResolvedValue(task());
     render(<Harness />);
     expect(await screen.findByText("Compare the published anchors")).toBeInTheDocument();
-    expect(screen.getByText("Current plan v2 · Planck 2018 · SH0ES 2022")).toBeInTheDocument();
-    expect(screen.getByText("Completed")).toBeInTheDocument();
+    expect(screen.getByText("Current plan 2")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "View saved version" })).toHaveValue("2");
+    expect(screen.getAllByText("Completed").length).toBeGreaterThan(0);
     expect(screen.getByText(/does not verify numerical claims in this chat turn/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("link", { name: /Open research task/ }));
     expect(screen.getByTestId("location")).toHaveTextContent("/tasks/task-1");

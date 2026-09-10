@@ -350,11 +350,15 @@ async def lifespan(app: FastAPI):
     # and can mask drift between the model layer and the migration history.
     _env = _os.getenv("ENV", "dev")
     if _env != "production":
+        from app.services.research_tasks.schema import upgrade_legacy_task_schema
+
         async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-            # Runtime migration is only needed for SQLite dev servers.
-            await conn.run_sync(_migrate_add_columns)
-        logger.info("Database tables created (dev)")
+            initialize_dev_metadata = await conn.run_sync(upgrade_legacy_task_schema)
+            if initialize_dev_metadata:
+                await conn.run_sync(Base.metadata.create_all)
+                # Runtime migration is only for unversioned SQLite dev servers.
+                await conn.run_sync(_migrate_add_columns)
+        logger.info("Database schema ready (%s)", "unversioned dev" if initialize_dev_metadata else "Alembic managed")
     else:
         logger.info("Skipping create_all in production; use `alembic upgrade head`")
 
@@ -537,7 +541,7 @@ async def _warmup_cii_caches() -> None:
 
 app = FastAPI(
     title="Standard Astro 2.0",
-    version="2.0.0-alpha.1",
+    version="2.0.0-alpha.2",
     description="AI-native platform for professional astronomers — data discovery, analysis & pipelines",
     lifespan=lifespan,
 )
@@ -769,7 +773,7 @@ if settings.zero_caller_routers_enabled:
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "version": "2.0.0-alpha.1"}
+    return {"status": "ok", "version": "2.0.0-alpha.2"}
 
 
 @app.get("/metrics")

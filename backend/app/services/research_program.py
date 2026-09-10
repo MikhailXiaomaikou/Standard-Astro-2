@@ -1808,13 +1808,35 @@ def _task_preparation_has_matching_run(item: dict, result: dict, tool_results: l
     if not isinstance(binding, dict) or not all(binding.get(key) for key in identity_keys):
         return False
     for candidate in tool_results:
-        if not isinstance(candidate, dict) or _tool_name_from_entry(candidate) != "run_cosmology_likelihood_chain":
+        if not isinstance(candidate, dict) or _tool_name_from_entry(candidate) not in {"run_cosmology_likelihood_chain", "run_research_matrix"}:
             continue
         run, run_inputs = candidate.get("result"), candidate.get("input")
         if not isinstance(run, dict) or not isinstance(run_inputs, dict):
             continue
         run_binding = run_inputs.get("_task_execution_binding")
         if not isinstance(run_binding, dict) or any(run_binding.get(key) != binding[key] for key in identity_keys):
+            continue
+        if _tool_name_from_entry(candidate) == "run_research_matrix":
+            # A verified task's matrix may execute the prepared configuration
+            # internally. This acknowledges that setup step only; the aggregate
+            # and every non-ready cell retain their original scientific limits.
+            planned = run_inputs.get("research_plan")
+            if (inputs.get("priors") is not None or not isinstance(planned, dict)
+                    or run.get("research_plan") != planned or run.get("success") is not True or run.get("error")):
+                continue
+            planned_cells = planned.get("proposed_experiment_matrix")
+            if not isinstance(planned_cells, list) or not any(isinstance(cell, dict) and
+                    all(cell.get(key) == inputs.get(key) for key in ("model", "dataset_keys")) for cell in planned_cells):
+                continue
+            for cell in run.get("matrix", []) if isinstance(run.get("matrix"), list) else []:
+                if (not isinstance(cell, dict) or any(cell.get(key) != inputs.get(key) for key in ("model", "dataset_keys"))
+                        or cell.get("execution_level") not in {"executed_not_ready", "compressed_preliminary"}):
+                    continue
+                cell_result = cell.get("result")
+                if (isinstance(cell_result, dict) and cell_result.get("success") is True and not cell_result.get("error")
+                        and cell_result.get("chain_tier") in {"exploratory", "publication"}
+                        and cell_result.get("datasets_not_run") == []):
+                    return True
             continue
         if any(run_inputs.get(key) != inputs.get(key) for key in ("model", "dataset_keys", "priors")):
             continue

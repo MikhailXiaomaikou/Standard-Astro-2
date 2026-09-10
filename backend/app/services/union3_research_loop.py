@@ -1129,6 +1129,7 @@ async def create_union3_reproduction_audit(
     candidate_id: str,
     workflow_key: str,
     supersedes_audit_id: uuid.UUID | None = None,
+    commit: bool = True,
 ) -> tuple[ClaimAudit, ResearchJob]:
     """Create an owner-bound Audit and one queued HTTPS-worker job."""
 
@@ -1375,6 +1376,11 @@ async def create_union3_reproduction_audit(
     audit.child_job_ids = [job_id]
     audit.evidence_graph = {**audit.evidence_graph, "primary_job_id": job_id}
     db.add_all([audit, job])
+    if not commit:
+        # The caller owns one transaction containing its task command and this
+        # original Audit/job. Owner locking above still serializes deduplication.
+        await db.flush()
+        return audit, job
     try:
         await db.commit()
     except IntegrityError as exc:
@@ -1451,6 +1457,8 @@ async def retry_union3_reproduction_audit(
     *,
     audit_id: uuid.UUID,
     user_id: uuid.UUID,
+    commit: bool = True,
+    task_command: bool = False,
 ) -> ClaimAudit:
     """Reset only the registered HTTPS job after an infrastructure failure."""
 
@@ -1465,6 +1473,10 @@ async def retry_union3_reproduction_audit(
         raise Union3ResearchLoopError(
             "claim_audit_not_found", "Claim Audit not found", status_code=404
         )
+    if not task_command:
+        from app.services.research_tasks.budgets import managed_task_for_audit
+        if await managed_task_for_audit(db, audit.id) is not None:
+            raise Union3ResearchLoopError("task_command_required", "Retry this Audit through its research task", status_code=409)
     if (
         audit.lifecycle_status != "FAILED_RETRYABLE"
         or audit.scientific_verdict is not None
@@ -1531,8 +1543,11 @@ async def retry_union3_reproduction_audit(
     primary_job.current_attempt_id = None
     primary_job.started_at = None
     primary_job.completed_at = None
-    await db.commit()
-    await db.refresh(audit)
+    if commit:
+        await db.commit()
+        await db.refresh(audit)
+    else:
+        await db.flush()
     return audit
 
 
@@ -1552,10 +1567,54 @@ def _job_attestation_valid(job: ResearchJob) -> bool:
     )
 
 
+async def mark_union3_verification_withheld(db: AsyncSession, *, attempt_id: uuid.UUID, code: str) -> None:
+    """Persist the existing control-worker refusal, with owner/attempt fencing."""
+    attempt = await db.get(ScienceExecutionAttempt, attempt_id)
+    if attempt is None or attempt.audit_id is None:
+        return
+    try:
+        await lock_active_storage_owner(db, attempt.user_id)
+    except PermissionError:
+        return
+    audit = await db.scalar(select(ClaimAudit).where(ClaimAudit.id == attempt.audit_id).with_for_update())
+    job = await db.get(ResearchJob, attempt.job_id)
+    if (audit is None or audit.user_id != attempt.user_id or audit.lifecycle_status != "RUNNING"
+            or audit.scientific_verdict is not None or job is None or job.current_attempt_id != attempt.id
+            or job.user_id != attempt.user_id or job.status == "CANCELLED" or attempt.status != "SUCCEEDED"):
+        return
+    audit.lifecycle_status = "COMPLETED"
+    audit.scientific_verdict = "WITHHELD"
+    audit.machine_support_eligible = False
+    audit.reproduction_ready = False
+    audit.publication_ready = False
+    audit.review_status = "NOT_SUBMITTED"
+    audit.progress_stage = "machine_verification_withheld"
+    audit.error_class = code[:255]
+    audit.error = "Independent verification did not satisfy the registered gate"
+    from app.services.research_tasks.control import validate_before_commit
+    await validate_before_commit(db, receipt={"kind": "audit_refusal", "id": str(audit.id), "error_class": audit.error_class})
+    await db.commit()
+
+
 async def verify_union3_attempt(
     db: AsyncSession,
     *,
     attempt_id: uuid.UUID,
+) -> ClaimAudit:
+    from app.services.research_tasks.control import run
+    attempt = await db.get(ScienceExecutionAttempt, attempt_id)
+    if attempt is None or attempt.audit_id is None:
+        return await _verify_union3_attempt(db, attempt_id=attempt_id)
+    return await run(db, audit_id=attempt.audit_id, phase="verification", attempt_id=attempt_id,
+                     operation=lambda: _verify_union3_attempt(db, attempt_id=attempt_id),
+                     cached_operation=lambda: _verify_union3_attempt(db, attempt_id=attempt_id, read_only=True))
+
+
+async def _verify_union3_attempt(
+    db: AsyncSession,
+    *,
+    attempt_id: uuid.UUID,
+    read_only: bool = False,
 ) -> ClaimAudit:
     """Persist an HMAC-bound Render verification receipt, never ``SUPPORTED``."""
 
@@ -1671,16 +1730,22 @@ async def verify_union3_attempt(
         attempt=attempt,
     )
     artifact_evidence = await _load_verified_science_artifacts(db, attempt=attempt)
-    try:
-        verification = await asyncio.to_thread(
-            verify_union3_primary_result, attempt.result
-        )
-    except Exception as exc:
-        raise Union3ResearchLoopError(
-            "independent_verifier_unavailable",
-            "The independent verifier could not produce a safe receipt",
-            status_code=503,
-        ) from exc
+    cached_verifier = await db.get(ResearchJob, f"union3-verifier-{attempt.id.hex}") if read_only else None
+    if read_only:
+        if cached_verifier is None or not _job_attestation_valid(cached_verifier) or not isinstance(cached_verifier.result, dict):
+            raise Union3ResearchLoopError("independent_receipt_conflict", "The immutable independent receipt is missing or changed")
+        verification = cached_verifier.result
+    else:
+        try:
+            verification = await asyncio.to_thread(
+                verify_union3_primary_result, attempt.result
+            )
+        except Exception as exc:
+            raise Union3ResearchLoopError(
+                "independent_verifier_unavailable",
+                "The independent verifier could not produce a safe receipt",
+                status_code=503,
+            ) from exc
     completed_at = _utcnow()
     verifier_job_id = f"union3-verifier-{attempt.id.hex}"
     verifier_args = _verifier_args(
@@ -1797,6 +1862,9 @@ async def verify_union3_attempt(
         },
     )
 
+    # Explicit ordering is required on PostgreSQL: the Audit FK cannot refer
+    # to a new verifier ResearchJob before its INSERT has been flushed.
+    await db.flush()
     audit.lifecycle_status = "COMPLETED"
     audit.scientific_verdict = "WITHHELD"
     audit.machine_support_eligible = eligible
@@ -1836,6 +1904,8 @@ async def verify_union3_attempt(
         }
     )
     audit.evidence_graph = graph
+    from app.services.research_tasks.control import validate_before_commit
+    await validate_before_commit(db, receipt={"kind": "job", "id": verifier_job.job_id})
     await db.commit()
     await db.refresh(audit)
     return audit
@@ -1870,6 +1940,7 @@ async def _load_finalization_bindings(
     db: AsyncSession,
     *,
     audit: ClaimAudit,
+    recompute: bool = True,
 ) -> tuple[
     SourceDocument,
     SourceExtraction,
@@ -2018,23 +2089,25 @@ async def _load_finalization_bindings(
             "audit_evidence_graph_binding_mismatch",
             "The Audit evidence graph does not match its verified jobs",
         )
-    try:
-        recomputed_verification = await asyncio.to_thread(
-            verify_union3_primary_result, attempt.result
-        )
-    except Exception as exc:
-        raise Union3ResearchLoopError(
-            "independent_verifier_unavailable",
-            "The independent verification cannot be reproduced at finalization",
-            status_code=503,
-        ) from exc
-    if canonical_json(recomputed_verification) != canonical_json(
-        verifier_job.result
-    ) or not _verification_is_supportable(recomputed_verification):
-        raise Union3ResearchLoopError(
-            "independent_receipt_recompute_mismatch",
-            "The independent verification cannot be reproduced at finalization",
-        )
+    recomputed_verification = verifier_job.result
+    if recompute:
+        try:
+            recomputed_verification = await asyncio.to_thread(
+                verify_union3_primary_result, attempt.result
+            )
+        except Exception as exc:
+            raise Union3ResearchLoopError(
+                "independent_verifier_unavailable",
+                "The independent verification cannot be reproduced at finalization",
+                status_code=503,
+            ) from exc
+        if canonical_json(recomputed_verification) != canonical_json(
+            verifier_job.result
+        ) or not _verification_is_supportable(recomputed_verification):
+            raise Union3ResearchLoopError(
+                "independent_receipt_recompute_mismatch",
+                "The independent verification cannot be reproduced at finalization",
+            )
 
     reviews = list(
         (
@@ -2763,9 +2836,28 @@ async def finalize_union3_audit(
     *,
     audit_id: uuid.UUID,
 ) -> tuple[ClaimAudit, EvidencePack]:
+    from app.services.research_tasks.control import run
+    return await run(db, audit_id=audit_id, phase="finalization",
+                     operation=lambda: _finalize_union3_audit(db, audit_id=audit_id),
+                     readiness_operation=lambda: _finalize_union3_audit(db, audit_id=audit_id, readiness_only=True),
+                     cached_operation=lambda: _finalize_union3_audit(db, audit_id=audit_id, read_only=True))
+
+
+async def _finalize_union3_audit(
+    db: AsyncSession,
+    *,
+    audit_id: uuid.UUID,
+    read_only: bool = False,
+    readiness_only: bool = False,
+) -> tuple[ClaimAudit, EvidencePack]:
     """Run the only deterministic ``SUPPORTED`` transition and emit Pack v2."""
 
     _require_union3_feature_gates()
+
+    from app.services.research_tasks.budgets import managed_task_for_audit
+    linked_task = await managed_task_for_audit(db, audit_id)
+    if linked_task is not None and linked_task.status in {"cancelled", "cancel_requested", "failed"}:
+        raise Union3ResearchLoopError("task_execution_stopped", "The linked research task no longer accepts finalization", status_code=409)
 
     audit_owner_id = await db.scalar(
         select(ClaimAudit.user_id).where(ClaimAudit.id == audit_id)
@@ -2833,6 +2925,10 @@ async def finalize_union3_audit(
             "An Evidence Pack row exists before the deterministic terminal state",
         )
 
+    if read_only and not supported_state:
+        raise Union3ResearchLoopError("evidence_pack_state_conflict", "No finalized evidence pack is available for a read-only lookup")
+    if readiness_only and audit.review_status == "APPROVED":
+        raise Union3ResearchLoopError("task_control_readiness_changed", "Review readiness changed; retry through control admission", status_code=503)
     (
         source,
         extraction,
@@ -2843,7 +2939,7 @@ async def finalize_union3_audit(
         recomputed_verification,
         artifact_evidence,
         reviews,
-    ) = await _load_finalization_bindings(db, audit=audit)
+    ) = await _load_finalization_bindings(db, audit=audit, recompute=not (read_only or readiness_only))
     if supported_state:
         if existing_pack is None:
             raise Union3ResearchLoopError(
@@ -2951,6 +3047,8 @@ async def finalize_union3_audit(
     # The UPLOADING receipt must be durable before object storage. A crash or
     # lost commit acknowledgement can therefore be retried/reconciled without
     # leaving an undiscoverable authoritative ZIP.
+    from app.services.research_tasks.control import validate_before_commit
+    await validate_before_commit(db)
     await db.commit()
     try:
         await lock_active_storage_owner(db, audit.user_id)
@@ -3078,6 +3176,7 @@ async def finalize_union3_audit(
     )
     locked_audit.evidence_graph = graph
     try:
+        await validate_before_commit(db, receipt={"kind": "evidence_pack", "id": str(locked_pack.id)})
         await db.commit()
     except Exception:
         # COMMIT may have succeeded while its acknowledgement was lost. Never

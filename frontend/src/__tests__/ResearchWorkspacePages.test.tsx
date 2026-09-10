@@ -32,6 +32,8 @@ const api = vi.hoisted(() => ({
 const auth = vi.hoisted(() => ({
   user: { id: "user-1", username: "alpha-user", email: "alpha@example.test" },
 }));
+const tasks = vi.hoisted(() => ({ create: vi.fn() }));
+vi.mock("../api/researchTasks", () => ({ createTask: tasks.create }));
 
 vi.mock("../api/client", () => api);
 vi.mock("../context/AuthContext", () => ({
@@ -353,6 +355,21 @@ describe("Research workspace pages", () => {
       });
     });
     expect(await screen.findByRole("tab", { name: "Runs" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("routes the migrated workspace entry into one saved task without also starting a legacy audit", async () => {
+    api.getRuntimeConfig.mockResolvedValue({ ...enabledConfig, research_tasks_enabled: true, research_tasks_union3_enabled: true });
+    tasks.create.mockResolvedValue({ id: "same-union3-task" });
+    render(<MemoryRouter initialEntries={[`/research/workspaces/${workspace.workspace_id}`]}><I18nProvider><Routes>
+      <Route path="/research/workspaces/:workspaceId" element={<ResearchWorkspacePage />} />
+      <Route path="/tasks/same-union3-task" element={<p>Review the saved task before starting</p>} />
+    </Routes></I18nProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("tab", { name: "Claims" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save a task and review the plan" }));
+    expect(await screen.findByText("Review the saved task before starting")).toBeInTheDocument();
+    expect(tasks.create).toHaveBeenCalledWith(expect.objectContaining({ workflow: "union3_registered", workspace_id: workspace.workspace_id,
+      inputs: { source_document_id: source.source_document_id, candidate_id: candidate.candidate_id, workflow_key: "union3_flat_lcdm_sn_only_v1" } }));
+    expect(api.createWorkspaceClaimAudit).not.toHaveBeenCalled();
   });
 
   it("fails closed when the catalog has no source-and-claim compatible workflow", async () => {

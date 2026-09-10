@@ -1,4 +1,4 @@
-"""Two closed workflow definitions; every scientific operation uses existing tools."""
+"""Closed workflow definitions; every scientific operation uses existing tools."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import hashlib
 import importlib.metadata
 from pathlib import Path
 
-from app.services.research_tasks.contracts import AnchorInputs, BaoInputs, tool_input
+from app.services.research_tasks.contracts import AnchorInputs, BaoInputs, Union3Inputs, tool_input
 
-WORKFLOWS = {"h0_anchor_comparison", "desi_dr2_bao_lcdm"}
+WORKFLOWS = {"h0_anchor_comparison", "desi_dr2_bao_lcdm", "union3_registered"}
 BAO_SCOPE = (
     "DESI DR2 BAO-only flat LCDM study using the registered released mean vector "
     "and covariance. No independent H0 measurement is claimed. "
@@ -21,11 +21,21 @@ def normalize_inputs(workflow: str, inputs: dict) -> dict:
         return AnchorInputs.model_validate(inputs).model_dump()
     if workflow == "desi_dr2_bao_lcdm":
         return BaoInputs.model_validate(inputs).model_dump()
+    if workflow == "union3_registered":
+        return Union3Inputs.model_validate(inputs).model_dump(mode="json")
     raise ValueError("Unsupported research task workflow")
 
 
 def step_definitions(workflow: str, inputs: dict, *, title: str | None = None) -> list[dict]:
     normalized = normalize_inputs(workflow, inputs)
+    if workflow == "union3_registered":
+        items = [("submit_registered", "union3_registered_audit", normalized),
+                 ("primary_compute", "union3_primary_worker", normalized),
+                 ("independent_verification", "union3_independent_verification", {}),
+                 ("review_and_pack", "union3_review_and_evidence_pack", {})]
+        return [{"key": key, "tool_name": tool, "inputs": args,
+                 "dependencies": [previous[0] for previous in items[:position]], "position": position}
+                for position, (key, tool, args) in enumerate(items)]
     if workflow == "h0_anchor_comparison":
         return [{"key": "compare_anchors", "tool_name": "compare_luminosity_distances",
                  "inputs": tool_input(normalized), "dependencies": [], "position": 0}]
@@ -33,7 +43,7 @@ def step_definitions(workflow: str, inputs: dict, *, title: str | None = None) -
     items = [
         ("plan_research", "plan_research_program", {"question": "Study DESI DR2 BAO only with flat LCDM; produce an exploratory report."}),
         ("prepare_likelihood", "build_cosmology_likelihood", selected),
-        ("run_likelihood", "run_cosmology_likelihood_chain", {**selected, "random_seed": normalized["random_seed"], "n_samples": normalized["n_samples"]}),
+        ("run_matrix", "run_research_matrix", {"random_seed": normalized["random_seed"], "n_samples": normalized["n_samples"]}),
         ("evidence_graph", "build_evidence_graph", {}),
         ("verify_facts", "verify_research_facts", {"final_reply": BAO_SCOPE}),
         ("export_report", "export_research_report", {"title": title or "DESI DR2 BAO-only LCDM research record"}),
@@ -61,6 +71,10 @@ def runtime_manifest(workflow: str) -> dict:
                       services / "research_program.py",
                       backend / "data" / "cosmology" / "desi_dr2_bao" / "mean.txt",
                       backend / "data" / "cosmology" / "desi_dr2_bao" / "cov.txt"])
+    if workflow == "union3_registered":
+        paths.extend([services / "union3_research_loop.py", services / "worker_protocol.py",
+                      services / "research_tasks" / "formal.py", services / "research_tasks" / "budgets.py",
+                      services / "research_tasks" / "control.py"])
     files = {str(path.relative_to(backend)): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
     versions = {}
     for name in ("numpy", "scipy", "astropy", "emcee"):
@@ -68,11 +82,25 @@ def runtime_manifest(workflow: str) -> dict:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             versions[name] = "unavailable"
-    return {"protocol": "standard-astro-task/1", "workflow": workflow, "files": files, "libraries": versions}
+    return {"protocol": "standard-astro-task/2", "workflow": workflow, "files": files, "libraries": versions}
 
 
 def execution_input(step, predecessors: list[dict]) -> dict:
     args = dict(step.inputs)
+    if step.tool_name == "run_research_matrix":
+        # The coordinator supplies only verified predecessors from this exact
+        # immutable plan. Do not let a planner change the registered preset's
+        # probe scope, add another cell or enable an extended-model sampler.
+        plans = [entry for entry in predecessors
+                 if entry.get("tool") == "plan_research_program" and isinstance(entry.get("result"), dict)]
+        plan = plans[0]["result"].get("research_plan") if len(plans) == 1 else None
+        expected_matrix = [{"label": "BAO only", "dataset_keys": ["desi_dr2_bao"], "model": "lcdm", "baseline_only": False}]
+        if (not isinstance(plan, dict) or plan.get("candidate_dataset_keys") != ["desi_dr2_bao"]
+                or plan.get("model_families") != ["lcdm"] or plan.get("required_probes") != ["BAO"]
+                or plan.get("research_question") != plans[0].get("input", {}).get("question")
+                or plan.get("proposed_experiment_matrix") != expected_matrix):
+            raise ValueError("Verified research plan must contain exactly the registered DESI DR2 BAO-only LCDM matrix cell")
+        args["research_plan"] = plan
     if step.tool_name in {"build_evidence_graph", "verify_research_facts", "export_research_report"}:
         # This accumulator contains only verified jobs from this exact task
         # plan, never caller payload or old chat messages. It is not exposed

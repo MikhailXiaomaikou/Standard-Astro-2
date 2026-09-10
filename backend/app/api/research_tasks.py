@@ -31,14 +31,19 @@ async def _command(db, action, *args, **kwargs):
 
 
 @router.get("", response_model=TaskList)
-async def list_tasks(status: str | None = None, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
+async def list_tasks(status: str | None = None, workspace_id: uuid.UUID | None = None, chat_session_id: uuid.UUID | None = None,
+                     offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100),
                      db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     filters = [ResearchTask.user_id == user.id]
     if status:
         filters.append(ResearchTask.status == status)
+    if workspace_id:
+        filters.append(ResearchTask.workspace_id == workspace_id)
+    if chat_session_id:
+        filters.append(ResearchTask.chat_session_id == chat_session_id)
     count = await db.scalar(select(func.count()).select_from(ResearchTask).where(*filters))
     rows = (await db.scalars(select(ResearchTask).where(*filters).order_by(ResearchTask.created_at.desc(), ResearchTask.id).offset(offset).limit(limit))).all()
-    return {"items": [await tasks.serialize_task(db, row, detailed=False) for row in rows], "total": int(count or 0)}
+    return {"items": [await _command(db, tasks.serialize_task, row, detailed=False) for row in rows], "total": int(count or 0)}
 
 
 @router.post("", response_model=TaskView)
@@ -49,7 +54,7 @@ async def create_task(command: TaskCreate, db: AsyncSession = Depends(get_db), u
 
 @router.get("/{task_id}", response_model=TaskView)
 async def get_task(task_id: uuid.UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    return await tasks.serialize_task(db, await _command(db, tasks.owned_task, user.id, task_id))
+    return await _command(db, tasks.serialize_task, await _command(db, tasks.owned_task, user.id, task_id))
 
 
 @router.post("/{task_id}/plans", response_model=TaskView)
@@ -84,6 +89,6 @@ async def task_events(task_id: uuid.UUID, after_seq: int = Query(0, ge=0), limit
 
 
 @router.get("/{task_id}/result", response_model=TaskResultView)
-async def task_result(task_id: uuid.UUID, plan_version: int | None = Query(None, ge=1),
+async def task_result(task_id: uuid.UUID, plan_version: int | None = Query(None, ge=0),
                       db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     return await _command(db, tasks.historical_result, user.id, task_id, plan_version)
