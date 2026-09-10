@@ -13,6 +13,7 @@ import {
 } from "../../api/client";
 import type { UserToolDefinition } from "../../api/userTools";
 import type { DisplayMessage } from "./chatMessages";
+import { chatTranslations } from "../../i18n/chat";
 
 export type ExportAction = "markdown" | "notebook" | "html" | "latex" | "bibtex";
 export type JournalFormat = "aastex" | "mnras" | "aa";
@@ -32,40 +33,43 @@ export interface ToastState {
   tone: "success" | "error" | "info";
 }
 
-function sanitizeAiFailureForUser(errorDetail: string): string {
+type ChatTranslate = (key: string) => string;
+const englishChat: ChatTranslate = (key) => chatTranslations[key]?.en ?? key;
+
+function sanitizeAiFailureForUser(errorDetail: string, t: ChatTranslate = englishChat): string {
   const detail = String(errorDetail || "").trim();
   if (/All configured AI backends failed|backend failed|OpenAI CLI backend failed|deepseek|anthropic|openai/i.test(detail)) {
-    return "The selected AI backend failed before it could produce a verified final answer. No scientific result should be inferred from this failed turn.";
+    return `${t("chat.failure.backend")} ${t("chat.failure.no_result")}`;
   }
-  return detail || "The selected AI backend failed before it could produce a verified final answer.";
+  return detail || t("chat.failure.backend");
 }
 
-export function buildBackendFailureMessage(errorDetail: string, hint = ""): string {
+export function buildBackendFailureMessage(errorDetail: string, hint = "", t: ChatTranslate = englishChat): string {
   return [
-    sanitizeAiFailureForUser(errorDetail),
+    sanitizeAiFailureForUser(errorDetail, t),
     "",
-    "No tool-grounded scientific conclusion was produced. Please retry, switch model/provider, or narrow the request.",
+    t("chat.failure.no_conclusion"),
     hint,
   ].filter(Boolean).join("\n");
 }
 
-export function buildToolGroundedErrorFallback(errorDetail: string, actions: ChatAction[]): string {
+export function buildToolGroundedErrorFallback(errorDetail: string, actions: ChatAction[], t: ChatTranslate = englishChat): string {
   const toolNames = Array.from(new Set(
     actions
       .map((action) => String(action.action || "").trim())
       .filter(Boolean),
   ));
   const visibleTools = toolNames.length
-    ? toolNames.slice(0, 8).join(", ") + (toolNames.length > 8 ? `, +${toolNames.length - 8} more` : "")
-    : "the streamed tool cards";
+    ? toolNames.slice(0, 8).join(", ") + (toolNames.length > 8 ? t("chat.failure.more_tools").replace("{count}", String(toolNames.length - 8)) : "")
+    : t("chat.failure.tool_cards");
   return [
-    "The research tools streamed results, but the final language synthesis failed before a normal prose answer could be produced.",
+    t("chat.failure.synthesis"),
     "",
-    `Executed tool cards are still visible below: ${visibleTools}. Treat those tool cards as the source of truth for this turn.`,
+    t("chat.failure.cards").replace("{tools}", visibleTools),
     "",
-    "No additional scientific conclusion is being added by this fallback. Rerun the missing evidence path before quoting posterior, fit, tension, or significance values.",
+    t("chat.failure.no_extra_claims"),
     "",
-    `Technical failure: ${sanitizeAiFailureForUser(errorDetail)}`,
+    `${t("chat.failure.technical")} ${sanitizeAiFailureForUser(errorDetail, t)}`,
   ].join("\n");
 }
 

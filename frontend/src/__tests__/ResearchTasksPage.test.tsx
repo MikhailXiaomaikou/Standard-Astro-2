@@ -60,6 +60,38 @@ describe("persistent research workbench", () => {
     expect(first.idempotency_key).toBe(second.idempotency_key);
     expect(second).toMatchObject({ workflow: "desi_dr2_bao_lcdm", inputs: { dataset: "desi_dr2_bao", model: "lcdm", n_samples: 4000 } });
   });
+  it("submits the largest supported seed unchanged when creating a research task", async () => {
+    render(app("/tasks"));
+    fireEvent.change(await screen.findByLabelText("tasks.name"), { target: { value: "Maximum seed study" } });
+    fireEvent.change(screen.getByLabelText("tasks.goal"), { target: { value: "Explore the fixed DR2 BAO workflow" } });
+    const seed = screen.getByRole("spinbutton", { name: "tasks.seed" });
+    fireEvent.change(seed, { target: { value: "4294967295" } });
+    expect(seed).toBeValid();
+    fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+    await waitFor(() => expect(mock.create).toHaveBeenCalledWith(expect.objectContaining({ inputs: expect.objectContaining({ random_seed: 4294967295 }) })));
+  });
+  it("preserves the largest supported seed in a new immutable plan", async () => {
+    const inputs = { dataset: "desi_dr2_bao" as const, model: "lcdm" as const, n_samples: 4000 as const, random_seed: 1234 };
+    const current = task({ workflow: "desi_dr2_bao_lcdm", plans: [{ ...task().plans[0], inputs }] });
+    mock.get.mockResolvedValue(current); mock.plan.mockResolvedValue(current);
+    render(app());
+    fireEvent.click(await screen.findByRole("button", { name: "tasks.revise" }));
+    const seed = screen.getByRole("spinbutton", { name: "tasks.seed" });
+    fireEvent.change(seed, { target: { value: "4294967295" } });
+    expect(seed).toBeValid();
+    fireEvent.click(screen.getByRole("button", { name: "tasks.save_plan" }));
+    await waitFor(() => expect(mock.plan).toHaveBeenCalledWith("task-a", 2, { ...inputs, random_seed: 4294967295 }));
+  });
+  it.each([-1, .5, 4294967296])("still rejects invalid seed %s before submitting a task", async (value) => {
+    render(app("/tasks"));
+    fireEvent.change(await screen.findByLabelText("tasks.name"), { target: { value: "Invalid seed study" } });
+    fireEvent.change(screen.getByLabelText("tasks.goal"), { target: { value: "Explore the fixed DR2 BAO workflow" } });
+    const seed = screen.getByRole("spinbutton", { name: "tasks.seed" });
+    fireEvent.change(seed, { target: { value: String(value) } });
+    expect(seed).toBeInvalid();
+    fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+    expect(mock.create).not.toHaveBeenCalled();
+  });
   it("discards private data and late requests on account change", async () => {
     let finish: (value: ResearchTask) => void = () => {};
     mock.get.mockImplementationOnce(() => new Promise<ResearchTask>((resolve) => { finish = resolve; }));

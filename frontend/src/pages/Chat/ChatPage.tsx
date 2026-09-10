@@ -95,11 +95,12 @@ export const NEXT_STEPS_PANEL_ACTIONS: Array<{ label: string; prompt: string }> 
 ];
 
 function NextStepsPanel({ onSend }: { onSend: (msg: string) => void }) {
+  const { t } = useI18n();
   return (
     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: "8px 0", borderTop: "1px solid var(--color-border)" }}>
       {NEXT_STEPS_PANEL_ACTIONS.map((s, i) => (
         <button key={i} className="btn-ghost btn-small" onClick={() => onSend(s.prompt)} style={{ fontSize: "0.75rem" }}>
-          {s.label}
+          {t(`chat.ui.next.${i}`)}
         </button>
       ))}
     </div>
@@ -215,17 +216,17 @@ export default function ChatPage() {
 
   const ensurePersistedSession = useCallback(async () => {
     if (messages.length === 0) {
-      throw new Error("Save at least one message before sharing or snapshotting this session");
+      throw new Error(t("chat.ui.save_before_sharing"));
     }
     if (!user) {
-      throw new Error("Sign in to manage collaboration features");
+      throw new Error(t("chat.ui.sign_in_collaboration"));
     }
     const data = messages.map(serializeDisplayMessage);
     const saved = await saveChatSession(data, currentSessionId || undefined);
     setCurrentSessionId(saved.id);
     refreshSessions();
     return saved.id;
-  }, [currentSessionId, messages, refreshSessions, user]);
+  }, [currentSessionId, messages, refreshSessions, user, t]);
 
   const {
     paperModalOpen,
@@ -481,7 +482,7 @@ export default function ChatPage() {
   const handleSaveSession = async () => {
     if (messages.length === 0) return;
     await flushServerSaveRef.current();
-    showToast(user ? "Chat saved" : "Chat saved locally");
+    showToast(t(user ? "chat.ui.saved_chat" : "chat.ui.saved_local"));
   };
 
   // Auto-save: queue a debounced server save after each AI response completes
@@ -606,7 +607,7 @@ export default function ChatPage() {
       refreshSessions();
     } catch {
       setCurrentSessionTitle(prevTitle);
-      showToast("Failed to rename session", "error");
+      showToast(t("chat.ui.rename_failed"), "error");
     }
   };
 
@@ -640,10 +641,10 @@ export default function ChatPage() {
         pythonSessionIdRef.current = crypto.randomUUID();
         saveChatHistory(loaded, storageScope);
         refreshSessions();
-        showToast(`Imported "${result.title}" (${result.message_count} messages)`, "success");
+        showToast(t("chat.ui.imported").replace("{title}", result.title).replace("{count}", String(result.message_count)), "success");
       } catch (err) {
-        const detail = err instanceof Error ? err.message : "Import failed";
-        showToast(`Import failed: ${detail}`, "error");
+        const detail = err instanceof Error ? err.message : t("chat.ui.import_failed");
+        showToast(`${t("chat.ui.import_failed")}: ${detail}`, "error");
       }
     };
     input.click();
@@ -662,9 +663,9 @@ export default function ChatPage() {
         saveChatHistory(loaded, storageScope);
       })
       .catch(() => {
-        showToast("Could not load the requested session", "error");
+        showToast(t("chat.ui.load_failed"), "error");
       });
-  }, [showToast, user, storageScope]);
+  }, [showToast, user, storageScope, t]);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -728,11 +729,23 @@ export default function ChatPage() {
     }
   };
 
-  const handleSend = async (overrideText?: string) => {
+  const handleSend = async (overrideText?: string, retryPendingId?: string) => {
     const text = (overrideText ?? input).trim();
     if (!text || loading) return;
+    // Every entry point shares the button's readiness check. In particular,
+    // keep drafts intact while the server checks keys or a local CLI backend.
+    if (!aiBackendReady) {
+      showToast(t(serverBackendReady === null ? "chat.ui.checking_backend" : "chat.ui.configure_before_send"), "info");
+      return;
+    }
     const startFresh = freshChatRequestRef.current;
-    const baseMessages = startFresh ? [] : messagesRef.current;
+    // Retain the original evidence, and mark a previous attempt as retried only
+    // after readiness succeeds, in the same update that appends the new turn.
+    const baseMessages = startFresh ? [] : messagesRef.current.map((message) => (
+      retryPendingId && message.id === retryPendingId && message._pending
+        ? { ...message, _pending: undefined, content: message.content || t("chat.ui.retry_started") }
+        : message
+    ));
     const sessionIdForRequest = startFresh ? null : currentSessionIdRef.current;
     if (startFresh) {
       currentSessionIdRef.current = null;
@@ -922,8 +935,8 @@ export default function ChatPage() {
         id: pendingId,
         role: "assistant",
 	        content: hasStreamedToolResults
-	          ? buildToolGroundedErrorFallback(errorDetail, streamedActions)
-	          : buildBackendFailureMessage(errorDetail, hint),
+            ? buildToolGroundedErrorFallback(errorDetail, streamedActions, t)
+            : buildBackendFailureMessage(errorDetail, hint, t),
         actions: streamedActions.length > 0 ? streamedActions : undefined,
         _action_hint: !hasStreamedToolResults && errorClass === "payload_too_large" ? "new_chat" : undefined,
       };
@@ -1008,7 +1021,7 @@ export default function ChatPage() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
     }
@@ -1025,7 +1038,7 @@ export default function ChatPage() {
         <span data-testid="fresh-chat-ready" hidden />
       )}
       {toast && (
-        <div className="chat-toast" style={{
+        <div className="chat-toast" role="status" style={{
           background: toast.tone === "error" ? "#ef4444" : toast.tone === "info" ? "#0ea5e9" : "#22c55e",
         }}>{toast.message}</div>
       )}
@@ -1058,10 +1071,10 @@ export default function ChatPage() {
             {currentSessionId && !editingTitle ? (
               <h2
                 className="chat-header-title-editable"
-                onClick={() => { setTitleDraft(currentSessionTitle || "New Chat"); setEditingTitle(true); }}
-                title="Click to rename"
+                onClick={() => { setTitleDraft(currentSessionTitle || t("chat.ui.new_chat")); setEditingTitle(true); }}
+                title={t("chat.ui.rename")}
               >
-                {currentSessionTitle || "New Chat"}
+                {currentSessionTitle || t("chat.ui.new_chat")}
                 <span className="chat-header-rename-hint">✎</span>
               </h2>
             ) : editingTitle ? (
@@ -1083,12 +1096,12 @@ export default function ChatPage() {
             <p className="chat-header-subtitle">
               {currentSessionId && saveStatus !== "idle" && (
                 <span className={`chat-save-indicator chat-save-${saveStatus}`}>
-                  {saveStatus === "saving" && "● Saving..."}
-                  {saveStatus === "saved" && "● Saved"}
-                  {saveStatus === "unsaved" && "● Unsaved changes"}
+                  {saveStatus === "saving" && `● ${t("chat.ui.saving")}`}
+                  {saveStatus === "saved" && `● ${t("chat.ui.saved")}`}
+                  {saveStatus === "unsaved" && `● ${t("chat.ui.unsaved")}`}
                 </span>
               )}
-              {!currentSessionId && "Ask about astronomical objects, build pipelines, or run ADQL queries"}
+              {!currentSessionId && t("chat.ui.subtitle")}
             </p>
           </div>
           <div style={{ display: "flex", gap: "0.4rem" }}>
@@ -1104,7 +1117,7 @@ export default function ChatPage() {
                 disabled={shareLoading}
                 onClick={() => { void handleOpenCollaboration(); }}
               >
-                {shareLoading ? "Opening..." : "Share / Snapshots"}
+                {t(shareLoading ? "chat.ui.opening" : "chat.ui.share_snapshots")}
               </button>
             )}
             {user && messages.length > 0 && (
@@ -1114,7 +1127,7 @@ export default function ChatPage() {
                 disabled={paperLoading || paperGenerating}
                 onClick={() => { void handleOpenPaperDraft(); }}
               >
-                {paperLoading ? "Checking..." : paperGenerating ? "Generating..." : "Generate Paper Draft"}
+                {t(paperLoading ? "chat.ui.checking" : paperGenerating ? "chat.ui.generating" : "chat.ui.paper_draft")}
               </button>
             )}
             <a
@@ -1145,13 +1158,13 @@ export default function ChatPage() {
                   );
                 }}
               >
-                {exporting.markdown ? "Exporting..." : t("common.export")}
+                {exporting.markdown ? t("chat.ui.exporting") : t("common.export")}
               </button>
               <button
                 type="button"
                 className="btn-secondary btn-small"
                 disabled={exporting.html}
-                title="Self-contained HTML — opens in any browser, figures embedded, Ctrl+P to print as PDF"
+                title={t("chat.ui.html_export")}
                 onClick={() => {
                   const data = messages.map(serializeDisplayMessage);
                   void handleExport(
@@ -1162,7 +1175,7 @@ export default function ChatPage() {
                   );
                 }}
               >
-                {exporting.html ? "Exporting..." : "HTML"}
+                {exporting.html ? t("chat.ui.exporting") : "HTML"}
               </button>
               <button
                 type="button"
@@ -1178,7 +1191,7 @@ export default function ChatPage() {
                   );
                 }}
               >
-                {exporting.notebook ? "Exporting..." : "Notebook"}
+                {exporting.notebook ? t("chat.ui.exporting") : "Notebook"}
               </button>
               <button
                 type="button"
@@ -1197,7 +1210,7 @@ export default function ChatPage() {
                   );
                 }}
               >
-                {exporting.latex ? "Exporting..." : "LaTeX"}
+                {exporting.latex ? t("chat.ui.exporting") : "LaTeX"}
               </button>
               <button
                 type="button"
@@ -1210,11 +1223,11 @@ export default function ChatPage() {
                     "BibTeX",
                     "references.bib",
                     () => exportChatBibTeX(data),
-                    { emptyMessage: "No references found to export", skipDownloadWhenEmpty: true },
+                    { emptyMessage: t("chat.ui.no_references"), skipDownloadWhenEmpty: true },
                   );
                 }}
               >
-                {exporting.bibtex ? "Exporting..." : "BibTeX"}
+                {exporting.bibtex ? t("chat.ui.exporting") : "BibTeX"}
               </button>
               </>
             )}
@@ -1269,7 +1282,7 @@ export default function ChatPage() {
               fontSize: "0.8rem",
             }}
           >
-            Using {modelDisplayLabel(selectedModelStatus)}. Model selection is manual; fallback only runs after backend failure.
+            {t("chat.ui.model_selected").replace("{model}", modelDisplayLabel(selectedModelStatus))}
           </div>
         )}
         {/* F4.1: top-of-chat banner when no server-side backend is configured.
@@ -1294,10 +1307,8 @@ export default function ChatPage() {
             }}
           >
             <div>
-              <strong>AI backend not configured.</strong> Add an API key
-              below (encrypted on the server) before sending messages.
-              Anthropic, OpenAI, and
-              DeepSeek are all supported.
+              <strong>{t("chat.ui.backend_unconfigured")}</strong>{" "}
+              {t("chat.ui.backend_setup_body")}
             </div>
             <button
               type="button"
@@ -1313,7 +1324,7 @@ export default function ChatPage() {
                 cursor: "pointer",
               }}
             >
-              Open Account → API keys
+              {t("chat.ui.open_keys")}
             </button>
           </div>
         )}
@@ -1331,8 +1342,7 @@ export default function ChatPage() {
               fontSize: "0.82rem",
             }}
           >
-            Using server-side AI backend ({serverBackendList.join(", ")}).
-            You can add your own encrypted server-side key for better rate limits.
+            {t("chat.ui.server_backend").replace("{providers}", serverBackendList.join(", "))}
           </div>
         )}
         {!aiBackendReady && (
@@ -1341,7 +1351,7 @@ export default function ChatPage() {
         {aiBackendReady && messages.length === 0 && !loading && (
           <div className="chat-empty">
             <div className="chat-empty-icon">&#x2728;</div>
-            <h3>How can I help with your research?</h3>
+            <h3>{t("chat.ui.welcome")}</h3>
             <div className="chat-templates-grid">
               {[
                 { icon: "\u{1F4CF}", title: t("template.hr_diagram"), prompt: t("template.hr_desc"), difficulty: "beginner" as const },
@@ -1376,7 +1386,6 @@ export default function ChatPage() {
           executingActions={executingActions}
           conversationProvenance={conversationProvenance}
           messagesEndRef={messagesEndRef}
-          setMessages={setMessages}
           setInput={setInput}
           showToast={showToast}
           handleSend={handleSend}
@@ -1452,20 +1461,20 @@ export default function ChatPage() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={dragOver ? "Drop FITS or CSV file here..." : t("chat.placeholder")}
+            placeholder={dragOver ? t("chat.ui.drop_file") : t("chat.placeholder")}
             rows={1}
             disabled={loading}
-            aria-label="Message input"
+            aria-label={t("chat.ui.message_input")}
           />
           {loading ? (
             <button
               className="btn-secondary"
               onClick={handleStop}
               style={{ background: "#b00020", color: "#fff", marginRight: 4 }}
-              title="Abort this reply (R0d)"
-              aria-label="Stop"
+              title={t("chat.ui.stop_reply")}
+              aria-label={t("chat.ui.stop")}
             >
-              ■ Stop
+              ■ {t("chat.ui.stop")}
             </button>
           ) : null}
           <button
@@ -1482,10 +1491,10 @@ export default function ChatPage() {
             disabled={!input.trim() || loading || !aiBackendReady}
             title={
               !aiBackendReady
-                ? "No AI backend configured — add an API key in Settings"
-                : "Send message (Enter)"
+                ? t(serverBackendReady === null ? "chat.ui.checking_backend" : "chat.ui.configure_before_send")
+                : t("chat.ui.send_enter")
             }
-            aria-label="Send message"
+            aria-label={t("chat.ui.send")}
           >
             &#x2191;
           </button>

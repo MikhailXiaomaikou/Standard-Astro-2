@@ -18,6 +18,7 @@ import {
 } from "../../api/client";
 import type { ProviderMeta } from "../../api/client";
 import { useAuth } from "../../context/AuthContext";
+import { useI18n } from "../../i18n";
 
 const PROVIDERS: Record<string, ProviderMeta> = {
   anthropic: { name: "Anthropic (Claude)", prefix: "sk-ant-" },
@@ -44,7 +45,22 @@ function getDefaultModel(provider: string): string {
   return DEFAULT_AI_MODEL_BY_PROVIDER[provider] || `${provider}:default`;
 }
 
+type Notice = { key: string; values?: Record<string, string>; detail?: string };
+
+function noticeText(t: (key: string) => string, notice: Notice): string {
+  let text = t(notice.key);
+  for (const [key, value] of Object.entries(notice.values || {})) text = text.replaceAll(`{${key}}`, value);
+  return notice.detail ? `${text} ${notice.detail}` : text;
+}
+
 export default function SettingsPage() {
+  const { t } = useI18n();
+  const providerName = (provider: string) => provider === "local" || provider === "custom"
+    ? t(`account.provider.${provider}`) : PROVIDERS[provider]?.name || provider;
+  const modelText = (id: string, part: "label" | "detail", fallback: string) => {
+    const key = `account.model.${id}.${part}`;
+    return t(key) === key ? fallback : t(key);
+  };
   // Values are masked server responses, never raw API keys.
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [keysLoading, setKeysLoading] = useState(true);
@@ -56,7 +72,7 @@ export default function SettingsPage() {
     || getDefaultModel(getStoredPreferredProvider())
   ));
   const [keyInput, setKeyInput] = useState("");
-  const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [message, setMessage] = useState<(Notice & { type: "ok" | "err"; provider?: string }) | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,7 +85,7 @@ export default function SettingsPage() {
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setMessage({ type: "err", text: apiErrorMessage(error, "Could not load saved API keys.") });
+        setMessage({ type: "err", key: "account.keys.load_error", detail: apiErrorMessage(error) });
       })
       .finally(() => {
         if (!cancelled) setKeysLoading(false);
@@ -110,9 +126,9 @@ export default function SettingsPage() {
         setPreferredModel(getPreferredAiModelProfile(selectedProvider) || getDefaultModel(selectedProvider));
       }
       setKeyInput("");
-      setMessage({ type: "ok", text: `${PROVIDERS[selectedProvider]?.name || selectedProvider} key saved securely.` });
+      setMessage({ type: "ok", key: "account.keys.saved", provider: selectedProvider });
     } catch (error: unknown) {
-      setMessage({ type: "err", text: apiErrorMessage(error, "Could not save the API key.") });
+      setMessage({ type: "err", key: "account.keys.save_error", detail: apiErrorMessage(error) });
     } finally {
       setKeyMutationPending(false);
     }
@@ -130,9 +146,9 @@ export default function SettingsPage() {
         const fallback = CHAT_PROVIDERS.find((candidate) => Boolean(next[candidate])) || DEFAULT_AI_PROVIDER;
         selectProvider(fallback);
       }
-      setMessage({ type: "ok", text: `${PROVIDERS[provider]?.name || provider} key removed.` });
+      setMessage({ type: "ok", key: "account.keys.removed", provider });
     } catch (error: unknown) {
-      setMessage({ type: "err", text: apiErrorMessage(error, "Could not remove the API key.") });
+      setMessage({ type: "err", key: "account.keys.remove_error", detail: apiErrorMessage(error) });
     } finally {
       setKeyMutationPending(false);
     }
@@ -142,13 +158,12 @@ export default function SettingsPage() {
 
   return (
     <div className="settings-page">
-      <h1>Settings</h1>
+      <h1>{t("account.settings")}</h1>
 
       <section className="settings-section">
-        <h2>AI API Keys</h2>
+        <h2>{t("account.keys.title")}</h2>
         <p className="settings-desc">
-          Configure API keys for AI providers. The AI assistant uses your manually selected
-          provider and model; fallback is only used when that backend fails.
+          {t("account.keys.description")}
         </p>
         <div
           role="note"
@@ -164,25 +179,23 @@ export default function SettingsPage() {
           }}
         >
           <div style={{ fontWeight: 600, marginBottom: 4 }}>
-            Keys are encrypted on the server
+            {t("account.keys.storage_title")}
           </div>
           <div style={{ color: "var(--color-text-secondary)" }}>
-            Raw keys are sent once over HTTPS, encrypted at rest, and never returned to this browser. Only masked values are shown below.
+            {t("account.keys.storage_body")} {t("account.keys.transport")}
           </div>
         </div>
         {IS_LOCAL_BROWSER && (
           <p className="settings-desc">
-            Local OpenAI CLI uses this machine&apos;s Codex/OpenAI CLI login and requires
-            <code> OPENAI_CLI_ENABLED=1 </code> on the local backend. It requests
-            Standard Astro tools, including network/archive and database tools,
-            through a backend-executed JSON bridge and is not available on the
-            hosted Render deployment.
+            {t("account.keys.local_cli_before")}
+            <code> OPENAI_CLI_ENABLED=1 </code>
+            {t("account.keys.local_cli_after")}
           </p>
         )}
 
         <div className="settings-key-form" style={{ marginBottom: 12 }}>
           <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <span>Preferred AI provider for chat</span>
+            <span>{t("account.keys.provider")}</span>
             <select
               value={preferredProvider}
               onChange={(e) => selectProvider(e.target.value)}
@@ -190,13 +203,13 @@ export default function SettingsPage() {
             >
               {CHAT_PROVIDERS.map((provider) => (
                 <option key={provider} value={provider}>
-                  {PROVIDERS[provider]?.name || provider}{keys[provider] ? "" : " (no key saved)"}
+                  {providerName(provider)}{keys[provider] ? "" : t("account.keys.no_key")}
                 </option>
               ))}
             </select>
           </label>
           <label style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 10 }}>
-            <span>Model</span>
+            <span>{t("account.keys.model")}</span>
             <select
               value={preferredModel}
               onChange={(e) => setPreferredModel(e.target.value)}
@@ -204,13 +217,13 @@ export default function SettingsPage() {
             >
               {(AI_MODEL_OPTIONS[preferredProvider] || []).map((option) => (
                 <option key={option.id} value={option.id}>
-                  {option.label}{option.detail ? ` - ${option.detail}` : ""}
+                  {modelText(option.id, "label", option.label)}{option.detail ? ` - ${modelText(option.id, "detail", option.detail)}` : ""}
                 </option>
               ))}
             </select>
           </label>
           <p className="settings-desc" style={{ marginTop: 8 }}>
-            Model selection is manual. Fallbacks are only used if the selected backend fails.
+            {t("account.keys.manual_selection")}
           </p>
         </div>
 
@@ -218,14 +231,14 @@ export default function SettingsPage() {
           <div className="settings-keys-list">
             {configuredKeys.map(([provider, key]) => (
               <div key={provider} className="settings-key-row">
-                <span className="settings-key-provider">{PROVIDERS[provider]?.name || provider}</span>
+                <span className="settings-key-provider">{providerName(provider)}</span>
                 <code className="settings-key-masked">{key}</code>
                 <button
                   className="btn-danger-sm"
                   disabled={keyMutationPending}
                   onClick={() => { void handleDelete(provider); }}
                 >
-                  Remove
+                  {t("account.keys.remove")}
                 </button>
               </div>
             ))}
@@ -234,18 +247,20 @@ export default function SettingsPage() {
 
         <form className="settings-key-form" onSubmit={handleSave}>
           <select
+            aria-label={t("account.keys.key_provider")}
             value={selectedProvider}
             onChange={(e) => setSelectedProvider(e.target.value)}
             className="settings-select"
           >
-            {Object.entries(PROVIDERS).filter(([id]) => id !== "local").map(([id, meta]) => (
+            {Object.keys(PROVIDERS).filter((id) => id !== "local").map((id) => (
               <option key={id} value={id}>
-                {meta.name}{keys[id] ? " (update)" : ""}
+                {providerName(id)}{keys[id] ? t("account.keys.update_suffix") : ""}
               </option>
             ))}
           </select>
           <input
             type="password"
+            aria-label={t("account.keys.input")}
             placeholder={PROVIDERS[selectedProvider]?.prefix + "..."}
             value={keyInput}
             onChange={(e) => setKeyInput(e.target.value)}
@@ -253,14 +268,14 @@ export default function SettingsPage() {
             autoComplete="off"
           />
           <button type="submit" className="btn-primary" disabled={!keyInput.trim() || keyMutationPending}>
-            {keys[selectedProvider] ? "Update" : "Save"}
+            {t(keys[selectedProvider] ? "account.keys.update" : "account.keys.save")}
           </button>
         </form>
 
-        {keysLoading && <p className="settings-desc">Loading saved keys...</p>}
+        {keysLoading && <p className="settings-desc">{t("account.keys.loading")}</p>}
 
         {message && (
-          <p className={`settings-msg settings-msg-${message.type}`}>{message.text}</p>
+          <p className={`settings-msg settings-msg-${message.type}`}>{noticeText(t, { ...message, values: message.provider ? { provider: providerName(message.provider) } : message.values })}</p>
         )}
       </section>
 
@@ -280,6 +295,7 @@ function GoogleDeletionReauth({
   disabled: boolean;
   onCredential: (credential: string) => void;
 }) {
+  const { t } = useI18n();
   const buttonRef = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(Boolean(window.google));
 
@@ -327,7 +343,7 @@ function GoogleDeletionReauth({
   return (
     <div
       ref={buttonRef}
-      aria-label="Re-authenticate with Google before account deletion"
+      aria-label={t("account.delete.google_label")}
       style={{ opacity: disabled ? .5 : 1, pointerEvents: disabled ? "none" : "auto" }}
     />
   );
@@ -335,16 +351,17 @@ function GoogleDeletionReauth({
 
 function PrivacyControls() {
   const { user, logout } = useAuth();
+  const { t, lang } = useI18n();
   const [analyticsEnabled, setAnalyticsEnabled] = useState(false);
   const [analyticsRetentionDays, setAnalyticsRetentionDays] = useState(30);
   const [privacyLoading, setPrivacyLoading] = useState(true);
   const [privacyPending, setPrivacyPending] = useState(false);
-  const [privacyMessage, setPrivacyMessage] = useState<string | null>(null);
+  const [privacyMessage, setPrivacyMessage] = useState<Notice | null>(null);
   const [confirmation, setConfirmation] = useState("");
   const [password, setPassword] = useState("");
   const [googleCredential, setGoogleCredential] = useState("");
   const [deletePending, setDeletePending] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<Notice | null>(null);
   const [deletionReceipt, setDeletionReceipt] = useState<{
     receipt: string;
     backupExpiry: string;
@@ -362,7 +379,7 @@ function PrivacyControls() {
         }
       })
       .catch((error: unknown) => {
-        if (!cancelled) setPrivacyMessage(apiErrorMessage(error, "Could not load privacy preferences."));
+        if (!cancelled) setPrivacyMessage({ key: "account.privacy.load_error", detail: apiErrorMessage(error) });
       })
       .finally(() => { if (!cancelled) setPrivacyLoading(false); });
     return () => { cancelled = true; };
@@ -376,10 +393,10 @@ function PrivacyControls() {
       setAnalyticsEnabled(preference.analytics_enabled);
       setAnalyticsRetentionDays(preference.retention_days);
       setPrivacyMessage(preference.analytics_enabled
-        ? `Optional product analytics enabled. Research content is excluded and events expire after ${preference.retention_days} days.`
-        : "Product analytics disabled. Existing analytics events were deleted.");
+        ? { key: "account.privacy.enabled", values: { days: String(preference.retention_days) } }
+        : { key: "account.privacy.disabled" });
     } catch (error: unknown) {
-      setPrivacyMessage(apiErrorMessage(error, "Could not save the privacy preference."));
+      setPrivacyMessage({ key: "account.privacy.save_error", detail: apiErrorMessage(error) });
     } finally {
       setPrivacyPending(false);
     }
@@ -409,7 +426,7 @@ function PrivacyControls() {
       sessionStorage.clear();
       logout({ state: { accountDeletionReceipt: receipt } });
     } catch (error: unknown) {
-      setDeleteError(apiErrorMessage(error, "Account deletion could not be safely scheduled."));
+      setDeleteError({ key: "account.delete.error", detail: apiErrorMessage(error) });
     } finally {
       setDeletePending(false);
     }
@@ -417,19 +434,15 @@ function PrivacyControls() {
 
   return (
     <section className="settings-section" aria-labelledby="privacy-heading">
-      <h2 id="privacy-heading">Privacy and deletion</h2>
+      <h2 id="privacy-heading">{t("account.privacy.title")}</h2>
       <p className="settings-desc">
-        Research records and private Evidence Packs remain until you delete them or your account.
-        Optional product analytics use only coarse product metadata, expire after {analyticsRetentionDays} days, and never
-        include claims, prompts, paper titles, URLs, DOI values, tool parameters, raw errors, or scientific numbers.
+        {t("account.privacy.retention").replace("{days}", String(analyticsRetentionDays))}
       </p>
       <p className="settings-desc">
-        See the hosted <a href="/privacy">Privacy Notice / 隐私说明</a> for this instance&apos;s
-        operator, contact, jurisdiction, retention, and deletion behavior.
+        {t("account.privacy.notice_before")}<a href="/privacy">{t("account.privacy.notice")}</a>{t("account.privacy.notice_after")}
       </p>
       <p className="settings-desc">
-        Successful account deletion also clears Standard Astro site storage in this browser.
-        Other browsers and downloaded files must be cleared separately.
+        {t("account.privacy.browser_cleanup")}
       </p>
 
       <label style={{ display: "flex", gap: 10, alignItems: "flex-start", margin: "12px 0" }}>
@@ -441,33 +454,31 @@ function PrivacyControls() {
           style={{ marginTop: 3 }}
         />
         <span>
-          <strong>Share privacy-filtered product analytics</strong><br />
-          <span className="settings-desc">Off by default. Turning it off also removes your existing product events.</span>
+          <strong>{t("account.privacy.analytics")}</strong><br />
+          <span className="settings-desc">{t("account.privacy.analytics_hint")}</span>
         </span>
       </label>
-      {privacyMessage && <p className="settings-msg">{privacyMessage}</p>}
+      {privacyMessage && <p className="settings-msg">{noticeText(t, privacyMessage)}</p>}
 
       <details style={{ marginTop: 18 }}>
         <summary style={{ color: "var(--color-red, #a73030)", cursor: "pointer", fontWeight: 650 }}>
-          Delete my account and research data
+          {t("account.delete.title")}
         </summary>
         {deletionReceipt ? (
           <div className="settings-msg settings-msg-ok" role="status" style={{ marginTop: 12 }}>
-            <strong>Account disabled and deletion accepted.</strong>
-            <p>Save this one-time receipt: <code>{deletionReceipt.receipt}</code></p>
+            <strong>{t("account.delete.accepted")}</strong>
+            <p>{t("account.delete.receipt")}<code>{deletionReceipt.receipt}</code></p>
             <p>
-              Cleanup {deletionReceipt.scheduled ? "was queued" : "will be retried by reconciliation"}.
-              Backup exclusion remains enforced by a restore-safe tombstone; backup expiry is {new Date(deletionReceipt.backupExpiry).toLocaleString()}.
+              {t(deletionReceipt.scheduled ? "account.delete.queued" : "account.delete.reconcile")} {t("account.delete.backup").replace("{date}", new Date(deletionReceipt.backupExpiry).toLocaleString(lang))}
             </p>
           </div>
         ) : (
           <form onSubmit={requestDeletion} className="settings-key-form" style={{ display: "grid", gap: 10, marginTop: 12 }}>
             <p className="settings-desc" style={{ margin: 0 }}>
-              This immediately stops login and cancels active research jobs. Data cleanup continues asynchronously.
-              Type <strong>{user?.username}</strong> and re-authenticate to continue.
+              {t("account.delete.warning")} {t("account.delete.confirm_before")}<strong>{user?.username}</strong>{t("account.delete.confirm_after")}
             </p>
             <label>
-              Confirm username
+              {t("account.delete.username")}
               <input
                 className="settings-input"
                 value={confirmation}
@@ -476,7 +487,7 @@ function PrivacyControls() {
               />
             </label>
             <label>
-              Current password
+              {t("account.delete.password")}
               <input
                 className="settings-input"
                 type="password"
@@ -487,7 +498,7 @@ function PrivacyControls() {
             </label>
             {user?.google_linked && (
               <div>
-                <span className="settings-desc">Or re-authenticate with the linked Google account:</span>
+                <span className="settings-desc">{t("account.delete.google")}</span>
                 <GoogleDeletionReauth
                   disabled={deletePending}
                   onCredential={(credential) => {
@@ -495,16 +506,16 @@ function PrivacyControls() {
                     setDeleteError(null);
                   }}
                 />
-                {googleCredential && <span className="settings-desc">Google re-authentication received.</span>}
+                {googleCredential && <span className="settings-desc">{t("account.delete.google_received")}</span>}
               </div>
             )}
-            {deleteError && <p className="settings-msg settings-msg-err">{deleteError}</p>}
+            {deleteError && <p className="settings-msg settings-msg-err">{noticeText(t, deleteError)}</p>}
             <button
               type="submit"
               className="btn-danger-sm"
               disabled={deletePending || confirmation !== user?.username || (!password && !googleCredential)}
             >
-              {deletePending ? "Scheduling safe deletion…" : "Permanently delete account"}
+              {t(deletePending ? "account.delete.pending" : "account.delete.submit")}
             </button>
           </form>
         )}
@@ -513,18 +524,19 @@ function PrivacyControls() {
   );
 }
 
-function apiErrorMessage(error: unknown, fallback: string): string {
+function apiErrorMessage(error: unknown): string | undefined {
   if (error && typeof error === "object" && "response" in error) {
     const detail = (error as { response?: { data?: { detail?: unknown } } }).response?.data?.detail;
     if (typeof detail === "string" && detail.trim()) return detail;
   }
-  return error instanceof Error && error.message ? error.message : fallback;
+  return error instanceof Error && error.message ? error.message : undefined;
 }
 
 function CoordinateConverter() {
+  const { t } = useI18n();
   const [raInput, setRaInput] = useState("");
   const [decInput, setDecInput] = useState("");
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<Notice | null>(null);
 
   function decToHMS(deg: number): string {
     const h = deg / 15;
@@ -577,67 +589,71 @@ function CoordinateConverter() {
 
     if (!isNaN(raDec) && !isNaN(decDec) && !raStr.includes(":") && !decStr.includes(":")) {
       // Decimal -> HMS/DMS
-      setResult(`RA: ${decToHMS(raDec)}    Dec: ${decToDMS(decDec)}`);
+      setResult({ key: "account.coordinates.sexagesimal", values: { ra: decToHMS(raDec), dec: decToDMS(decDec) } });
     } else {
       // HMS/DMS -> Decimal
       const raVal = hmsToDecRA(raStr);
       const decVal = dmsToDecDec(decStr);
       if (raVal !== null && decVal !== null) {
-        setResult(`RA: ${raVal.toFixed(6)} deg    Dec: ${decVal.toFixed(6)} deg`);
+        setResult({ key: "account.coordinates.degrees", values: { ra: raVal.toFixed(6), dec: decVal.toFixed(6) } });
       } else {
-        setResult("Could not parse input. Use decimal degrees or HH:MM:SS / DD:MM:SS format.");
+        setResult({ key: "account.coordinates.error" });
       }
     }
   }
 
   return (
     <section className="settings-section">
-      <h2>Coordinate Converter</h2>
+      <h2>{t("account.coordinates.title")}</h2>
       <p className="settings-desc">
-        Convert between decimal degrees and HMS/DMS format.
-        Enter decimal degrees to get HMS/DMS, or HMS/DMS (HH:MM:SS / +DD:MM:SS) to get decimal.
+        {t("account.coordinates.description")}
       </p>
       <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
         <label style={{ display: "flex", flexDirection: "column", fontSize: "0.8rem" }}>
-          RA
+          {t("account.coordinates.ra")}
           <input
             type="text"
             value={raInput}
             onChange={(e) => setRaInput(e.target.value)}
-            placeholder="180.0 or 12:00:00"
+            placeholder={t("account.coordinates.ra_placeholder")}
             className="settings-input"
             style={{ width: 160 }}
           />
         </label>
         <label style={{ display: "flex", flexDirection: "column", fontSize: "0.8rem" }}>
-          Dec
+          {t("account.coordinates.dec")}
           <input
             type="text"
             value={decInput}
             onChange={(e) => setDecInput(e.target.value)}
-            placeholder="45.0 or +45:00:00"
+            placeholder={t("account.coordinates.dec_placeholder")}
             className="settings-input"
             style={{ width: 160 }}
           />
         </label>
         <button className="btn-primary" onClick={handleConvert} style={{ height: 36 }}>
-          Convert
+          {t("account.coordinates.convert")}
         </button>
       </div>
       {result && (
-        <p style={{ marginTop: 8, fontFamily: "monospace", fontSize: "0.9rem" }}>{result}</p>
+        <p style={{ marginTop: 8, fontFamily: "monospace", fontSize: "0.9rem" }}>{noticeText(t, result)}</p>
       )}
     </section>
   );
 }
 
 function OperationLogSection() {
+  const { t, lang } = useI18n();
   const [log, setLog] = useState(getOperationLog);
+  const operationLabel = (type: string) => {
+    const key = `account.log.type.${type}`;
+    return t(key) === key ? type : t(key);
+  };
 
   function handleExportMarkdown() {
-    const lines = ["## Research Log", ""];
+    const lines = [`## ${t("account.log.export_title")}`, ""];
     for (const entry of log) {
-      const ts = new Date(entry.timestamp).toLocaleString();
+      const ts = new Date(entry.timestamp).toLocaleString(lang);
       lines.push(`- **${ts}** -- [${entry.type}] ${entry.detail}`);
     }
     const md = lines.join("\n");
@@ -657,32 +673,31 @@ function OperationLogSection() {
 
   return (
     <section className="settings-section">
-      <h2>Research Operation Log</h2>
+      <h2>{t("account.log.title")}</h2>
       <p className="settings-desc">
-        A record of your research actions (searches, queries, exports, visualizations).
-        Export as Markdown for inclusion in your paper&apos;s Methods section.
+        {t("account.log.description")}
       </p>
       <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
         <button className="btn-primary" onClick={handleExportMarkdown} disabled={log.length === 0}>
-          Export Markdown
+          {t("account.log.export")}
         </button>
         <button className="btn-secondary" onClick={handleClear} disabled={log.length === 0}>
-          Clear Log
+          {t("account.log.clear")}
         </button>
         <button className="btn-secondary" onClick={() => setLog(getOperationLog())}>
-          Refresh
+          {t("account.log.refresh")}
         </button>
       </div>
       {log.length === 0 ? (
-        <p style={{ color: "rgba(255,255,255,0.5)", fontSize: "0.85rem" }}>No operations logged yet.</p>
+        <p style={{ color: "rgba(255,255,255,0.5)", fontSize: "0.85rem" }}>{t("account.log.empty")}</p>
       ) : (
         <div style={{ maxHeight: 300, overflowY: "auto", fontSize: "0.8rem" }}>
           {log.slice().reverse().map((entry, i) => (
             <div key={i} style={{ padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
               <span style={{ color: "rgba(255,255,255,0.5)", marginRight: 8 }}>
-                {new Date(entry.timestamp).toLocaleString()}
+                {new Date(entry.timestamp).toLocaleString(lang)}
               </span>
-              <span style={{ color: "rgba(56,189,248,0.9)", marginRight: 8 }}>[{entry.type}]</span>
+              <span style={{ color: "rgba(56,189,248,0.9)", marginRight: 8 }}>[{operationLabel(entry.type)}]</span>
               <span>{entry.detail}</span>
             </div>
           ))}

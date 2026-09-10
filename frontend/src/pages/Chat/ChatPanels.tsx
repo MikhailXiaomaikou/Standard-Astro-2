@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { saveApiKey, writeStoredAiProvider } from "../../api/client";
 import type { DisplayMessage } from "./chatStorage";
+import { useI18n } from "../../i18n";
 
 // F3.2: Honest-abstention card.  Rendered instead of raw markdown when
 // the backend emitted <tools_returned_nothing/> as the model's reply.
@@ -17,6 +18,7 @@ export function HonestAbstentionCard({
   abstention: NonNullable<DisplayMessage["_abstention"]>;
   onRetry?: (suggestedInput: string) => void;
 }) {
+  const { t } = useI18n();
   const failed = (abstention.failed_tools || "").trim();
   const empty = (abstention.empty_tools || "").trim();
   const rationale = (abstention.rationale || "").trim();
@@ -24,26 +26,20 @@ export function HonestAbstentionCard({
   const reason = abstention.reason || "no_tools";
 
   const header: Record<string, string> = {
-    empty: "Honest reply — tools returned no data",
-    failed: "Honest reply — tools failed to run",
-    mixed: "Honest reply — tools returned no data and some failed",
-    no_tools: "Honest reply — no claims to make",
+    empty: t("chat.abstention.empty"),
+    failed: t("chat.abstention.failed"),
+    mixed: t("chat.abstention.mixed"),
+    no_tools: t("chat.abstention.no_tools"),
   };
 
   return (
-    <div className="chat-abstention-card" role="note" aria-label="honest abstention">
+    <div className="chat-abstention-card" role="note" aria-label={t("chat.abstention.label")}>
       <div className="abstention-header">
         <span aria-hidden="true">✓</span>
         <span>{header[reason] || header.no_tools}</span>
         <span
-          aria-label="What is an honest abstention?"
-          title={
-            "The AI saw every tool this turn return no usable data (empty or " +
-            "errored).  Instead of inventing numbers to sound helpful, it " +
-            "output a structured abstention tag, which the UI renders as " +
-            "this card.  This is the model's expected behaviour when it " +
-            "has no data — not a bug."
-          }
+          aria-label={t("chat.abstention.help")}
+          title={t("chat.abstention.help_body")}
           style={{
             marginLeft: "auto",
             fontSize: "0.8rem",
@@ -57,30 +53,28 @@ export function HonestAbstentionCard({
       </div>
       {(failed || empty) && (
         <div className="abstention-tools">
-          {failed && <span>Failed: <code>{failed}</code> </span>}
-          {empty && <span>Empty: <code>{empty}</code></span>}
+          {failed && <span>{t("chat.abstention.failed_tools")} <code>{failed}</code> </span>}
+          {empty && <span>{t("chat.abstention.empty_tools")} <code>{empty}</code></span>}
         </div>
       )}
       {rationale && <div className="abstention-rationale">{rationale}</div>}
       {nextStep && (
         <div className="abstention-next-step">
-          <strong>Suggested next step:</strong> {nextStep}
+          <strong>{t("chat.abstention.next_step")}</strong> {nextStep}
         </div>
       )}
       {!rationale && !nextStep && (
         <div className="abstention-rationale">
-          No numerical claims are made because no tool produced data this
-          turn.  Please rephrase your question, provide target values
-          explicitly, or try the suggested next step above.
+          {t("chat.abstention.no_claims")}
         </div>
       )}
       {onRetry && nextStep && (
         <button
           className="abstention-retry"
           onClick={() => onRetry(nextStep)}
-          title="Pre-fill the input with the suggested next step"
+          title={t("chat.abstention.prefill")}
         >
-          Try it
+          {t("chat.abstention.try")}
         </button>
       )}
     </div>
@@ -88,6 +82,7 @@ export function HonestAbstentionCard({
 }
 
 export function ApiKeyPrompt({ onSaved }: { onSaved: () => void }) {
+  const { t } = useI18n();
   const [keyInput, setKeyInput] = useState("");
   const [provider, setProvider] = useState<"anthropic" | "openai" | "deepseek">("anthropic");
   const [saving, setSaving] = useState(false);
@@ -121,7 +116,7 @@ export function ApiKeyPrompt({ onSaved }: { onSaved: () => void }) {
           ? detail
           : error instanceof Error && error.message
             ? error.message
-            : "Could not save the API key.",
+            : t("chat.key.save_failed"),
       );
     } finally {
       setSaving(false);
@@ -130,9 +125,9 @@ export function ApiKeyPrompt({ onSaved }: { onSaved: () => void }) {
 
   return (
     <div className="chat-apikey-prompt">
-      <h3>Configure API Key</h3>
-      <p>To use the AI assistant, enter an API key from any supported provider.</p>
-      <p className="chat-apikey-hint">The key is encrypted on the server and is never stored in browser Storage.</p>
+      <h3>{t("chat.key.title")}</h3>
+      <p>{t("chat.key.body")}</p>
+      <p className="chat-apikey-hint">{t("chat.key.storage")}</p>
       <div className="chat-apikey-provider-select">
         {Object.entries(providerInfo).map(([key, p]) => (
           <button
@@ -146,7 +141,7 @@ export function ApiKeyPrompt({ onSaved }: { onSaved: () => void }) {
         ))}
       </div>
       <p className="chat-apikey-hint">
-        Get a key at{" "}
+        {t("chat.key.get_key")}{" "}
         <a href={info.url} target="_blank" rel="noopener noreferrer">
           {new URL(info.url).hostname}
         </a>
@@ -157,11 +152,12 @@ export function ApiKeyPrompt({ onSaved }: { onSaved: () => void }) {
           value={keyInput}
           onChange={(e) => setKeyInput(e.target.value)}
           placeholder={info.placeholder}
+          aria-label={t("chat.key.input")}
           className="chat-apikey-input"
           autoComplete="off"
         />
         <button type="submit" className="btn-primary" disabled={!keyInput.trim() || saving}>
-          {saving ? "Saving..." : "Save & Start"}
+          {t(saving ? "chat.ui.saving" : "chat.key.save")}
         </button>
       </form>
       {saveError && <p className="error-text" role="alert">{saveError}</p>}

@@ -58,7 +58,6 @@ function renderMessages(messages: DisplayMessage[]) {
         executingActions={new Set()}
         conversationProvenance={EMPTY_PROVENANCE}
         messagesEndRef={createRef<HTMLDivElement>()}
-        setMessages={() => {}}
         setInput={() => {}}
         showToast={() => {}}
         handleSend={async () => {}}

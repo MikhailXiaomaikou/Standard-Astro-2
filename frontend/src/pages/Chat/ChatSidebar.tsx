@@ -3,6 +3,7 @@
 import type { MouseEvent } from "react";
 import type { ChatSessionSummary, UserProfile } from "../../api/client";
 import type { UserToolDefinition } from "../../api/userTools";
+import { useI18n } from "../../i18n";
 
 export function ChatSidebar({
   sidebarCollapsed,
@@ -41,25 +42,26 @@ export function ChatSidebar({
   handleNewChat: (event?: MouseEvent<HTMLAnchorElement | HTMLButtonElement>) => void;
   navigate: (to: string) => void;
 }) {
+  const { t, lang } = useI18n();
   return (
-      <aside className="chat-sidebar" aria-label="Chat sessions">
+      <aside className="chat-sidebar" aria-label={t("chat.sidebar.sessions")}>
         <div className="chat-sidebar-header">
           <a
             href="/chat?fresh_chat=1"
             role="button"
             className="chat-sidebar-new"
             data-fresh-chat="true"
-            title="New chat"
+            title={t("chat.ui.new_chat")}
             onClick={handleNewChat}
           >
-            <span style={{ fontSize: "1.1rem" }}>+</span> New chat
+            <span style={{ fontSize: "1.1rem" }}>+</span> {t("chat.ui.new_chat")}
           </a>
           <button
             type="button"
             className="chat-sidebar-toggle"
             onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={t(sidebarCollapsed ? "chat.sidebar.expand" : "chat.sidebar.collapse")}
+            aria-label={t(sidebarCollapsed ? "chat.sidebar.expand" : "chat.sidebar.collapse")}
           >
             {sidebarCollapsed ? "»" : "«"}
           </button>
@@ -69,7 +71,8 @@ export function ChatSidebar({
             <div className="chat-sidebar-search">
               <input
                 type="search"
-                placeholder="Search chats..."
+                placeholder={t("chat.sidebar.search")}
+                aria-label={t("chat.sidebar.search")}
                 value={sessionSearch}
                 onChange={(e) => setSessionSearch(e.target.value)}
                 className="chat-sidebar-search-input"
@@ -78,7 +81,7 @@ export function ChatSidebar({
             <div className="chat-sidebar-list" role="list">
               {sessions.length === 0 && (
                 <p className="chat-sidebar-empty">
-                  {user ? "No saved chats yet." : "Sign in to sync chats across devices."}
+                  {t(user ? "chat.sidebar.empty" : "chat.sidebar.sign_in_sync")}
                 </p>
               )}
               {filteredSessions.map((s) => (
@@ -92,55 +95,55 @@ export function ChatSidebar({
                     onClick={() => handleLoadSession(s.id)}
                     title={s.title}
                   >
-                    <span className="chat-sidebar-item-title">{s.title || "New Chat"}</span>
+                    <span className="chat-sidebar-item-title">{s.title || t("chat.ui.new_chat")}</span>
                     <span className="chat-sidebar-item-meta">
-                      {s.message_count} msg · {new Date(s.updated_at).toLocaleDateString()}
+                      {t("chat.sidebar.messages").replace("{count}", String(s.message_count))} · {new Date(s.updated_at).toLocaleDateString(lang)}
                     </span>
                   </button>
                   <button
                     className="chat-sidebar-item-delete"
                     onClick={(e) => { e.stopPropagation(); handleDeleteSession(s.id); }}
-                    title="Delete"
-                    aria-label={`Delete ${s.title}`}
+                    title={t("chat.sidebar.delete")}
+                    aria-label={`${t("chat.sidebar.delete")} ${s.title}`}
                   >
                     ×
                   </button>
                 </div>
               ))}
               {filteredSessions.length === 0 && sessions.length > 0 && (
-                <p className="chat-sidebar-empty">No chats match your search.</p>
+                <p className="chat-sidebar-empty">{t("chat.sidebar.no_matches")}</p>
               )}
             </div>
-            <div className="chat-sidebar-tools" aria-label="User tools">
+            <div className="chat-sidebar-tools" aria-label={t("chat.sidebar.tools")}>
               <div className="chat-sidebar-tools-header">
-                <span>User Tools</span>
+                <span>{t("chat.sidebar.tools")}</span>
                 <div className="chat-sidebar-tools-actions">
                   <button
                     type="button"
                     className="chat-sidebar-tools-link"
                     onClick={() => { void refreshUserTools(); }}
                     disabled={!user || userToolsLoading}
-                    title="Refresh user tools"
+                    title={t("chat.sidebar.refresh_tools")}
                   >
-                    Refresh
+                    {t("chat.sidebar.refresh")}
                   </button>
                   <button
                     type="button"
                     className="chat-sidebar-tools-link"
                     onClick={() => navigate("/account?tab=tools")}
                   >
-                    Manage
+                    {t("chat.sidebar.manage")}
                   </button>
                 </div>
               </div>
               {!user ? (
-                <p className="chat-sidebar-empty">Sign in to create reusable tools.</p>
+                <p className="chat-sidebar-empty">{t("chat.sidebar.sign_in_tools")}</p>
               ) : userToolsLoading ? (
-                <p className="chat-sidebar-empty">Loading tools...</p>
+                <p className="chat-sidebar-empty">{t("chat.sidebar.loading_tools")}</p>
               ) : userToolsError ? (
                 <p className="chat-sidebar-empty">{userToolsError}</p>
               ) : userTools.length === 0 ? (
-                <p className="chat-sidebar-empty">No user tools yet.</p>
+                <p className="chat-sidebar-empty">{t("chat.sidebar.no_tools")}</p>
               ) : (
                 <div className="chat-sidebar-tools-list">
                   {userTools.map((tool) => (
@@ -155,7 +158,7 @@ export function ChatSidebar({
                         {tool.display_name || tool.tool_id}
                       </span>
                       <span className="chat-sidebar-item-meta">
-                        {tool.tool_id} · {tool.steps?.length || 0} step{tool.steps?.length === 1 ? "" : "s"}
+                        {tool.tool_id} · {t("chat.sidebar.steps").replace("{count}", String(tool.steps?.length || 0))}
                       </span>
                     </button>
                   ))}

@@ -11,15 +11,19 @@ import { BrowserRouter } from "react-router-dom";
 // ── Mock scrollIntoView (not available in jsdom) ──
 Element.prototype.scrollIntoView = vi.fn();
 
-// ── Mock i18n — pass keys through as-is ──
-vi.mock("../i18n", () => ({
-  I18nProvider: ({ children }: { children: React.ReactNode }) => children,
-  useI18n: () => ({
-    lang: "en" as const,
-    setLang: () => {},
-    t: (key: string) => key,
-  }),
-}));
+// Keep existing key-based assertions while exercising the new chat UI copy.
+const i18nState = vi.hoisted(() => ({ lang: "en" as "en" | "zh" | "fr" | "es" }));
+vi.mock("../i18n", async () => {
+  const { chatTranslations } = await import("../i18n/chat");
+  return {
+    I18nProvider: ({ children }: { children: React.ReactNode }) => children,
+    useI18n: () => ({
+      lang: i18nState.lang,
+      setLang: () => {},
+      t: (key: string) => chatTranslations[key]?.[i18nState.lang] ?? key,
+    }),
+  };
+});
 
 // ── Mock auth context ──
 const authState = vi.hoisted(() => ({
@@ -171,6 +175,7 @@ describe("ChatPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     authState.user = null;
+    i18nState.lang = "en";
     localStorage.clear();
     sessionStorage.clear();
   });
@@ -181,6 +186,126 @@ describe("ChatPage", () => {
     renderChatPage();
     // The page should render something visible
     expect(document.querySelector(".chat-input-area")).toBeTruthy();
+  });
+
+  it("keeps the draft and does not send on Enter when no AI backend is configured", async () => {
+    vi.mocked(getStoredApiKeys).mockReturnValue({});
+    vi.mocked(getAIBackendStatus).mockResolvedValue({ configured_backends: [], needs_setup: true });
+    renderChatPage();
+    await screen.findByText("AI backend not configured.");
+    const input = document.querySelector("textarea")!;
+    fireEvent.change(input, { target: { value: "Keep this research question" } });
+    expect(document.querySelector(".btn-chat-send")).toBeDisabled();
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+    expect(sendChatMessage).not.toHaveBeenCalled();
+    expect(input).toHaveValue("Keep this research question");
+    expect(document.querySelector(".chat-message-user")).not.toBeInTheDocument();
+  });
+
+  it("keeps Enter input while backend readiness is pending, then sends once ready", async () => {
+    vi.mocked(getStoredApiKeys).mockReturnValue({});
+    let resolveStatus!: (value: Awaited<ReturnType<typeof getAIBackendStatus>>) => void;
+    vi.mocked(getAIBackendStatus).mockReturnValue(new Promise((resolve) => { resolveStatus = resolve; }));
+    vi.mocked(sendChatMessage).mockResolvedValue({ reply: "Ready reply", actions: [] });
+    renderChatPage();
+    const input = document.querySelector("textarea")!;
+    fireEvent.change(input, { target: { value: "Wait for the server configuration" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+    expect(sendChatMessage).not.toHaveBeenCalled();
+    expect(input).toHaveValue("Wait for the server configuration");
+    await waitFor(() => expect(getAIBackendStatus).toHaveBeenCalled());
+    resolveStatus({ configured_backends: ["anthropic"], needs_setup: false });
+    await waitFor(() => expect(document.querySelector(".btn-chat-send")).toBeEnabled());
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1));
+    expect(input).toHaveValue("");
+  });
+
+  it.each(["anthropic", "local"])("allows Enter with backend-provided %s readiness and no browser key", async (backend) => {
+    vi.mocked(getStoredApiKeys).mockReturnValue({});
+    vi.mocked(getAIBackendStatus).mockResolvedValue({ configured_backends: [backend], needs_setup: false });
+    vi.mocked(sendChatMessage).mockResolvedValue({ reply: "Ready reply", actions: [] });
+    renderChatPage();
+    const input = document.querySelector("textarea")!;
+    fireEvent.change(input, { target: { value: "Use the configured server model" } });
+    await waitFor(() => expect(document.querySelector(".btn-chat-send")).toBeEnabled());
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1));
+    expect(input).toHaveValue("");
+  });
+
+  it("does not submit Enter while an input method is composing Chinese text", async () => {
+    vi.mocked(getStoredApiKeys).mockReturnValue({});
+    vi.mocked(getAIBackendStatus).mockResolvedValue({ configured_backends: ["local"], needs_setup: false });
+    renderChatPage();
+    const input = document.querySelector("textarea")!;
+    fireEvent.change(input, { target: { value: "宇宙学问题" } });
+    await waitFor(() => expect(document.querySelector(".btn-chat-send")).toBeEnabled());
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter", isComposing: true });
+    expect(sendChatMessage).not.toHaveBeenCalled();
+    expect(input).toHaveValue("宇宙学问题");
+  });
+
+  it("explains the missing AI configuration in Chinese and preserves the question", async () => {
+    i18nState.lang = "zh";
+    vi.mocked(getStoredApiKeys).mockReturnValue({});
+    vi.mocked(getAIBackendStatus).mockResolvedValue({ configured_backends: [], needs_setup: true });
+    renderChatPage();
+    await screen.findByText("尚未配置 AI 服务。");
+    const input = screen.getByRole("textbox", { name: "消息输入框" });
+    fireEvent.change(input, { target: { value: "请保留我的研究问题" } });
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+    expect(screen.getByRole("status")).toHaveTextContent("请先配置 AI 服务再发送。输入框中的消息已保留。");
+    expect(input).toHaveValue("请保留我的研究问题");
+    expect(sendChatMessage).not.toHaveBeenCalled();
+  });
+
+  it("keeps the interrupted reply unchanged when Retry has no configured backend", async () => {
+    vi.mocked(getStoredApiKeys).mockReturnValue({});
+    vi.mocked(getAIBackendStatus).mockResolvedValue({ configured_backends: [], needs_setup: true });
+    localStorage.setItem("astro_chat_history:anon", JSON.stringify([
+      { id: "old-question", role: "user", content: "Preserve the previous evidence" },
+      { id: "old-pending", role: "assistant", content: "", _pending: { started_at: Date.now() - 120_000 } },
+    ]));
+    renderChatPage();
+    await screen.findByText("AI backend not configured.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(sendChatMessage).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByText("The previous reply was interrupted before the backend responded.")).toBeInTheDocument();
+    expect(screen.queryByText(/retrying below/)).not.toBeInTheDocument();
+  });
+
+  it("marks an old attempt as retried only after a ready backend accepts Retry", async () => {
+    vi.mocked(getStoredApiKeys).mockReturnValue({});
+    vi.mocked(getAIBackendStatus).mockResolvedValue({ configured_backends: ["local"], needs_setup: false });
+    vi.mocked(sendChatMessage).mockResolvedValue({ reply: "New response without a scientific claim", actions: [] });
+    localStorage.setItem("astro_chat_history:anon", JSON.stringify([
+      { id: "old-evidence", role: "assistant", content: "Original evidence and its limitations remain unchanged.", _validation: { numeric_gate: "blocked" } },
+      { id: "old-question", role: "user", content: "Retry this research question" },
+      { id: "old-pending", role: "assistant", content: "", _pending: { started_at: Date.now() - 120_000 } },
+    ]));
+    renderChatPage();
+    await screen.findByText(/Using server-side AI backend/);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("Original evidence and its limitations remain unchanged.")).toBeInTheDocument();
+    expect(await screen.findByText("New response without a scientific claim")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it("keeps scientific non-claim warnings in the Chinese backend failure message", async () => {
+    i18nState.lang = "zh";
+    vi.mocked(getStoredApiKeys).mockReturnValue({});
+    vi.mocked(getAIBackendStatus).mockResolvedValue({ configured_backends: ["local"], needs_setup: false });
+    vi.mocked(sendChatMessage).mockRejectedValueOnce(new Error("All configured AI backends failed: anthropic: timeout"));
+    renderChatPage();
+    const input = screen.getByRole("textbox", { name: "消息输入框" });
+    fireEvent.change(input, { target: { value: "检查本轮证据" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "发送消息" })).toBeEnabled());
+    fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
+    expect(await screen.findByText(/本轮未产生有工具证据支持的科学结论/)).toHaveTextContent("不能从本轮失败的对话推断任何科学结果。");
+    expect(screen.queryByText(/All configured AI backends failed/)).not.toBeInTheDocument();
   });
 
   it("does not show legacy global chat history to a signed-in account", async () => {

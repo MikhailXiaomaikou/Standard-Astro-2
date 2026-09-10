@@ -13,10 +13,14 @@
 /* eslint-disable react-refresh/only-export-components */
 
 import { createContext, useContext, useState, useCallback, type ReactNode } from "react";
+import { accountTranslations } from "./account";
+import { chatTranslations } from "./chat";
 
 export type Lang = "en" | "zh" | "fr" | "es";
 
 const translations: Record<string, Record<Lang, string>> = {
+  ...accountTranslations,
+  ...chatTranslations,
   "tasks.stop_confirmed": { en: "The task has stopped.", zh: "已确认任务停止。", fr: "La tâche est arrêtée.", es: "La tarea se ha detenido." },
   "tasks.stop_unconfirmed": { en: "Stopping was requested; the calculation has not yet confirmed that it stopped.", zh: "已请求停止，但尚未确认计算已经结束。", fr: "Arrêt demandé, mais non encore confirmé.", es: "Parada solicitada, aún sin confirmar." },
   "tasks.current_plan": { en: "Current plan", zh: "当前计划版本", fr: "Plan actuel", es: "Plan actual" },
@@ -26,6 +30,8 @@ const translations: Record<string, Record<Lang, string>> = {
   "tasks.event.step.started": { en: "Step started", zh: "步骤已开始", fr: "Étape démarrée", es: "Paso iniciado" },
   "tasks.event.step.completed": { en: "Step result saved", zh: "步骤结果已保存", fr: "Résultat enregistré", es: "Resultado guardado" },
   "tasks.event.plan.created": { en: "New plan version saved", zh: "计划新版本已保存", fr: "Version enregistrée", es: "Versión guardada" },
+  "tasks.event.retry_queued": { en: "Retry queued", zh: "重试已排队", fr: "Nouvel essai en attente", es: "Reintento en cola" },
+  "tasks.event.integrity_failed": { en: "Saved plan integrity check failed", zh: "已保存计划的完整性检查失败", fr: "Échec du contrôle d’intégrité du plan enregistré", es: "Falló la comprobación de integridad del plan guardado" },
 
   "v2.card.study": {"en": "Run a real cosmology study", "zh": "运行真实的宇宙学研究", "fr": "Run a real cosmology study", "es": "Run a real cosmology study"},
   "v2.card.study_body": {"en": "Use registered DESI DR2 BAO data and its full covariance, then follow the calculation through evidence checks and an exploratory report.", "zh": "使用已登记的 DESI DR2 BAO 数据与完整协方差，依次完成计算、证据核验和探索性报告。", "fr": "Use registered DESI DR2 BAO data and its full covariance, then follow the calculation through evidence checks and an exploratory report.", "es": "Use registered DESI DR2 BAO data and its full covariance, then follow the calculation through evidence checks and an exploratory report."},
@@ -690,7 +696,7 @@ const translations: Record<string, Record<Lang, string>> = {
   "onboard.papers_title":     { en: "Papers & Drafts",        zh: "论文与草稿",                                              fr: "Articles & Brouillons",                                       es: "Artículos y Borradores" },
   "onboard.papers_desc":      { en: "Draft LaTeX papers from your sessions, share read-only links, and keep your provenance trail intact.", zh: "从你的对话生成 LaTeX 论文草稿，分享只读链接，保留完整溯源记录。", fr: "Rédigez des articles LaTeX à partir de vos sessions, partagez des liens en lecture seule et conservez la traçabilité.", es: "Redacte artículos LaTeX desde sus sesiones, comparta enlaces de solo lectura y conserve la trazabilidad." },
   "onboard.account_title":    { en: "Set Up Your Account",    zh: "设置账户",                                                fr: "Configurer votre compte",                                     es: "Configura tu cuenta" },
-  "onboard.account_desc":     { en: "Add your Anthropic / OpenAI / DeepSeek API keys here so the AI assistant can answer. Keys stay in your browser by default.", zh: "在这里添加 Anthropic / OpenAI / DeepSeek 的 API key，AI 助手才能回答。Key 默认仅保存在你的浏览器里。", fr: "Ajoutez vos clés API Anthropic / OpenAI / DeepSeek ici pour que l'assistant IA puisse répondre. Les clés restent dans votre navigateur par défaut.", es: "Agregue sus claves API de Anthropic / OpenAI / DeepSeek aquí para que el asistente de IA pueda responder. Las claves permanecen en su navegador por defecto." },
+  "onboard.account_desc":     { en: "Add an Anthropic / OpenAI / DeepSeek API key to use the AI assistant. Keys are sent to this application's backend and stored encrypted with your account. The browser displays masked values. You can remove keys in Account settings.", zh: "添加 Anthropic / OpenAI / DeepSeek 的 API 密钥后即可使用 AI 助手。密钥会提交给本应用后端，随账户加密保存；浏览器显示遮罩值。你可以在账户设置中移除密钥。", fr: "Ajoutez une clé API Anthropic / OpenAI / DeepSeek pour utiliser l’assistant IA. Les clés sont envoyées au serveur de cette application et conservées chiffrées avec votre compte. Le navigateur affiche des valeurs masquées. Vous pouvez les supprimer dans les paramètres du compte.", es: "Añada una clave API de Anthropic / OpenAI / DeepSeek para usar el asistente. Las claves se envían al servidor de esta aplicación y se guardan cifradas con su cuenta. El navegador muestra valores ocultos. Puede eliminarlas en los ajustes de la cuenta." },
 
   // Column management
   "col.toggle":       { en: "Columns",         zh: "列管理",        fr: "Colonnes",          es: "Columnas" },

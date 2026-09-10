@@ -1,7 +1,7 @@
 // Chat message list: user/assistant bubbles, live thinking timeline,
 // abstention cards, retry CTA, action cards, and the loading dots.
 // JSX moved verbatim from ChatPage.tsx; all state stays in ChatPage.
-import type { Dispatch, MouseEvent, RefObject, SetStateAction } from "react";
+import type { MouseEvent, RefObject } from "react";
 import type { ChatAction } from "../../api/client";
 import MarkdownText from "../../components/chat/MarkdownText";
 import { EvidenceReceiptCards } from "../../components/chat/EvidenceReceiptCard";
@@ -20,7 +20,6 @@ export function ChatMessageList({
   executingActions,
   conversationProvenance,
   messagesEndRef,
-  setMessages,
   setInput,
   showToast,
   handleSend,
@@ -32,10 +31,9 @@ export function ChatMessageList({
   executingActions: Set<string>;
   conversationProvenance: ConversationProvenance;
   messagesEndRef: RefObject<HTMLDivElement | null>;
-  setMessages: Dispatch<SetStateAction<DisplayMessage[]>>;
   setInput: (value: string) => void;
   showToast: (message: string, tone?: ToastState["tone"]) => void;
-  handleSend: (overrideText?: string) => Promise<void>;
+  handleSend: (overrideText?: string, retryPendingId?: string) => Promise<void>;
   handleNewChat: (event?: MouseEvent<HTMLAnchorElement | HTMLButtonElement>) => void;
   handleExecuteAction: (msgId: string, actionIndex: number, action: ChatAction) => Promise<void>;
 }) {
@@ -62,11 +60,11 @@ export function ChatMessageList({
                           flashed whenever the page remounted during a
                           healthy stream. */}
                       {msg._thinking && msg._thinking.length > 0
-                        ? "Thinking…"
+                        ? t("chat.ui.thinking")
                         // eslint-disable-next-line react-hooks/purity -- pre-split behavior kept verbatim: ChatPage.tsx used Date.now() here; the old god component was too complex for this lint pass to analyze, so the call was never flagged.
                         : Date.now() - msg._pending.started_at > 60_000
-                          ? "The previous reply was interrupted before the backend responded."
-                          : "Reconnecting to your in-flight reply…"}
+                          ? t("chat.ui.interrupted")
+                          : t("chat.ui.reconnecting")}
                     </em>
                     <ToolTurnSummary actions={msg.actions} live />
                     {msg._thinking && msg._thinking.length > 0 && (
@@ -122,19 +120,19 @@ export function ChatMessageList({
                                   const r = step.result as { error?: string } | null;
                                   return r && typeof r === "object" && "error" in r && r.error
                                     ? <em style={{ color: "#b00020", marginLeft: 6 }}>{String(r.error).slice(0, 120)}</em>
-                                    : <span style={{ marginLeft: 6, color: "#2e7d32" }}>done</span>;
+                                    : <span style={{ marginLeft: 6, color: "#2e7d32" }}>{t("chat.ui.done")}</span>;
                                 })()}
                               </span>
                             )}
                             {step.kind === "workflow_budget" && (
                               <span>
-                                <strong>Workflow budget</strong>
+                                <strong>{t("chat.ui.budget")}</strong>
                                 <span style={{ marginLeft: 6, color: "#4b5563" }}>{step.text}</span>
                               </span>
                             )}
                             {step.kind === "workflow_checkpoint" && (
                               <span>
-                                <strong>Checkpoint</strong>
+                                <strong>{t("chat.ui.checkpoint")}</strong>
                                 <span style={{ marginLeft: 6, color: "#4b5563" }}>{step.text}</span>
                                 {step.cacheRefs && step.cacheRefs.length > 0 ? (
                                   <code style={{ marginLeft: 6, fontSize: "0.85em", color: "#666" }}>
@@ -145,10 +143,10 @@ export function ChatMessageList({
                             )}
                             {step.kind === "tools_disabled" && step.disabled && step.disabled.length > 0 && (
                               <span style={{ color: "#b8860b" }}>
-                                🚫 <strong>Tools disabled this turn:</strong>{" "}
+                                🚫 <strong>{t("chat.ui.disabled_tools")}</strong>{" "}
                                 <code>{step.disabled.join(", ")}</code>
                                 <em style={{ marginLeft: 6, fontSize: "0.85em", color: "#8a6a00" }}>
-                                  — failed ≥2× this turn, removed from toolkit
+                                  {t("chat.ui.disabled_reason")}
                                 </em>
                               </span>
                             )}
@@ -179,8 +177,8 @@ export function ChatMessageList({
                             fontSize: "0.85rem",
                           }}
                         >
-                          <strong>Process before honest failure:</strong>{" "}
-                          {msg.actions.length} tool attempt{msg.actions.length === 1 ? "" : "s"} are shown below.
+                          <strong>{t("chat.ui.attempted_process")}</strong>{" "}
+                          {t("chat.ui.tool_attempts").replace("{count}", String(msg.actions.length))}
                         </div>
                       )}
                       <HonestAbstentionCard
@@ -227,35 +225,17 @@ export function ChatMessageList({
                     className="btn-secondary btn-small"
                     style={{ marginTop: 8 }}
                     onClick={() => {
-                      // H0.4: the old onClick did
-                      //   setMessages(prev.filter((m) => m.id !== msg.id))
-                      // BEFORE handleSend, which removed the pending
-                      // message from the list — and with it all the
-                      // prior successful tool_results / figures via the
-                      // localStorage flush.  Paper 1 reviewer lost an
-                      // entire Pleiades analysis to this.
-                      // Fix: DON'T remove the pending message.  Let
-                      // handleSend append a NEW pending marker + new
-                      // reply; the old stuck pending bubble stays as
-                      // context ("previous attempt got stuck") and the
-                      // figures above it are untouched.
+                      // The shared send entry checks readiness before updating
+                      // this marker. Keep all earlier results and figures.
                       const priorUser = messages
                         .slice(0, messages.indexOf(msg))
                         .reverse()
                         .find((m) => m.role === "user");
                       if (!priorUser) return;
-                      // Clear _pending on the stuck message so it stops
-                      // showing the spinner and the Retry button — but
-                      // keep the bubble in the list.
-                      setMessages((prev) => prev.map((m) =>
-                        m.id === msg.id
-                          ? { ...m, _pending: undefined, content: m.content || "⚠ Previous attempt timed out; retrying below." }
-                          : m,
-                      ));
-                      void handleSend(priorUser.content);
+                      void handleSend(priorUser.content, msg.id);
                     }}
                   >
-                    Retry
+                    {t("chat.ui.retry")}
                   </button>
                 )}
               </div>
@@ -275,7 +255,7 @@ export function ChatMessageList({
                     </>
                   ) : (
                     <span className="chat-actions-label">
-                      Suggested actions:
+                      {t("chat.ui.suggested_actions")}
                     </span>
                   )}
                   {(() => {
@@ -289,7 +269,7 @@ export function ChatMessageList({
                           `${msg.id}-${idx}`
                         )}
                         conversationProvenance={conversationProvenance}
-                        onCopyAcknowledgement={() => showToast("Copied", "success")}
+                        onCopyAcknowledgement={() => showToast(t("chat.ui.copied"), "success")}
                         onExecute={(i, a) =>
                           handleExecuteAction(msg.id, i, a)
                         }
@@ -300,7 +280,7 @@ export function ChatMessageList({
                     return isResearchTurn(msg.actions) ? (
                       <details className="chat-raw-actions">
                         <summary style={{ cursor: "pointer", color: "#6b7280", fontSize: 12, margin: "4px 0" }}>
-                          Show raw tool cards ({msg.actions!.length})
+                          {t("chat.ui.raw_cards").replace("{count}", String(msg.actions!.length))}
                         </summary>
                         {cards}
                       </details>
