@@ -1,0 +1,43 @@
+import type { TaskResult } from "../../api/researchTasks";
+import MarkdownText from "../../components/chat/MarkdownText";
+import { useI18n } from "../../i18n";
+
+function record(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+function number(value: unknown): string {
+  return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString(undefined, { maximumSignificantDigits: 6 }) : "—";
+}
+function downloadTaskFile(content: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const anchor = document.createElement("a");
+  anchor.href = url; anchor.download = filename; anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export default function TaskResultView({ result }: { result: TaskResult }) {
+  const { t } = useI18n();
+  const comparison = record(result.result.anchor_comparison);
+  const chain = result.step_results?.find((step) => step.tool_name === "run_cosmology_likelihood_chain")?.result;
+  const summaries = record(chain?.posterior_summary);
+  const report = typeof result.result.markdown === "string" ? result.result.markdown : typeof result.result.research_report_markdown === "string" ? result.result.research_report_markdown
+    : typeof result.result.report_markdown === "string" ? result.result.report_markdown : "";
+  return <div className="task-result task-section">
+    <div className="task-title-row"><h3>{t("tasks.result")} · {t("tasks.plan")} {result.plan_version}</h3><button type="button" className="btn-secondary" onClick={() => downloadTaskFile(JSON.stringify(result, null, 2), `standard-astro-2-${result.task_id}-v${result.plan_version}.json`, "application/json")}>{t("tasks.download")}</button></div>
+    <p className="task-scope">{t("tasks.result_scope")}</p>
+    {Object.keys(comparison).length > 0 && <>
+      <div className="task-result-numbers">
+        <div><span>{t("tasks.baseline")}</span><strong>{number(comparison.baseline_H0_km_s_Mpc)} <small>± {number(comparison.baseline_H0_err)}</small></strong><span>H₀ · km s⁻¹ Mpc⁻¹</span></div>
+        <div><span>{t("tasks.comparison")}</span><strong>{number(comparison.target_H0_km_s_Mpc)} <small>± {number(comparison.target_H0_err)}</small></strong><span>H₀ · km s⁻¹ Mpc⁻¹</span></div>
+      </div>
+      <p className="tasks-muted">{t("tasks.anchor_caveat")}</p>
+    </>}
+    {chain && <>
+      <div className="task-method"><strong>{t("tasks.chain_tier")}: {String(chain.chain_tier ?? "unverified")}</strong><p>{t("tasks.bao_scope")}</p></div>
+      {Object.keys(summaries).length > 0 && <div className="task-table-scroll"><table><caption>{t("tasks.posterior")}</caption><thead><tr><th>{t("tasks.parameter")}</th><th>{t("tasks.median")}</th><th>{t("tasks.interval")}</th></tr></thead><tbody>{Object.entries(summaries).map(([key, value]) => { const row = record(value); return <tr key={key}><td>{key}</td><td>{number(row.median)}</td><td>{number(row.hdi_low_94)} – {number(row.hdi_high_94)}</td></tr>; })}</tbody></table></div>}
+      <details><summary>{t("tasks.diagnostics")}</summary><pre>{JSON.stringify({ chain_tier: chain.chain_tier, diagnostics: chain.chain_diagnostics ?? chain.diagnostics, publication_gate: chain.publication_gate, limitations: chain.limitations, warning: chain.__message_to_model__ }, null, 2)}</pre></details>
+    </>}
+    {report && <div className="task-report"><div className="task-title-row"><h3>{t("tasks.report")}</h3><button className="btn-secondary" type="button" onClick={() => downloadTaskFile(report, `standard-astro-2-report-${result.task_id}-v${result.plan_version}.md`, "text/markdown")}>{t("tasks.download_report")}</button></div><details><summary>{t("tasks.read_report")}</summary><MarkdownText content={report} /></details></div>}
+    <details><summary>{t("tasks.raw_result")}</summary><pre>{JSON.stringify(result, null, 2)}</pre></details>
+  </div>;
+}

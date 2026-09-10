@@ -588,7 +588,7 @@ def _verify_evidence(pack_path: Path, keyring_path: Path | None) -> int:
     from app.services.evidence_pack_v2 import verify_evidence_pack_v2
 
     trusted_path = keyring_path or (
-        Path.home() / ".standard-astro" / "evidence-keys.json"
+        Path(__file__).resolve().parents[3] / ".local" / "runtime" / "evidence-keys.json"
     )
     try:
         pack = pack_path.read_bytes()
@@ -596,7 +596,7 @@ def _verify_evidence(pack_path: Path, keyring_path: Path | None) -> int:
     except FileNotFoundError as exc:
         raise WorkerClientError(
             "Offline verification needs a previously trusted keyring; pass "
-            "--keyring or save it at ~/.standard-astro/evidence-keys.json"
+            "--keyring or save it at this project's .local/runtime/evidence-keys.json"
         ) from exc
     except json.JSONDecodeError as exc:
         raise WorkerClientError("The trusted Evidence keyring is invalid JSON") from exc

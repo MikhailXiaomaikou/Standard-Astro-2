@@ -209,15 +209,15 @@ class TestCORS:
         resp = await app_client.options(
             "/health",
             headers={
-                "Origin": "http://localhost:5173",
+                "Origin": "http://localhost:5220",
                 "Access-Control-Request-Method": "GET",
             },
         )
         allow_origin = resp.headers.get("access-control-allow-origin", "")
-        assert allow_origin == "http://localhost:5173"
+        assert allow_origin == "http://localhost:5220"
 
-    async def test_cors_allows_production_origin(self, app_client):
-        """A known production origin must be allowed."""
+    async def test_cors_rejects_original_production_origin(self, app_client):
+        """The independent runtime must not trust the original application."""
         resp = await app_client.options(
             "/health",
             headers={
@@ -226,14 +226,14 @@ class TestCORS:
             },
         )
         allow_origin = resp.headers.get("access-control-allow-origin", "")
-        assert allow_origin == "https://astroplatform.pages.dev"
+        assert allow_origin == ""
 
     async def test_cors_allows_authorization_header(self, app_client):
         """Preflight must advertise that the Authorization header is allowed."""
         resp = await app_client.options(
             "/health",
             headers={
-                "Origin": "http://localhost:5173",
+                "Origin": "http://localhost:5220",
                 "Access-Control-Request-Method": "GET",
                 "Access-Control-Request-Headers": "Authorization",
             },

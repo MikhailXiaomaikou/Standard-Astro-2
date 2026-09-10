@@ -38,6 +38,11 @@ export const BOT_CONSOLE_ENABLED =
   );
 
 export const NAV_ROUTES: readonly NavRoute[] = [
+  {
+    id: "nav-tasks", path: "/tasks", labelKey: "nav.tasks",
+    descKey: "tasks.subtitle", categoryKey: "cmd.cat_nav", category: "primary",
+    keywords: "research tasks plans results 研究 任务 计划 结果",
+  },
   // Primary destinations — surfaced in main masthead nav and the onboarding tour.
   {
     id: "nav-chat",

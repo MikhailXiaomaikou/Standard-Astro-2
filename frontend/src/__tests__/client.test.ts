@@ -40,7 +40,7 @@ describe("API client configuration", () => {
 
   it("creates axios instance with correct baseURL", async () => {
     const { default: api } = await import("../api/client");
-    expect(api.defaults.baseURL).toBe("http://localhost:8000");
+    expect(api.defaults.baseURL).toBe("http://127.0.0.1:8020");
   });
 
   it("sets timeout to 300 seconds", async () => {

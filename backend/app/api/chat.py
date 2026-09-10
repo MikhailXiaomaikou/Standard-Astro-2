@@ -40,11 +40,9 @@ from app.services.agent_session_state import update_session_status as _update_ch
 # The non-router agent runtime moved to app/services/agent_runtime/.
 # Every moved symbol is re-imported here so the existing public import
 # surface of app.api.chat (26 test files, scripts, app.api.config) keeps
-# working, and so the chat module remains the monkeypatch seam the tests
-# rely on: the agent loop resolves _llm_messages_create /
-# _execute_tool_calls / _filter_tools_by_research_focus /
-# _ASTRO_RESEARCH_FOCUS through THIS module at call time (see
-# app/services/agent_runtime/loop.py shims).
+# working.  The public loop wrapper below binds this module's current
+# collaborators at the start of each call, preserving the monkeypatch
+# seam used by tests and evaluation scripts without a service-to-API import.
 from app.services.agent_runtime.runtime_config import _DEFAULT_WORKFLOW_BUDGET  # noqa: F401
 from app.services.agent_runtime.runtime_config import _LONG_WORKFLOW_BUDGET  # noqa: F401
 from app.services.agent_runtime.runtime_config import _workflow_budget_config  # noqa: F401
@@ -154,11 +152,19 @@ from app.services.agent_runtime.line_relation import _suppressed_line_measuremen
 from app.services.agent_runtime.line_relation import _suppressed_line_relation_search_result  # noqa: F401
 from app.services.agent_runtime.line_relation import _suppressed_line_relation_extract_result  # noqa: F401
 
-from app.services.agent_runtime.loop import _run_agent_loop  # noqa: F401
+from app.services.agent_runtime.dependencies import RuntimeDependencies
+from app.services.agent_runtime.loop import _run_agent_loop as _run_agent_loop_impl
+from app.services.agent_runtime.reply_validation import (
+    check_scientific_conclusion,
+    validate_merged_reply,
+)
+from app.services.agent_runtime.validation_summary import (
+    MergedGateState,
+    build_merged_validation_summary,
+)
 
-# M6 gate wiring surface: the chat validation pipeline invokes
-# methodology_consistency_violations inside _run_agent_loop (moved to
-# app/services/agent_runtime/loop.py with the rest of the gate stack).
+# M6 gate wiring surface: the agent loop invokes the reply-validation
+# service, which runs methodology_consistency_violations in its gate stack.
 # Re-exported here so app.api.chat remains the documented import point
 # for the reply-gate helpers (pinned by test_m6_methodology_validator).
 from app.services.claim_validator import methodology_consistency_violations  # noqa: F401
@@ -233,6 +239,46 @@ if _ASTRO_RESEARCH_FOCUS == "cosmology":
     _COSMOLOGY_FOCUS_TOOL_ALLOWLIST = build_allowed_tools("cosmology")
 else:
     _COSMOLOGY_FOCUS_TOOL_ALLOWLIST = frozenset()
+
+
+async def _run_agent_loop(
+    *,
+    system: str,
+    messages: list[dict],
+    tools: list[dict],
+    provider_api_keys: dict[str, str],
+    agent_name: str,
+    python_session_id: str,
+    preferred_backend: str | None = None,
+    model_profile: ModelProfile | None = None,
+    user_id: str | None = None,
+    chat_session_id: str | None = None,
+    on_event: Callable[[dict], Awaitable[None]] | None = None,
+    workflow_budget: dict[str, Any] | None = None,
+) -> dict:
+    """Preserve the public call signature and bind runtime collaborators."""
+    dependencies = RuntimeDependencies(
+        llm_messages_create=_llm_messages_create,
+        execute_tool_calls=_execute_tool_calls,
+        filter_tools=_filter_tools_by_research_focus,
+        research_focus=_ASTRO_RESEARCH_FOCUS,
+    )
+    return await _run_agent_loop_impl(
+        dependencies=dependencies,
+        system=system,
+        messages=messages,
+        tools=tools,
+        provider_api_keys=provider_api_keys,
+        agent_name=agent_name,
+        python_session_id=python_session_id,
+        preferred_backend=preferred_backend,
+        model_profile=model_profile,
+        user_id=user_id,
+        chat_session_id=chat_session_id,
+        on_event=on_event,
+        workflow_budget=workflow_budget,
+    )
+
 
 def _generate_next_steps(tool_results: list[dict]) -> str:
     """Analyze tool results and generate suggested next steps for the AI to offer."""
@@ -1180,33 +1226,13 @@ async def chat_message_stream(
                 "reason": "workflow_timeout_tool_grounded_fallback",
             }
             if timeout_summary.strip():
-                try:
-                    from app.services.claim_validator import (
-                        enforce_scientific_conclusion_gate,
-                    )
-
-                    timeout_summary, timeout_conclusion_violations = (
-                        enforce_scientific_conclusion_gate(
-                            timeout_summary, timeout_tool_results
-                        )
-                    )
-                    if timeout_conclusion_violations:
-                        timeout_validation_summary.update({
-                            "citation_gate": "blocked",
-                            "blocked": True,
-                            "reason": "scientific_conclusion_scope",
-                            "interventions": [{
-                                "gate": "scientific_conclusion_scope",
-                                "action": "blocked",
-                                "reason": "unmatched_conclusion_attestation",
-                            }],
-                        })
-                except Exception as exc:
-                    timeout_summary = (
-                        "The workflow timed out and scientific-conclusion "
-                        "validation could not complete. No scientific conclusion "
-                        "is cleared for display; review the tool cards and rerun."
-                    )
+                conclusion_check = check_scientific_conclusion(
+                    timeout_summary,
+                    timeout_tool_results,
+                    boundary="workflow_timeout",
+                )
+                timeout_summary = conclusion_check.reply
+                if conclusion_check.error is not None:
                     timeout_validation_summary.update({
                         "citation_gate": "blocked",
                         "blocked": True,
@@ -1215,7 +1241,18 @@ async def chat_message_stream(
                             "gate": "scientific_conclusion_scope",
                             "action": "blocked",
                             "reason": "validation_error",
-                            "error_class": exc.__class__.__name__,
+                            "error_class": conclusion_check.error.__class__.__name__,
+                        }],
+                    })
+                elif conclusion_check.violations:
+                    timeout_validation_summary.update({
+                        "citation_gate": "blocked",
+                        "blocked": True,
+                        "reason": "scientific_conclusion_scope",
+                        "interventions": [{
+                            "gate": "scientific_conclusion_scope",
+                            "action": "blocked",
+                            "reason": "unmatched_conclusion_attestation",
                         }],
                     })
             if timeout_summary.strip():
@@ -1803,15 +1840,13 @@ async def _run_orchestrated_chat(
     # 2026-07-03 honesty surfacing: merged-reply validation summary.  The
     # merged prose is a NEW assistant reply (R21), so its gate states start
     # at "not_run" and are only upgraded by checks that actually ran below.
-    _merged_numeric_state = "not_run"
-    _merged_citation_state = "not_run"
-    _merged_blocked = False
-    _merged_limited = False
+    merged_validation = MergedGateState(
+        reason=None if merged_reply.strip() else "empty_merged_reply"
+    )
     _merged_dataset_identity_enforced = False
     _merged_fact_check_failed = False
     _merged_fact_check_no_safe_summary = False
     _merged_report_export_failed = False
-    _merged_gate_interventions: list[dict] = []
     _merged_fact_failure_notice = (
         "Automatic fact verification of the merged research reply failed, "
         "so no merged claim or report was cleared for use. Review the failed "
@@ -1822,9 +1857,6 @@ async def _run_orchestrated_chat(
         "analysis remains visible, but the requested report artifact was not "
         "created or cleared for use. Rerun export before treating the merged "
         "workflow as complete."
-    )
-    _merged_summary_reason: str | None = (
-        None if merged_reply.strip() else "empty_merged_reply"
     )
 
     async def _emit_merged_event(event: dict) -> None:
@@ -1838,129 +1870,13 @@ async def _run_orchestrated_chat(
                     exc,
                 )
 
-    if merged_reply.strip():
-        try:
-            from app.services.claim_validator import (
-                blocked_reply_with_narrative,
-                attach_draft_to_banner,
-                limited_citation_reply_text,
-                blocked_unsupported_narrative_reply_text,
-                citation_violations_should_block,
-                is_empty_turn,
-                provenance_citation_violations,
-                unsupported_literature_narrative_violations,
-                validate_claims,
-                zero_data_but_quantitative,
-            )
-
-            # R21: specialist replies are individually checked inside each
-            # agent loop, but the final merged prose is a new assistant reply.
-            # Validate it against the union of tool results from the same user
-            # turn so a later agent cannot accidentally launder unsupported
-            # numbers from an earlier rewrite/handoff.
-            zero_data_claims = zero_data_but_quantitative(merged_reply, merged_tool_results)
-            unsupported_narrative = unsupported_literature_narrative_violations(
-                merged_reply, merged_tool_results
-            )
-            citation_violations = provenance_citation_violations(merged_reply, merged_tool_results)
-            validation = validate_claims(merged_reply, merged_tool_results)
-            # The merge-time gates ran — default both states to their
-            # passing values, then downgrade in the blocking branches.
-            _merged_citation_state = "passed"
-            _merged_numeric_state = (
-                "skipped_no_data" if is_empty_turn(merged_tool_results) else "passed"
-            )
-            if unsupported_narrative:
-                logger.error(
-                    "Unsupported narrative gate BLOCKED merged reply (%d violations)",
-                    len(unsupported_narrative),
-                )
-                # Stage 6 P0a follow-up: preserve merged-reply narrative
-                merged_reply = attach_draft_to_banner(
-                    blocked_unsupported_narrative_reply_text(unsupported_narrative),
-                    merged_reply,
-                )
-                _merged_citation_state = "blocked"
-                _merged_blocked = True
-            elif citation_violations and citation_violations_should_block(citation_violations):
-                logger.error(
-                    "Citation provenance gate BLOCKED merged reply (%d violations)",
-                    len(citation_violations),
-                )
-                # PART AG C1 / PART AH C5 — annotate-and-attach in the
-                # orchestrator merge path too. Pre-AH this site still
-                # used the old withhold-all behaviour; M7 retest caught
-                # an 18-tool / 348-char chat round whose entire prose
-                # was wiped because the AI snuck "arXiv:1404.7159"
-                # (a paper not in tool_results) into a citation list.
-                # Same fix as the agent-loop path: keep the prose,
-                # append a footer block.
-                if merged_reply.strip():
-                    merged_reply = merged_reply.rstrip() + (
-                        "\n\n---\n\n"
-                        "## ⚠ Limited answer: citation provenance gaps\n\n"
-                        "The supported parts of the answer remain visible, but "
-                        "the platform's provenance gate flagged citations that "
-                        "the merged tool results did not support. Treat only the "
-                        "flagged items as **NOT verified** and re-run the relevant "
-                        "tools before quoting them in a paper.\n\n"
-                        + limited_citation_reply_text(citation_violations)
-                    )
-                else:
-                    merged_reply = limited_citation_reply_text(citation_violations)
-                _merged_citation_state = "limited"
-                _merged_limited = True
-                _merged_gate_interventions.append({
-                    "gate": "citation_methodology",
-                    "action": "annotated_limited",
-                    "reason": "merged_reply_citation_gap",
-                })
-            elif zero_data_claims or not validation.ok:
-                try:
-                    from app.observability.metrics import record_counter
-                    record_counter(
-                        "fabrication_blocked_total",
-                        1.0,
-                        agent="merged_orchestrator",
-                        reason="merged_reply",
-                    )
-                except Exception:
-                    pass
-                logger.error(
-                    "Fabrication gate BLOCKED merged reply (%d uncited, zero_data=%s)",
-                    len(validation.uncited),
-                    bool(zero_data_claims),
-                )
-                # Stage 6 P0: preserve merged-reply narrative
-                merged_reply = blocked_reply_with_narrative(validation, merged_reply)
-                _merged_numeric_state = "blocked"
-                _merged_blocked = True
-        except Exception as exc:
-            # Merge-time validation did not complete — never report a pass.
-            _merged_numeric_state = "not_run"
-            _merged_citation_state = "not_run"
-            _merged_summary_reason = "merge_validation_error"
-            if merged_research_workflow:
-                logger.exception(
-                    "Merged-reply claim validation failed closed for research workflow"
-                )
-                safe_summary = _tool_grounded_summary(
-                    merged_tool_results, latest_research_user_text
-                )
-                merged_reply = (
-                    "The specialist agents completed tool work, but the platform "
-                    "could not safely validate the merged prose. Below is a "
-                    "tool-grounded fallback summary; no unsupported conclusion is "
-                    "added.\n\n"
-                    + (
-                        safe_summary
-                        or "The tool cards below are the source of truth for this turn. "
-                        "Please rerun the missing evidence path before quoting any "
-                        "posterior, fit, or tension values."
-                    )
-                )
-            else:
-                logger.warning("Merged-reply claim validation failed open: %s", exc)
+    merged_reply = validate_merged_reply(
+        merged_reply,
+        merged_tool_results=merged_tool_results,
+        latest_research_user_text=latest_research_user_text,
+        merged_research_workflow=merged_research_workflow,
+        state=merged_validation,
+    )
 
     _merged_fact_call_id: str | None = None
     if merged_research_workflow and merged_reply.strip():
@@ -2026,11 +1942,11 @@ async def _run_orchestrated_chat(
                         )
                     # Shipped prose was downgraded to a tool-grounded summary
                     # (mirrors the single-agent fact_verification mapping).
-                    if _merged_numeric_state != "blocked":
-                        _merged_numeric_state = "regenerated"
-                    if _merged_citation_state != "blocked":
-                        _merged_citation_state = "regenerated"
-                    _merged_gate_interventions.append({
+                    if merged_validation.numeric_gate != "blocked":
+                        merged_validation.numeric_gate = "regenerated"
+                    if merged_validation.citation_gate != "blocked":
+                        merged_validation.citation_gate = "regenerated"
+                    merged_validation.interventions.append({
                         "gate": "fact_verification",
                         "action": "downgraded_summary",
                         "reason": "fact_check_held",
@@ -2042,21 +1958,21 @@ async def _run_orchestrated_chat(
                         "the Fact Check card and rerun the missing evidence path "
                         "before using the result."
                     )
-                    _merged_numeric_state = "blocked"
-                    _merged_citation_state = "blocked"
-                    _merged_blocked = True
+                    merged_validation.numeric_gate = "blocked"
+                    merged_validation.citation_gate = "blocked"
+                    merged_validation.blocked = True
                     _merged_fact_check_no_safe_summary = True
-                    _merged_gate_interventions.append({
+                    merged_validation.interventions.append({
                         "gate": "fact_verification",
                         "action": "blocked",
                         "reason": "fact_check_no_summary",
                     })
         except Exception as exc:
             _merged_fact_check_failed = True
-            _merged_blocked = True
-            _merged_numeric_state = "blocked"
-            _merged_citation_state = "blocked"
-            _merged_summary_reason = "automatic_fact_check_failed"
+            merged_validation.blocked = True
+            merged_validation.numeric_gate = "blocked"
+            merged_validation.citation_gate = "blocked"
+            merged_validation.reason = "automatic_fact_check_failed"
             if _merged_fact_call_id is None:
                 _merged_fact_call_id = f"auto_fact_check_{uuid.uuid4().hex}"
             fact_failure_result = {
@@ -2109,7 +2025,7 @@ async def _run_orchestrated_chat(
                 "automatic": True,
             })
             merged_reply = _merged_fact_failure_notice
-            _merged_gate_interventions.append({
+            merged_validation.interventions.append({
                 "gate": "fact_verification",
                 "action": "blocked",
                 "reason": "automatic_fact_check_failed",
@@ -2229,11 +2145,11 @@ async def _run_orchestrated_chat(
                 + "\n\n---\n\n"
                 + _merged_report_failure_notice
             )
-            _merged_numeric_state = "blocked"
-            _merged_citation_state = "blocked"
-            _merged_blocked = True
-            _merged_summary_reason = "automatic_report_export_failed"
-            _merged_gate_interventions.append({
+            merged_validation.numeric_gate = "blocked"
+            merged_validation.citation_gate = "blocked"
+            merged_validation.blocked = True
+            merged_validation.reason = "automatic_report_export_failed"
+            merged_validation.interventions.append({
                 "gate": "report_export",
                 "action": "blocked",
                 "reason": "automatic_report_export_failed",
@@ -2266,14 +2182,14 @@ async def _run_orchestrated_chat(
                 merged_reply, merged_tool_results
             )
             if identity_validation.ok:
-                if _merged_numeric_state != "blocked":
-                    _merged_numeric_state = "regenerated"
+                if merged_validation.numeric_gate != "blocked":
+                    merged_validation.numeric_gate = "regenerated"
             else:
                 merged_reply = blocked_reply_with_narrative(
                     identity_validation, merged_reply
                 )
-                _merged_numeric_state = "blocked"
-                _merged_blocked = True
+                merged_validation.numeric_gate = "blocked"
+                merged_validation.blocked = True
                 _merged_identity_action = "blocked"
                 _merged_identity_reason = (
                     "dataset_identity_claim_validation_failed"
@@ -2282,8 +2198,8 @@ async def _run_orchestrated_chat(
             logger.exception(
                 "Merged dataset-identity summary validation failed: %s", exc
             )
-            _merged_numeric_state = "blocked"
-            _merged_blocked = True
+            merged_validation.numeric_gate = "blocked"
+            merged_validation.blocked = True
             _merged_identity_action = "blocked"
             _merged_identity_reason = "dataset_identity_validation_error"
             merged_reply += (
@@ -2292,175 +2208,63 @@ async def _run_orchestrated_chat(
                 "this reply as blocked until validation is rerun."
             )
             if not (_merged_fact_check_failed or _merged_report_export_failed):
-                _merged_summary_reason = "dataset_identity_validation_error"
+                merged_validation.reason = "dataset_identity_validation_error"
 
-    # The merged prose is a new public reply and later deterministic fallbacks
-    # may replace text that was checked earlier.  Apply the same reusable
-    # qualitative-science gate once more at the final merged boundary.
-    try:
-        from app.services.claim_validator import (
-            enforce_scientific_conclusion_gate,
-        )
-
-        _merged_conclusion_draft = merged_reply
-        merged_reply, merged_conclusion_violations = (
-            enforce_scientific_conclusion_gate(
-                merged_reply, merged_tool_results
-            )
-        )
-        if merged_conclusion_violations:
-            _merged_citation_state = "blocked"
-            _merged_blocked = True
-            _merged_summary_reason = "scientific_conclusion_scope"
-            _merged_gate_interventions.append({
-                "gate": "scientific_conclusion_scope",
-                "action": "blocked",
-                "reason": "unmatched_conclusion_attestation",
-                "draft_changed": _merged_conclusion_draft != merged_reply,
-            })
-    except Exception as exc:
-        merged_reply = (
-            "Scientific-conclusion validation failed, so no qualitative "
-            "scientific conclusion is cleared for display. Review the current "
-            "tool evidence and rerun the validation step."
-        )
-        _merged_citation_state = "blocked"
-        _merged_blocked = True
-        _merged_summary_reason = "scientific_conclusion_validation_error"
-        _merged_gate_interventions.append({
+    # The merged prose is a new reply; check after its final replacements.
+    _merged_conclusion_draft = merged_reply
+    conclusion_check = check_scientific_conclusion(merged_reply, merged_tool_results)
+    merged_reply = conclusion_check.reply
+    if conclusion_check.error is not None:
+        merged_validation.citation_gate = "blocked"
+        merged_validation.blocked = True
+        merged_validation.reason = "scientific_conclusion_validation_error"
+        merged_validation.interventions.append({
             "gate": "scientific_conclusion_scope",
             "action": "blocked",
             "reason": "validation_error",
-            "error_class": exc.__class__.__name__,
+            "error_class": conclusion_check.error.__class__.__name__,
         })
-        logger.exception("Merged scientific-conclusion gate failed closed")
+        logger.error(
+            "Merged scientific-conclusion gate failed closed",
+            exc_info=(
+                type(conclusion_check.error),
+                conclusion_check.error,
+                conclusion_check.error.__traceback__,
+            ),
+        )
+    elif conclusion_check.violations:
+        merged_validation.citation_gate = "blocked"
+        merged_validation.blocked = True
+        merged_validation.reason = "scientific_conclusion_scope"
+        merged_validation.interventions.append({
+            "gate": "scientific_conclusion_scope",
+            "action": "blocked",
+            "reason": "unmatched_conclusion_attestation",
+            "draft_changed": _merged_conclusion_draft != merged_reply,
+        })
 
-    # Assemble the merged validation summary.  Top-level states describe the
-    # SHIPPED merged prose (validated above against the union of tool
-    # results); per-agent interventions are folded in so a member reply
-    # that was regenerated/blocked upstream stays visible.  A "passed"
-    # state is upgraded to "regenerated" when any member intervention
-    # touched that gate family — understate rather than overstate.
-    from app.services.agent_runtime.loop import (
-        _BLOCKING_GATE_ACTIONS,
-        _CITATION_GATE_FAMILY,
-        _LIMITING_GATE_ACTIONS,
-        _NUMERIC_GATE_FAMILY,
-        _VALIDATION_SUMMARY_MAX_INTERVENTIONS,
-    )
-
-    _member_interventions: list[dict] = list(_merged_gate_interventions)
-    for s in _member_summaries:
-        for item in s.get("interventions") or []:
-            if isinstance(item, dict):
-                _member_interventions.append(item)
-    if _merged_dataset_identity_enforced:
-        _member_interventions.append({
+    identity_intervention = (
+        {
             "gate": "dataset_identity",
             "action": _merged_identity_action,
             "reason": _merged_identity_reason,
             "draft_changed": _merged_identity_draft != merged_reply,
-        })
-    unrecovered_member_report_failure = (
-        not _successful_research_report_export(merged_tool_results)
-        and any(
-            item.get("gate") == "report_export"
-            and item.get("action") in _BLOCKING_GATE_ACTIONS
-            for item in _member_interventions
-        )
+        }
+        if _merged_dataset_identity_enforced
+        else None
     )
-    if unrecovered_member_report_failure:
-        _merged_numeric_state = "blocked"
-        _merged_citation_state = "blocked"
-        _merged_blocked = True
-        if not _merged_summary_reason:
-            _merged_summary_reason = "member_report_export_failed"
-    if _merged_numeric_state == "passed" and any(
-        i.get("gate") in _NUMERIC_GATE_FAMILY for i in _member_interventions
-    ):
-        _merged_numeric_state = "regenerated"
-    if _merged_citation_state == "passed":
-        citation_interventions = [
-            i for i in _member_interventions
-            if i.get("gate") in _CITATION_GATE_FAMILY
-        ]
-        if any(i.get("action") in _LIMITING_GATE_ACTIONS for i in citation_interventions):
-            _merged_citation_state = "limited"
-            _merged_limited = True
-        elif citation_interventions:
-            _merged_citation_state = "regenerated"
-    merged_limited = (
-        _merged_limited
-        or _member_summary_limited
-        or bool(_member_missing_dependencies)
+    merged_validation_summary = build_merged_validation_summary(
+        state=merged_validation,
+        merged_tool_results=merged_tool_results,
+        _member_summaries=_member_summaries,
+        _merged_task_kind=_merged_task_kind,
+        _member_missing_dependencies=_member_missing_dependencies,
+        _member_safe_fallbacks=_member_safe_fallbacks,
+        _member_limiting_stages=_member_limiting_stages,
+        _member_summary_limited=_member_summary_limited,
+        _member_evidence_receipts=_member_evidence_receipts,
+        identity_intervention=identity_intervention,
     )
-    merged_limiting_intervention = next(
-        (
-            item
-            for item in _member_interventions
-            if item.get("action")
-            in _BLOCKING_GATE_ACTIONS | _LIMITING_GATE_ACTIONS
-        ),
-        None,
-    )
-    # Codex review P2 (PR #46, round 67): a merged reply whose every
-    # specialist refused or abstained is not a "limited" answer — there is
-    # no partial answer to limit, and the carried evidence receipts still
-    # say refusal. Propagate the strongest declined disposition so the
-    # badge matches the receipts; mixed merges (some member answered)
-    # stay "limited" — understate rather than overstate.
-    _member_dispositions = [
-        str(s.get("response_disposition") or "full")
-        for s in _member_summaries
-    ]
-    _all_members_declined = bool(_member_dispositions) and all(
-        d in ("refusal", "abstention") for d in _member_dispositions
-    )
-    merged_validation_summary: dict = {
-        "schema_version": 2,
-        "numeric_gate": _merged_numeric_state,
-        "citation_gate": _merged_citation_state,
-        "regen_count": sum(
-            int(s.get("regen_count", 0) or 0) for s in _member_summaries
-        ),
-        "blocked": _merged_blocked,
-        "limited": merged_limited,
-        "response_disposition": (
-            "hard_block"
-            if _merged_blocked
-            else "refusal"
-            if _all_members_declined and "refusal" in _member_dispositions
-            else "abstention"
-            if _all_members_declined
-            else "limited"
-            if merged_limited
-            else "full"
-        ),
-        "task_kind": _merged_task_kind,
-        "earliest_limiting_stage": (
-            _merged_summary_reason
-            or str((merged_limiting_intervention or {}).get("gate") or "")
-            or (_member_limiting_stages[0] if _member_limiting_stages else None)
-        ),
-        "missing_dependencies": _member_missing_dependencies,
-        "safe_fallback": (
-            "Review the merged gate interventions and rerun the failed "
-            "validation path before relying on the result."
-            if _merged_blocked
-            else (
-                _member_safe_fallbacks[0]
-                if _member_safe_fallbacks
-                else None
-            )
-        ),
-        "interventions": _member_interventions[:_VALIDATION_SUMMARY_MAX_INTERVENTIONS],
-    }
-    if _member_evidence_receipts:
-        merged_validation_summary["evidence_receipts"] = (
-            _member_evidence_receipts
-        )
-    if _merged_summary_reason:
-        merged_validation_summary["reason"] = _merged_summary_reason
 
     return {
         "reply": merged_reply,

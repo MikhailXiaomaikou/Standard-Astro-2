@@ -85,6 +85,7 @@ const sharedPayload = vi.hoisted(() => ({
           blocked: false,
           interventions: [],
         },
+        _truncated: true,
       },
       // Legacy share shape: assistant message with no actions / validation.
       { role: "assistant", content: "Older prose-only reply." },
@@ -147,6 +148,7 @@ describe("SharedSessionPage tool evidence", () => {
     await waitFor(() => {
       expect(screen.getByText(/chat\.validation\.badge_passed/)).toBeTruthy();
     });
+    expect(screen.getByText(/chat\.validation\.truncated/)).toBeTruthy();
   });
 
   it("renders legacy messages without actions or validation unchanged", async () => {

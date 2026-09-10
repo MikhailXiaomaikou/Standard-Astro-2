@@ -16,7 +16,8 @@ import {
   type UserProfile,
 } from "../../api/client";
 import { saveChatHistory, type DisplayMessage } from "./chatStorage";
-import { deserializeDisplayMessage, type ShareAccessLevel, type ToastState } from "./chatHelpers";
+import type { ShareAccessLevel, ToastState } from "./chatHelpers";
+import { deserializeDisplayMessage } from "./chatMessages";
 
 export function useCollaboration({
   user,

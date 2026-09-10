@@ -363,7 +363,7 @@ async def create_session_share(
     await db.commit()
     await db.refresh(shared)
 
-    base_url = os.getenv("PUBLIC_APP_URL", "https://app.standardastro.com").rstrip("/")
+    base_url = os.getenv("PUBLIC_APP_URL", "http://127.0.0.1:5220").rstrip("/")
     return {
         "id": str(shared.id),
         "share_url": f"{base_url}/shared/{token}",

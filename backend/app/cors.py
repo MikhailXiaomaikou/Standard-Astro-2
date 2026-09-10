@@ -1,7 +1,7 @@
 """CORS origin configuration.
 
 Reads allowed origins from the CORS_ORIGINS environment variable (comma-separated).
-Defaults include localhost dev servers and known production domains.
+Defaults include only this independent project's local frontend.
 Never falls back to wildcard "*" in production — that would allow any origin.
 """
 
@@ -25,17 +25,10 @@ def get_cors_origins() -> list[str]:
     if env.strip().lower() in {"prod", "production"}:
         return origins
 
-    # Dev/test: include common dev and staging origins
+    # This project must not grant the original application's origins access.
     defaults = [
-        "null",
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "https://astro-frontend-tyfr.onrender.com",
-        "https://astro-frontend.onrender.com",
-        "https://astro-backend-h4x1.onrender.com",
-        "https://standard-astro-frontend-tyfr.onrender.com",
-        "https://standard-astro-frontend.onrender.com",
-        "https://astroplatform.pages.dev",
+        "http://localhost:5220",
+        "http://127.0.0.1:5220",
     ]
     for d in defaults:
         if d not in origins:

@@ -7,7 +7,7 @@ function resolveApiBaseUrl(): string {
     return configuredUrl.replace(/\/$/, "");
   }
   if (import.meta.env.DEV || import.meta.env.MODE === "test") {
-    return "http://localhost:8000";
+    return "http://127.0.0.1:8020";
   }
   throw new Error(
     "VITE_API_URL is required for production builds; refusing to send credentials to a fallback backend.",
@@ -242,6 +242,7 @@ export interface RuntimeConfig {
   claim_audit_enabled: boolean;
   claim_audit_execution_mode?: "inline" | "celery" | "https_worker";
   research_workspace_enabled?: boolean;
+  research_tasks_enabled?: boolean;
   arxiv_reader_enabled?: boolean;
   union3_reproduction_enabled?: boolean;
   evidence_pack_v2_enabled?: boolean;
@@ -675,7 +676,7 @@ export async function exportSearchNotebook(
 // ── Chat → Markdown Export ──
 
 export async function exportChatMarkdown(
-  messages: Array<{ role: string; content: string; actions?: unknown[] }>,
+  messages: PersistedChatMessage[],
   title?: string,
   sessionId?: string | null,
 ): Promise<Blob> {
@@ -692,7 +693,7 @@ export async function exportChatMarkdown(
 // ── Chat → Notebook Export ──
 
 export async function exportChatNotebook(
-  messages: Array<{ role: string; content: string; actions?: unknown[] }>,
+  messages: PersistedChatMessage[],
   title?: string,
   sessionId?: string | null,
 ): Promise<Blob> {
@@ -708,7 +709,7 @@ export async function exportChatNotebook(
 
 /** Single-file HTML — double-click to open in browser; all figures base64-embedded; Ctrl+P prints to PDF. */
 export async function exportChatHtml(
-  messages: Array<{ role: string; content: string; actions?: unknown[] }>,
+  messages: PersistedChatMessage[],
   title?: string,
   sessionId?: string | null,
 ): Promise<Blob> {
@@ -723,7 +724,7 @@ export async function exportChatHtml(
 // ── Chat → LaTeX Export ──
 
 export async function exportChatLatex(
-  messages: Array<{ role: string; content: string; actions?: unknown[] }>,
+  messages: PersistedChatMessage[],
   title?: string,
   abstract?: string,
   author?: string,
@@ -740,7 +741,7 @@ export async function exportChatLatex(
 // ── Chat → BibTeX Export ──
 
 export async function exportChatBibTeX(
-  messages: Array<{ role: string; content: string; actions?: unknown[] }>,
+  messages: PersistedChatMessage[],
 ): Promise<Blob> {
   const { data } = await api.post("/api/export/report/bibtex", {
     messages,
@@ -1120,6 +1121,17 @@ export interface ValidationSummary {
   evidence_receipts?: EvidenceReceiptV1[];
 }
 
+/** Existing session/save/import/export wire fields; old messages may lack evidence. */
+export interface PersistedChatMessage {
+  id?: string;
+  role: string;
+  content: string;
+  // Stored tool data remains untrusted until the display decoder checks its shape.
+  actions?: unknown[];
+  _validation?: ValidationSummary;
+  _truncated?: boolean;
+}
+
 export interface ChatResponse {
   reply: string;
   actions: ChatAction[];
@@ -1203,7 +1215,7 @@ export interface PaperDraftResponse {
 }
 
 export async function saveChatSession(
-  messages: Array<{ role: string; content: string; actions?: unknown[] }>,
+  messages: PersistedChatMessage[],
   sessionId?: string,
   title?: string,
 ): Promise<{ id: string; title?: string }> {
@@ -1265,7 +1277,7 @@ export async function listChatSessions(): Promise<ChatSessionSummary[]> {
 export async function loadChatSession(sessionId: string): Promise<{
   id: string;
   title: string;
-  messages: Array<{ role: string; content: string; actions?: unknown[] }>;
+  messages: PersistedChatMessage[];
 }> {
   const { data } = await api.get(`/api/chat/sessions/${sessionId}`);
   return data;
@@ -1277,7 +1289,7 @@ export async function deleteChatSession(sessionId: string): Promise<void> {
 
 export async function importChatSession(data: {
   title?: string;
-  messages: Array<{ role: string; content: string }>;
+  messages: PersistedChatMessage[];
 }): Promise<{ id: string; title: string; message_count: number }> {
   const res = await api.post("/api/chat/sessions/import", data);
   return res.data;
@@ -1320,13 +1332,7 @@ export interface SharedSessionPayload {
     // Messages are stored verbatim from /api/chat/sessions/save — assistant
     // entries may carry auto-executed tool actions (tool evidence) and the
     // optional validation summary. Old shares lack both and render unchanged.
-    messages: Array<{
-      role: string;
-      content: string;
-      actions?: unknown[];
-      _validation?: ValidationSummary;
-      _truncated?: boolean;
-    }>;
+    messages: PersistedChatMessage[];
     created_at: string | null;
     updated_at: string | null;
     paper_drafts?: Array<{

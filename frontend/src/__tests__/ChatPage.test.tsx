@@ -140,7 +140,19 @@ vi.mock("../api/userTools", () => ({
 
 // ── Import component under test (after mocks) ──
 import ChatPage from "../pages/Chat/ChatPage";
-import { getAIBackendStatus, getStoredApiKeys, saveApiKey, sendChatMessage, uploadGeneralFile } from "../api/client";
+import {
+  getAIBackendStatus,
+  getStoredApiKeys,
+  importChatSession,
+  listSessionSnapshots,
+  loadChatSession,
+  restoreSessionSnapshot,
+  saveApiKey,
+  saveChatSession,
+  sendChatMessage,
+  uploadGeneralFile,
+  validatePaperSession,
+} from "../api/client";
 import { listUserTools } from "../api/userTools";
 
 /* ── Helper to render with providers ── */
@@ -196,6 +208,85 @@ describe("ChatPage", () => {
 
     expect(screen.queryByText("other account secret")).not.toBeInTheDocument();
     expect(await screen.findByText("my account chat")).toBeInTheDocument();
+  });
+
+  it("offers a task goal from only the current account's latest user message", async () => {
+    authState.user = {
+      id: "task-owner-a", username: "owner-a", email: "a@example.com",
+      subscription_tier: "solo", stripe_customer_id: null, display_name: null,
+      avatar_url: null, google_linked: false,
+    };
+    localStorage.setItem("astro_chat_history:user:task-owner-a", JSON.stringify([
+      { id: "a-user", role: "user", content: "Owner A private research goal" },
+      { id: "a-ai", role: "assistant", content: "Assistant text is not a research goal" },
+    ]));
+    localStorage.setItem("astro_chat_history:user:task-owner-b", JSON.stringify([
+      { id: "b-user", role: "user", content: "Owner B separate research goal" },
+    ]));
+    const view = renderChatPage();
+    const goal = () => new URL(screen.getByRole("link", { name: /Create a research plan/ }).getAttribute("href")!, "https://example.invalid").searchParams.get("goal");
+    await waitFor(() => expect(goal()).toBe("Owner A private research goal"));
+    authState.user = { ...authState.user!, id: "task-owner-b" };
+    view.rerender(<BrowserRouter><ChatPage /></BrowserRouter>);
+    await waitFor(() => expect(goal()).toBe("Owner B separate research goal"));
+    expect(sendChatMessage).not.toHaveBeenCalled();
+    authState.user = null;
+    view.rerender(<BrowserRouter><ChatPage /></BrowserRouter>);
+    expect(screen.queryByRole("link", { name: /Create a research plan/ })).not.toBeInTheDocument();
+  });
+
+  it.each([true, false])("restores a pending reply after refresh (validation metadata: %s)", async (hasMetadata) => {
+    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    authState.user = {
+      id: "restore-user",
+      username: "restore-user",
+      email: "restore@example.com",
+      subscription_tier: "solo",
+      stripe_customer_id: null,
+      display_name: null,
+      avatar_url: null,
+      google_linked: false,
+    };
+    const historyKey = "astro_chat_history:user:restore-user";
+    const prompt = "Check whether the current data support this conclusion";
+    const validation = { numeric_gate: "blocked", citation_gate: "not_run" };
+    const restoredReply = {
+      role: "assistant",
+      content: "The available evidence does not support a scientific conclusion.",
+      ...(hasMetadata ? { _validation: validation, _truncated: true } : {}),
+    };
+    localStorage.setItem(historyKey, JSON.stringify([
+      { id: "restore-user-message", role: "user", content: prompt },
+      { id: "restore-pending", role: "assistant", content: "", _pending: { started_at: Date.now() } },
+    ]));
+    localStorage.setItem("astro_current_chat_session_id:user:restore-user", "restore-session");
+    vi.mocked(loadChatSession).mockResolvedValueOnce({
+      id: "restore-session",
+      title: "Evidence check",
+      messages: [{ role: "user", content: prompt }, restoredReply],
+    });
+
+    renderChatPage();
+
+    const pendingBubble = screen.getByText("Reconnecting to your in-flight reply…").closest(".chat-message");
+    const restoredContent = await screen.findByText(restoredReply.content);
+    expect(loadChatSession).toHaveBeenCalledExactlyOnceWith("restore-session");
+    expect(restoredContent.closest(".chat-message")).toBe(pendingBubble);
+    expect(screen.queryByText("Reconnecting to your in-flight reply…")).not.toBeInTheDocument();
+
+    if (hasMetadata) {
+      expect(screen.getByText(/chat.validation.badge_blocked/)).toBeInTheDocument();
+      expect(screen.getByText(/chat.validation.truncated/)).toBeInTheDocument();
+    } else {
+      expect(document.querySelector(".chat-validation-badge")).not.toBeInTheDocument();
+    }
+    await waitFor(() => {
+      const stored = JSON.parse(localStorage.getItem(historyKey) || "[]");
+      expect(stored[1]).toMatchObject({ id: "restore-pending", content: restoredReply.content });
+      expect(stored[1]._pending).toBeUndefined();
+      expect(stored[1]._validation).toEqual(hasMetadata ? validation : undefined);
+      expect(stored[1]._truncated).toBe(hasMetadata ? true : undefined);
+    });
   });
 
   // ── API key prompt ──
@@ -1257,5 +1348,152 @@ describe("ChatPage attachment button", () => {
     await waitFor(() => {
       expect(document.body.textContent).toContain("chat.csv_upload_failed");
     });
+  });
+});
+
+describe("ChatPage saved evidence flows", () => {
+  const historyKey = "astro_chat_history:user:evidence-user";
+  const sessionKey = "astro_current_chat_session_id:user:evidence-user";
+
+  function savedReply(content = "This saved run remains incomplete.") {
+    return {
+      role: "assistant" as const,
+      content,
+      actions: [{
+        action: "run_python",
+        _auto_executed: true,
+        _tool_call_id: "evidence-tool",
+        tool_result: { success: true, stdout: "Recorded tool output" },
+      }],
+      _validation: { numeric_gate: "blocked", citation_gate: "not_run" },
+      _truncated: true,
+    };
+  }
+
+  function seedHistory() {
+    const reply = savedReply();
+    localStorage.setItem(historyKey, JSON.stringify([
+      { id: "user-message", role: "user", content: "Check the evidence" },
+      { id: "assistant-message", ...reply },
+    ]));
+    return reply;
+  }
+
+  async function expectRestoredEvidence(reply: ReturnType<typeof savedReply>) {
+    expect(await screen.findByText(reply.content)).toBeInTheDocument();
+    expect(screen.getByText(/chat.validation.badge_blocked/)).toBeInTheDocument();
+    expect(screen.getByText(/chat.validation.truncated/)).toBeInTheDocument();
+    expect(screen.getByText("Recorded tool output")).toBeInTheDocument();
+    await waitFor(() => {
+      const stored = JSON.parse(localStorage.getItem(historyKey) || "[]");
+      expect(stored.at(-1)).toMatchObject(reply);
+    });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+    window.history.replaceState(null, "", "/chat");
+    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    authState.user = {
+      id: "evidence-user",
+      username: "evidence-user",
+      email: "evidence@example.com",
+      subscription_tier: "solo",
+      stripe_customer_id: null,
+      display_name: null,
+      avatar_url: null,
+      google_linked: false,
+    };
+  });
+
+  it.each(["history", "autosave_draft"])("loads evidence from local %s", async (source) => {
+    const reply = savedReply();
+    localStorage.setItem(`astro_chat_${source}:user:evidence-user`, JSON.stringify([
+      { id: "assistant-message", ...reply },
+    ]));
+
+    renderChatPage();
+
+    await expectRestoredEvidence(reply);
+    expect(loadChatSession).not.toHaveBeenCalled();
+    expect(localStorage.getItem("astro_chat_autosave_draft:user:evidence-user")).toBeNull();
+  });
+
+  it("saves evidence before validating a paper draft", async () => {
+    const reply = seedHistory();
+    vi.mocked(saveChatSession).mockResolvedValueOnce({ id: "paper-session" });
+    vi.mocked(validatePaperSession).mockResolvedValueOnce({ overall_status: "FAIL", score: 0, checks: [] });
+    renderChatPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Generate Paper Draft" }));
+
+    expect(await screen.findByText("Validation: FAIL (0%)")).toBeInTheDocument();
+    expect(validatePaperSession).toHaveBeenCalledExactlyOnceWith("paper-session");
+    expect(vi.mocked(saveChatSession).mock.calls[0][0][1]).toEqual(reply);
+    await expectRestoredEvidence(reply);
+  });
+
+  it("restores snapshot evidence through the collaboration controls", async () => {
+    const originalReply = seedHistory();
+    localStorage.setItem(sessionKey, "snapshot-session");
+    vi.mocked(saveChatSession).mockResolvedValueOnce({ id: "snapshot-session" });
+    vi.mocked(listSessionSnapshots).mockResolvedValueOnce([
+      { id: "snapshot-1", name: "Before the last run", created_at: null },
+    ]);
+    vi.mocked(restoreSessionSnapshot).mockResolvedValueOnce({ restored: true });
+    const reply = savedReply("The restored snapshot remains incomplete.");
+    vi.mocked(loadChatSession).mockResolvedValueOnce({
+      id: "snapshot-session", title: "Evidence", messages: [reply],
+    });
+    renderChatPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "Share / Snapshots" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+
+    await expectRestoredEvidence(reply);
+    expect(restoreSessionSnapshot).toHaveBeenCalledExactlyOnceWith("snapshot-session", "snapshot-1");
+    expect(vi.mocked(saveChatSession).mock.calls[0][0][1]).toEqual(originalReply);
+  });
+
+  it("imports a JSON session without dropping its evidence before replay", async () => {
+    const reply = savedReply("The imported run remains incomplete.");
+    const payload = { title: "Imported evidence", messages: [reply] };
+    vi.mocked(importChatSession).mockResolvedValueOnce({ id: "import-session", title: payload.title, message_count: 1 });
+    vi.mocked(loadChatSession).mockResolvedValueOnce({ id: "import-session", ...payload });
+    renderChatPage();
+    const fileInput = document.createElement("input");
+    const createInput = vi.spyOn(document, "createElement").mockReturnValueOnce(fileInput);
+    fireEvent.click(screen.getByTitle("chat.import_title"));
+    createInput.mockRestore();
+    const file = new File([JSON.stringify(payload)], "session.json", { type: "application/json" });
+    Object.defineProperty(file, "text", { value: () => Promise.resolve(JSON.stringify(payload)) });
+
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    await expectRestoredEvidence(reply);
+    expect(importChatSession).toHaveBeenCalledExactlyOnceWith(payload);
+    expect(loadChatSession).toHaveBeenCalledExactlyOnceWith("import-session");
+  });
+
+  it("rehydrates offloaded figures without losing locally stored validation", async () => {
+    const reply = savedReply();
+    const fullResult = { success: true, stdout: "Recorded tool output", figures: ["restored-figure"] };
+    const serverReply = { ...reply, actions: [{ ...reply.actions[0], tool_result: fullResult }] };
+    localStorage.setItem(historyKey, JSON.stringify([{
+      id: "figure-message",
+      ...reply,
+      actions: [{ ...reply.actions[0], tool_result: { __figures_offloaded__: 1, figures: [] } }],
+    }]));
+    localStorage.setItem(sessionKey, "figure-session");
+    vi.mocked(loadChatSession).mockResolvedValueOnce({
+      id: "figure-session", title: "Figures", messages: [serverReply],
+    });
+
+    renderChatPage();
+
+    await expectRestoredEvidence(serverReply);
+    expect(loadChatSession).toHaveBeenCalledExactlyOnceWith("figure-session");
   });
 });

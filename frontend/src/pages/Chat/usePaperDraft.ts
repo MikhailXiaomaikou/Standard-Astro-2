@@ -13,6 +13,7 @@ import {
   type UserProfile,
 } from "../../api/client";
 import type { DisplayMessage } from "./chatStorage";
+import { serializeDisplayMessage } from "./chatMessages";
 import {
   getPaperSectionText,
   setPaperSectionText,
@@ -65,16 +66,7 @@ export function usePaperDraft({
     setPaperEditorJson(null);
     setPaperValidation(null);
     try {
-      const sessionData = messages.map((m) => ({
-        role: m.role,
-        content: m.content,
-        actions: m.actions,
-        // Keep the per-reply validation summary in the server session copy —
-        // this save path must not silently strip the honesty signal that the
-        // auto-save / share paths persist.
-        _validation: m._validation,
-        _truncated: m._truncated,
-      }));
+      const sessionData = messages.map(serializeDisplayMessage);
       const saved = await saveChatSession(sessionData, currentSessionId || undefined);
       setCurrentSessionId(saved.id);
       setPaperSessionId(saved.id);

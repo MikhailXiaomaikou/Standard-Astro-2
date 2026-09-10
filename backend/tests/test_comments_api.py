@@ -80,13 +80,19 @@ async def test_delete_without_admin_secret_rejected(app_client, monkeypatch):
 
 async def test_delete_invalid_uuid_rejected(app_client, monkeypatch):
     # _require_admin fail-closed: ENV=dev is required to bypass the check.
+    from app.config import settings
+
     monkeypatch.setenv("ENV", "dev")
+    monkeypatch.setattr(settings, "admin_secret", "")
     r = await app_client.delete("/api/comments/not-a-uuid")
     assert r.status_code == 400
 
 
 async def test_delete_then_comment_disappears_from_list(app_client, monkeypatch):
+    from app.config import settings
+
     monkeypatch.setenv("ENV", "dev")
+    monkeypatch.setattr(settings, "admin_secret", "")
     r = await app_client.post("/api/comments", json={
         "author_name": "Dave",
         "content": "to be soft-deleted in test",

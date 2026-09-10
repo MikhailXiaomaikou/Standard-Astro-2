@@ -27,13 +27,14 @@ function deriveSteps(): OnboardingStep[] {
   );
 }
 
+// Navigation definitions are static; keep the effect dependency stable.
+const steps = deriveSteps();
+
 export default function OnboardingOverlay() {
   const { t } = useI18n();
   const [visible, setVisible] = useState(false);
   const [step, setStep] = useState(0);
   const [targetRect, setTargetRect] = useState<DOMRect | null>(null);
-
-  const steps = deriveSteps();
 
   useEffect(() => {
     if (steps.length === 0) return;
@@ -41,14 +42,14 @@ export default function OnboardingOverlay() {
       const timer = setTimeout(() => setVisible(true), 500);
       return () => clearTimeout(timer);
     }
-  }, [steps.length]);
+  }, []);
 
   const updateTargetRect = useCallback(() => {
     if (step >= steps.length) return;
     const el = document.querySelector(steps[step].targetSelector);
     if (el) setTargetRect(el.getBoundingClientRect());
     else setTargetRect(null);
-  }, [step, steps]);
+  }, [step]);
 
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {

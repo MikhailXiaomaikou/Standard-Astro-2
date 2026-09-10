@@ -42,6 +42,7 @@ from app.api.foundry_materialization import (
 )
 from app.api.public_evidence import router as public_evidence_router
 from app.api.research_workspaces import router as research_workspaces_router
+from app.api.research_tasks import router as research_tasks_router
 from app.api.worker_control import router as worker_control_router
 from app.api.isochrones import router as isochrones_router
 from app.api.inference import router as inference_router
@@ -409,7 +410,13 @@ async def lifespan(app: FastAPI):
     # cannot open; valid cached files are kept.
     try:
         from app.services.astro_analysis import cleanup_lightkurve_cache
-        cache_cleanup = cleanup_lightkurve_cache(max_files=500)
+        # Never scan or delete the original application's shared HOME cache.
+        from pathlib import Path
+
+        cache_cleanup = cleanup_lightkurve_cache(
+            cache_root=Path(settings.local_storage_dir).parent / "cache" / "lightkurve",
+            max_files=500,
+        )
         removed = cache_cleanup.get("removed") or []
         if removed:
             logger.warning("Removed %d corrupted lightkurve cache file(s)", len(removed))
@@ -438,7 +445,25 @@ async def lifespan(app: FastAPI):
     # a fast no-op.
     cii_preload_task = asyncio.create_task(_warmup_cii_caches())
 
+    research_task_stop = asyncio.Event()
+    research_task_runner = None
+    if settings.research_tasks_enabled:
+        from app.services.research_tasks.coordinator import run_coordinator
+
+        research_task_runner = asyncio.create_task(run_coordinator(research_task_stop))
+
     yield
+
+    research_task_stop.set()
+    if research_task_runner is not None:
+        try:
+            await asyncio.wait_for(research_task_runner, timeout=10)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            research_task_runner.cancel()
+            try:
+                await research_task_runner
+            except asyncio.CancelledError:
+                pass
 
     subscriber_task.cancel()
     event_flush_task.cancel()
@@ -511,8 +536,8 @@ async def _warmup_cii_caches() -> None:
 
 
 app = FastAPI(
-    title="Standard Astro",
-    version="0.4.0",
+    title="Standard Astro 2.0",
+    version="2.0.0-alpha.1",
     description="AI-native platform for professional astronomers — data discovery, analysis & pipelines",
     lifespan=lifespan,
 )
@@ -705,6 +730,7 @@ app.include_router(foundry_materialization_admin_router)
 app.include_router(foundry_materialization_internal_router)
 app.include_router(public_evidence_router)
 app.include_router(research_workspaces_router)
+app.include_router(research_tasks_router)
 app.include_router(worker_control_router)
 app.include_router(paper_router)
 app.include_router(privacy_router)
@@ -743,7 +769,7 @@ if settings.zero_caller_routers_enabled:
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "version": "0.4.0"}
+    return {"status": "ok", "version": "2.0.0-alpha.1"}
 
 
 @app.get("/metrics")

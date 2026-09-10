@@ -1,0 +1,204 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ResearchTask } from "../api/researchTasks";
+import ResearchTasksPage from "../pages/ResearchTasks/ResearchTasksPage";
+import TaskResultView from "../pages/ResearchTasks/TaskResultView";
+
+const mock = vi.hoisted(() => ({ user: { id: "owner-1" } as { id: string } | null, enabled: true, translate: (key: string) => key,
+  list: vi.fn(), get: vi.fn(), events: vi.fn(), result: vi.fn(), create: vi.fn(), command: vi.fn(), plan: vi.fn() }));
+vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ user: mock.user, loading: false }) }));
+vi.mock("../i18n", () => ({ useI18n: () => ({ t: mock.translate }) }));
+vi.mock("../api/client", () => ({ getRuntimeConfig: async () => ({ research_tasks_enabled: mock.enabled }) }));
+vi.mock("../api/researchTasks", () => ({ listTasks: mock.list, getTask: mock.get, getTaskEvents: mock.events,
+  getTaskResult: mock.result, createTask: mock.create, taskCommand: mock.command, updateTaskPlan: mock.plan,
+  taskError: (_error: unknown, fallback: string) => fallback }));
+
+function task(overrides: Partial<ResearchTask> = {}): ResearchTask {
+  return { id: "task-a", title: "Private study A", goal: "Compare published anchors", workflow: "h0_anchor_comparison", status: "draft", version: 2,
+    current_plan_version: 1, scientific_status: "unverified", publication_ready: false, can_start: true, can_cancel: false, can_retry: false, stop_confirmed: false, error: null,
+    created_at: "2026-09-10T00:00:00Z", updated_at: "2026-09-10T00:00:00Z", executions: [],
+    plans: [{ version: 1, inputs: { baseline_cosmology: "planck18", target_cosmology: "riess22_shoes" }, inputs_hash: "hash", created_at: "2026-09-10T00:00:00Z" }],
+    steps: [{ id: "step-a", plan_version: 1, key: "compare_anchors", tool_name: "compare_luminosity_distances", inputs: {}, status: "pending", result_job_id: null, error: null }], ...overrides };
+}
+function app(path = "/tasks/task-a") {
+  return <MemoryRouter initialEntries={[path]}><HistoryControls /><Routes><Route path="/tasks" element={<ResearchTasksPage />} /><Route path="/tasks/:taskId" element={<ResearchTasksPage />} /></Routes></MemoryRouter>;
+}
+function HistoryControls() {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate(-1)}>Browser back</button>;
+}
+beforeEach(() => {
+  vi.clearAllMocks(); mock.user = { id: "owner-1" }; mock.enabled = true; mock.translate = (key: string) => key;
+  mock.list.mockResolvedValue({ items: [task()], total: 1 }); mock.get.mockResolvedValue(task());
+  mock.events.mockResolvedValue({ items: [{ seq: 1, kind: "task.created", created_at: "2026-09-10T00:00:00Z" }], next_seq: 1 });
+  mock.create.mockResolvedValue(task()); mock.command.mockResolvedValue(task({ status: "queued", version: 3, can_start: false, can_cancel: true }));
+});
+
+describe("persistent research workbench", () => {
+  it("gates all private requests when signed out or disabled", async () => {
+    mock.user = null;
+    const view = render(app()); expect(screen.getByText("tasks.sign_in_body")).toBeInTheDocument(); expect(mock.get).not.toHaveBeenCalled();
+    mock.user = { id: "owner-1" }; mock.enabled = false; view.rerender(app());
+    expect(await screen.findByText("tasks.disabled")).toBeInTheDocument(); expect(mock.list).not.toHaveBeenCalled();
+  });
+  it("runs the saved server version and shows server-controlled actions", async () => {
+    render(app()); fireEvent.click(await screen.findByRole("button", { name: "tasks.start" }));
+    await waitFor(() => expect(mock.command).toHaveBeenCalledWith("task-a", "start", 2));
+    expect(await screen.findByText("task.created")).toBeInTheDocument();
+  });
+  it("reuses the creation key after an uncertain failure", async () => {
+    mock.create.mockRejectedValueOnce(new Error("response lost")).mockResolvedValueOnce(task());
+    render(app("/tasks"));
+    fireEvent.change(await screen.findByLabelText("tasks.name"), { target: { value: "DR2 study" } });
+    fireEvent.change(screen.getByLabelText("tasks.goal"), { target: { value: "Inspect the real BAO likelihood" } });
+    fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+    await waitFor(() => expect(mock.create).toHaveBeenCalledTimes(2));
+    const first = mock.create.mock.calls[0][0], second = mock.create.mock.calls[1][0];
+    expect(first.idempotency_key).toBe(second.idempotency_key);
+    expect(second).toMatchObject({ workflow: "desi_dr2_bao_lcdm", inputs: { dataset: "desi_dr2_bao", model: "lcdm", n_samples: 4000 } });
+  });
+  it("discards private data and late requests on account change", async () => {
+    let finish: (value: ResearchTask) => void = () => {};
+    mock.get.mockImplementationOnce(() => new Promise<ResearchTask>((resolve) => { finish = resolve; }));
+    const view = render(app()); await waitFor(() => expect(mock.get).toHaveBeenCalled());
+    mock.user = { id: "owner-2" }; mock.list.mockResolvedValue({ items: [], total: 0 }); mock.get.mockRejectedValue(new Error("not found"));
+    view.rerender(app()); await act(async () => { finish(task()); });
+    await waitFor(() => expect(screen.queryByText("Private study A")).not.toBeInTheDocument());
+    expect(screen.queryByText("Compare published anchors")).not.toBeInTheDocument();
+  });
+  it("keeps cancellation confirmation and server integrity errors visible", async () => {
+    mock.get.mockResolvedValue(task({ status: "cancelled", stop_confirmed: false, error: "Execution lease expired", can_start: false, can_retry: true }));
+    render(app());
+    expect(await screen.findByText("tasks.stop_unconfirmed")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Execution lease expired");
+    expect(screen.queryByText("tasks.stop_confirmed")).not.toBeInTheDocument();
+  });
+  it.each([409, 410, 503])("withdraws cached report after a failed %s result read and revalidates recovery", async (status) => {
+    const output = { task_id: "task-a", plan_version: 1, job_id: "job-a", read_only: true, new_turn_claim_trust: false, publication_ready: false, scientific_status: "partial", result: { markdown: "# Cached verified report" } };
+    mock.get.mockResolvedValue(task({ status: "completed", can_start: false }));
+    mock.result.mockResolvedValue(output);
+    const view = render(app());
+    expect(await screen.findByRole("button", { name: "tasks.download_report" })).toBeInTheDocument();
+    mock.result.mockRejectedValue({ response: { status, data: { detail: "Result evidence unavailable" } } });
+    // Changing language triggers the same authoritative reload as Refresh.
+    mock.translate = (key: string) => key;
+    view.rerender(app());
+    expect(await screen.findByRole("alert")).toHaveTextContent("tasks.error");
+    expect(screen.queryByRole("button", { name: "tasks.download_report" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Cached verified report")).not.toBeInTheDocument();
+    mock.result.mockResolvedValue(output);
+    fireEvent.click(screen.getByRole("button", { name: "tasks.refresh" }));
+    expect(await screen.findByRole("button", { name: "tasks.download_report" })).toBeInTheDocument();
+    expect(mock.result).toHaveBeenCalledTimes(3);
+  });
+  it.each([401, 403, 404])("clears cached private detail when an authoritative read returns %s", async (status) => {
+    const view = render(app());
+    expect(await screen.findByText("Compare published anchors")).toBeInTheDocument();
+    mock.get.mockRejectedValue({ response: { status } });
+    mock.translate = (key: string) => key;
+    view.rerender(app());
+    expect(await screen.findByRole("alert")).toHaveTextContent("tasks.error");
+    expect(screen.queryByText("Compare published anchors")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "tasks.start" })).not.toBeInTheDocument();
+    expect(screen.queryByText("task.created")).not.toBeInTheDocument();
+  });
+  it("preserves sidebar pagination when opening a task from page two", async () => {
+    const second = task({ id: "task-b", title: "Page two research" });
+    mock.list.mockImplementation(async (offset: number) => ({ items: offset === 50 ? [second] : [task()], total: 51 }));
+    mock.get.mockResolvedValue(second);
+    render(app("/tasks"));
+    fireEvent.click(await screen.findByRole("button", { name: "tasks.next" }));
+    await screen.findByText("2 / 2");
+    fireEvent.click(screen.getByRole("button", { name: /Page two research/ }));
+    expect(await screen.findByRole("heading", { name: "Page two research" })).toBeInTheDocument();
+    expect(screen.getByText("2 / 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Page two research/ })).toHaveAttribute("aria-current", "page");
+    expect(mock.list.mock.calls.at(-1)?.[0]).toBe(50);
+  });
+  it("ignores a delayed creation response after changing owners", async () => {
+    let finish: (value: ResearchTask) => void = () => {};
+    mock.create.mockImplementationOnce(() => new Promise<ResearchTask>((resolve) => { finish = resolve; }));
+    const view = render(app("/tasks"));
+    fireEvent.change(await screen.findByLabelText("tasks.name"), { target: { value: "Owner one study" } });
+    fireEvent.change(screen.getByLabelText("tasks.goal"), { target: { value: "Scientific scope" } });
+    fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+    await waitFor(() => expect(mock.create).toHaveBeenCalledTimes(1));
+    mock.user = { id: "owner-2" }; mock.list.mockResolvedValue({ items: [], total: 0 });
+    view.rerender(app("/tasks"));
+    expect(await screen.findByLabelText("tasks.name")).toHaveValue("");
+    await act(async () => { finish(task()); });
+    expect(mock.get).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("tasks.name")).toHaveValue("");
+  });
+  it("resets historical selection and plan editing on task navigation and browser back", async () => {
+    const first = task({ current_plan_version: 2, plans: [task().plans[0], { ...task().plans[0], version: 2 }] });
+    const second = task({ id: "task-b", title: "Other study" });
+    mock.list.mockResolvedValue({ items: [first, second], total: 2 });
+    mock.get.mockImplementation(async (id: string) => id === "task-a" ? first : second);
+    render(app());
+    const version = await screen.findByLabelText("tasks.view_plan");
+    fireEvent.change(version, { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: "tasks.revise" }));
+    expect(screen.getByRole("button", { name: "tasks.save_plan" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Other study/ }));
+    expect(await screen.findByRole("heading", { name: "Other study" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "tasks.save_plan" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    expect(await screen.findByLabelText("tasks.view_plan")).toHaveValue("2");
+    expect(screen.queryByRole("button", { name: "tasks.save_plan" })).not.toBeInTheDocument();
+  });
+  it.each(["start", "cancel", "retry"] as const)("uses the refreshed version after a stale %s conflict", async (action) => {
+    const initial = task({ status: action === "cancel" ? "running" : action === "retry" ? "failed" : "draft",
+      can_start: action === "start", can_cancel: action === "cancel", can_retry: action === "retry" });
+    mock.get.mockResolvedValue(initial);
+    mock.command.mockImplementationOnce(async () => {
+      mock.get.mockResolvedValue({ ...initial, version: 9 });
+      throw { response: { status: 409, data: { detail: "Task version changed" } } };
+    }).mockResolvedValue({ ...initial, version: 10 });
+    render(app());
+    fireEvent.click(await screen.findByRole("button", { name: `tasks.${action}` }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("tasks.error");
+    await waitFor(() => expect(mock.get).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: `tasks.${action}` }));
+    await waitFor(() => expect(mock.command).toHaveBeenNthCalledWith(2, "task-a", action, 9));
+    expect(mock.command).toHaveBeenNthCalledWith(1, "task-a", action, 2);
+  });
+  it("loads every event page with the last sequence as its cursor", async () => {
+    const events = Array.from({ length: 502 }, (_, index) => ({ seq: index + 1, kind: "task.created", state_version: index + 1,
+      payload: {}, created_at: "2026-09-10T00:00:00Z" }));
+    mock.events.mockImplementation(async (_id: string, after: number) => ({ items: events.slice(after, after + 500), next_seq: Math.min(after + 500, events.length) }));
+    const view = render(app());
+    await waitFor(() => expect(view.container.querySelectorAll(".task-events > li")).toHaveLength(502));
+    expect(mock.events.mock.calls).toEqual([["task-a", 0], ["task-a", 500]]);
+    const sequences = [...view.container.querySelectorAll(".task-events > li > span")].map((node) => node.textContent);
+    expect(new Set(sequences).size).toBe(502);
+    expect(sequences.at(-1)).toBe("502");
+  });
+  it("ignores late command responses after navigating to a different task", async () => {
+    let finish: (value: ResearchTask) => void = () => {};
+    const second = task({ id: "task-b", title: "Other study", goal: "Other scientific scope" });
+    mock.list.mockResolvedValue({ items: [task(), second], total: 2 });
+    mock.get.mockImplementation(async (id: string) => id === "task-a" ? task() : second);
+    mock.command.mockImplementationOnce(() => new Promise<ResearchTask>((resolve) => { finish = resolve; }));
+    render(app());
+    fireEvent.click(await screen.findByRole("button", { name: "tasks.start" }));
+    fireEvent.click(screen.getByRole("button", { name: /Other study/ }));
+    expect(await screen.findByText("Other scientific scope")).toBeInTheDocument();
+    await act(async () => { finish(task({ status: "queued", version: 3 })); });
+    expect(screen.getByText("Other scientific scope")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "tasks.start" })).toBeEnabled();
+  });
+  it("renders real numeric fields and keeps unsupported publication status visible", () => {
+    render(<TaskResultView result={{ task_id: "t", plan_version: 1, job_id: "j", read_only: true, new_turn_claim_trust: false, publication_ready: false, scientific_status: "partial", result: { anchor_comparison: { baseline_H0_km_s_Mpc: 67.36, baseline_H0_err: .54, target_H0_km_s_Mpc: 73.04, target_H0_err: 1.04 } } }} />);
+    expect(screen.getByText("67.36")).toBeInTheDocument(); expect(screen.getByText("73.04")).toBeInTheDocument();
+    expect(screen.getByText("tasks.result_scope")).toBeInTheDocument(); expect(screen.getByText("tasks.anchor_caveat")).toBeInTheDocument();
+  });
+  it("renders report as escaped Markdown and uses actual 94-percent interval fields", () => {
+    render(<TaskResultView result={{ task_id: "t", plan_version: 1, job_id: "j", read_only: true, new_turn_claim_trust: false, publication_ready: false, scientific_status: "partial", result: { markdown: "# Exploratory report\n<script>alert(1)</script>" }, step_results: [{ step_id: "s", key: "run_likelihood", job_id: "c", tool_name: "run_cosmology_likelihood_chain", result: { chain_tier: "exploratory", posterior_summary: { omegam: { median: .3, hdi_low_94: .2, hdi_high_94: .4 } } } }] }} />);
+    expect(screen.getByText("0.2 – 0.4")).toBeInTheDocument(); expect(document.querySelector("script")).toBeNull();
+    expect(screen.getByRole("button", { name: "tasks.download_report" })).toBeInTheDocument();
+  });
+});

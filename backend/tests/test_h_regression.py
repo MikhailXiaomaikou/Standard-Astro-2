@@ -370,10 +370,10 @@ def test_h07_soft_failure_classification_reference():
     to make sure someone doesn't accidentally remove the soft-failure
     exclusion. Importing + reading the source for the specific markers."""
     import inspect
-    from app.api import chat as chat_module
+    from app.services.agent_runtime.loop import _run_agent_loop
 
     # _run_agent_loop source must contain the soft-failure guard
-    src = inspect.getsource(chat_module._run_agent_loop)
+    src = inspect.getsource(_run_agent_loop)
     assert 'soft_failure' in src
     assert 'payload_too_large' in src
     assert 'DISABLE_AFTER_FAILURES = 3' in src or '= 3' in src
@@ -2008,9 +2008,9 @@ def test_disable_after_failures_removes_tool_from_visible_list():
     DISABLE_AFTER_FAILURES logic removes failed tools **from the tools parameter**
     rather than merely mentioning disabling in the prompt. Physical removal is stronger than text constraint."""
     import inspect
-    from app.api import chat as chat_mod
+    from app.services.agent_runtime.loop import _run_agent_loop
 
-    src = inspect.getsource(chat_mod._run_agent_loop)
+    src = inspect.getsource(_run_agent_loop)
     # must have tool_failure_counts dict
     assert "tool_failure_counts" in src, (
         "G3.4 tool failure count tracking logic lost"
@@ -2109,9 +2109,9 @@ def test_run_python_after_failed_fetch_is_empty_not_synthetic():
     use <tools_returned_nothing/>; do not expose fallback stdout to users as a synthetic demo.
     """
     import inspect
-    from app.api import chat
+    from app.services.agent_runtime.loop import _run_agent_loop
 
-    src = inspect.getsource(chat._run_agent_loop)
+    src = inspect.getsource(_run_agent_loop)
     assert '"__tool_status__": "EMPTY"' in src
     assert '"data_origin": "unavailable"' in src
     assert "empty_data_fetches" in src
@@ -2124,11 +2124,17 @@ def test_orchestrator_validates_merged_reply_claims():
     """R21: Final merged reply after multi-agent merge must also pass the same turn's claim gate."""
     import inspect
     from app.api import chat
+    from app.services.agent_runtime import reply_validation
 
     src = inspect.getsource(chat._run_orchestrated_chat)
-    assert "validate_claims(merged_reply, merged_tool_results)" in src
-    assert "zero_data_but_quantitative(merged_reply, merged_tool_results)" in src
+    assert "validate_merged_reply(" in src
     assert "merged_orchestrator" in src
+    merged_src = inspect.getsource(reply_validation.validate_merged_reply)
+    assert '_check_reply_candidate(' in merged_src
+    assert 'merged_reply, merged_tool_results, phase="merged"' in merged_src
+    checks_src = inspect.getsource(reply_validation._check_reply_candidate)
+    assert '"numeric": claim_validator.validate_claims' in checks_src
+    assert '"zero_data": claim_validator.zero_data_but_quantitative' in checks_src
 
 
 def test_orchestrator_synthesizes_tool_grounded_summary_for_empty_merge():

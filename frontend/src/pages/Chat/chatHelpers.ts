@@ -12,7 +12,7 @@ import {
   type AIModelProfile,
 } from "../../api/client";
 import type { UserToolDefinition } from "../../api/userTools";
-import type { DisplayMessage } from "./chatStorage";
+import type { DisplayMessage } from "./chatMessages";
 
 export type ExportAction = "markdown" | "notebook" | "html" | "latex" | "bibtex";
 export type JournalFormat = "aastex" | "mnras" | "aa";
@@ -67,46 +67,6 @@ export function buildToolGroundedErrorFallback(errorDetail: string, actions: Cha
     "",
     `Technical failure: ${sanitizeAiFailureForUser(errorDetail)}`,
   ].join("\n");
-}
-
-// Stage 3 Bug 4 fix: the server's actions field is typed unknown[], so it cannot be
-// directly cast to ChatAction[]. Filter out dirty entries that are missing the `action`
-// field or have the wrong shape, preventing ActionCard from receiving incomplete objects
-// that would render as blank cards. Used in both refresh-resume and figure-rehydrate paths.
-export function validateActions(raw: unknown): ChatAction[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(
-    (a): a is ChatAction =>
-      a !== null
-      && typeof a === "object"
-      && typeof (a as { action?: unknown }).action === "string",
-  );
-}
-
-/** One evidence-preserving decoder used by every session/snapshot/import path. */
-export function deserializeDisplayMessage(raw: Record<string, unknown>): DisplayMessage {
-  const actions = validateActions(raw.actions);
-  return {
-    id: typeof raw.id === "string" && raw.id ? raw.id : crypto.randomUUID(),
-    role: raw.role === "assistant" ? "assistant" : "user",
-    content: typeof raw.content === "string" ? raw.content : String(raw.content ?? ""),
-    actions: actions.length > 0 ? actions : undefined,
-    _validation: raw._validation && typeof raw._validation === "object"
-      ? raw._validation as DisplayMessage["_validation"]
-      : undefined,
-    _truncated: raw._truncated === true || undefined,
-  };
-}
-
-/** Keep validation evidence attached when saving, exporting, or snapshotting. */
-export function serializeDisplayMessage(message: DisplayMessage) {
-  return {
-    role: message.role,
-    content: message.content,
-    actions: message.actions,
-    _validation: message._validation,
-    _truncated: message._truncated,
-  };
 }
 
 export function hasStoredAiKey(): boolean {

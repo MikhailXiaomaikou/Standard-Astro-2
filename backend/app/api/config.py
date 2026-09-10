@@ -35,6 +35,7 @@ async def get_config() -> dict:
         # server-registered Workspace candidates.
         "claim_audit_execution_mode": settings.claim_audit_execution_mode,
         "research_workspace_enabled": settings.research_workspace_enabled,
+        "research_tasks_enabled": settings.research_tasks_enabled,
         "arxiv_reader_enabled": settings.arxiv_reader_enabled,
         "union3_reproduction_enabled": settings.union3_reproduction_enabled,
         "evidence_pack_v2_enabled": settings.evidence_pack_v2_enabled,

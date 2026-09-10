@@ -57,7 +57,7 @@ def default_worker_home() -> Path:
     configured = os.getenv("ASTRO_WORKER_HOME", "").strip()
     if configured:
         return Path(configured).expanduser()
-    return Path.home() / ".standard-astro" / "worker"
+    return Path(__file__).resolve().parents[3] / ".local" / "runtime" / "worker"
 
 
 def config_path(home: Path | None = None) -> Path:

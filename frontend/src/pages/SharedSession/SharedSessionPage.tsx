@@ -17,7 +17,7 @@ import MarkdownText from "../../components/chat/MarkdownText";
 // as the owner's chat, not bare AI prose.
 import { ActionCard, ToolTurnSummary } from "../Chat/ActionCard";
 import { ValidationBadge } from "../Chat/ValidationBadge";
-import { validateActions } from "../Chat/chatHelpers";
+import { deserializeDisplayMessage } from "../Chat/chatMessages";
 
 export default function SharedSessionPage() {
   const { token = "" } = useParams();
@@ -47,6 +47,10 @@ export default function SharedSessionPage() {
   const sortedComments = useMemo(
     () => [...(payload?.comments || [])].sort((a, b) => (a.created_at || "").localeCompare(b.created_at || "")),
     [payload?.comments],
+  );
+  const messages = useMemo(
+    () => payload?.session.messages.map(deserializeDisplayMessage) || [],
+    [payload?.session.messages],
   );
 
   const handleFork = async () => {
@@ -141,11 +145,9 @@ export default function SharedSessionPage() {
         <div className="workspace-detail" style={{ display: "block" }}>
           <h3>Session Replay</h3>
           <div className="chat-messages" style={{ minHeight: 320 }}>
-            {payload.session.messages.map((message, index) => {
+            {messages.map((message, index) => {
               const isAssistant = message.role === "assistant";
-              // Server-stored actions are unknown[]; keep only well-shaped
-              // entries. Old shares without actions render as before.
-              const actions = isAssistant ? validateActions(message.actions) : [];
+              const actions = isAssistant ? message.actions || [] : [];
               return (
                 <div key={`${message.role}-${index}`} className={`chat-message ${message.role}`}>
                   <div className="chat-message-avatar">{message.role === "user" ? "U" : "AI"}</div>

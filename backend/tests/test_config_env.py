@@ -20,6 +20,7 @@ def _run_in_fresh_interpreter(
         "PATH": os.environ.get("PATH", ""),
         "HOME": os.environ.get("HOME", ""),
         "PYTHONPATH": str(BACKEND_DIR),
+        "ASTRO_SETTINGS_FILE": str(workdir / ".env"),
     }
     if extra_env:
         env.update(extra_env)
@@ -73,3 +74,21 @@ def test_real_environment_wins_over_declared_dotenv_field(tmp_path: Path) -> Non
 
     assert result.returncode == 0, result.stderr
     assert "REAL_ENV_WINS" in result.stdout
+
+
+def test_default_writable_paths_belong_to_the_independent_project(tmp_path: Path) -> None:
+    """Defaults must remain isolated even without launcher path overrides."""
+    result = _run_in_fresh_interpreter(
+        tmp_path,
+        "from pathlib import Path\n"
+        "import app.config as config\n"
+        "runtime = Path(config.__file__).resolve().parents[2] / '.local' / 'runtime'\n"
+        "assert config._LOCAL_RUNTIME_DIR == runtime\n"
+        "assert config.settings.database_url == f'sqlite+aiosqlite:///{runtime / \"astro2.db\"}'\n"
+        "assert Path(config.settings.local_storage_dir) == runtime / 'artifacts'\n"
+        "assert Path(config.settings.gate_events_jsonl_path) == runtime / 'gate_events.jsonl'\n"
+        "assert Path(config.settings.science_worker_cache_dir) == runtime / 'science-worker'\n"
+        "print('INDEPENDENT_DEFAULTS_OK')\n",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "INDEPENDENT_DEFAULTS_OK" in result.stdout

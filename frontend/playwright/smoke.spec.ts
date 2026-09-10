@@ -32,7 +32,7 @@ test("authenticated research center restores jobs, artifacts, and hashes", async
   });
   // Match only the backend origin. A broad **/api/** glob also catches Vite's
   // /src/api/client.ts module and replaces application code with mock JSON.
-  await page.route("http://localhost:8000/api/**", async (route) => {
+  await page.route("http://127.0.0.1:8020/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) => route.fulfill({
       status: 200,
@@ -148,7 +148,7 @@ test("Foundry candidate Demo stays visibly non-formal in English and Chinese", a
     completed_at: "2026-07-21T00:02:00Z",
   };
 
-  await page.route("http://localhost:8000/api/**", async (route) => {
+  await page.route("http://127.0.0.1:8020/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown, status = 200) => route.fulfill({
       status,

@@ -1,0 +1,19 @@
+.chat-task-context {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid #4c8fa6;
+  border-radius: 8px;
+  background: rgba(76, 143, 166, 0.06);
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+}
+
+.chat-task-context p { margin: 7px 0; }
+.chat-task-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.chat-task-status { font-size: 0.76rem; border: 1px solid var(--color-border); border-radius: 20px; padding: 2px 8px; }
+.chat-task-goal { white-space: pre-wrap; }
+.chat-task-plan { font-size: 0.8rem; }
+.chat-task-boundary { color: var(--color-text-secondary); line-height: 1.5; }
+.chat-task-create { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 12px; margin: 0 0 14px; font-size: 0.82rem; }
+.chat-task-create small { color: var(--color-text-secondary); }

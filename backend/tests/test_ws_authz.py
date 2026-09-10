@@ -56,7 +56,7 @@ async def test_ws_auth_keeps_query_jwt_for_local_development(monkeypatch):
     monkeypatch.setattr(ws, "decode_token", lambda token: user_id if token == "dev-token" else None)
     websocket = _FakeWebSocket(
         query_params={"token": "dev-token"},
-        headers={"origin": "http://localhost:5173"},
+        headers={"origin": "http://localhost:5220"},
     )
 
     assert await ws._authenticate_ws(websocket) == user_id

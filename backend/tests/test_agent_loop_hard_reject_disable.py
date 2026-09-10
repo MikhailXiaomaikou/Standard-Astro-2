@@ -142,8 +142,9 @@ def test_disable_threshold_is_three():
     failure points at the constant.
     """
     import inspect
+    from app.services.agent_runtime.loop import _run_agent_loop
 
-    src = inspect.getsource(chat_mod._run_agent_loop)
+    src = inspect.getsource(_run_agent_loop)
     assert "DISABLE_AFTER_FAILURES = 3" in src, (
         "behavioral test pins DISABLE_AFTER_FAILURES at 3; update both together"
     )

@@ -1,75 +1,14 @@
-// Chat display/storage types and localStorage persistence helpers.
-// Moved verbatim from ChatPage.tsx (behavior-preserving split).
-import type { ChatAction, ChatSessionSummary, ValidationSummary } from "../../api/client";
+// Scoped localStorage persistence and quota-aware tool-result pruning.
+import type { ChatAction, ChatSessionSummary, PersistedChatMessage } from "../../api/client";
+import {
+  deserializeDisplayMessage,
+  isChatAction,
+  serializeDisplayMessage,
+  type DisplayMessage,
+  type StoredMessage,
+} from "./chatMessages";
 
-export interface ThinkingStep {
-  kind: "agent_text" | "tool_call" | "tool_progress" | "tool_result" | "status" | "tools_disabled" | "workflow_budget" | "workflow_checkpoint";
-  agent?: string;
-  tool?: string;
-  text?: string;
-  input?: unknown;
-  stage?: string;
-  result?: unknown;
-  mode?: string;
-  cacheRefs?: string[];
-  // G3.5 — backend stripped these tools from the toolkit this iteration.
-  disabled?: string[];
-  iteration?: number;
-  maxIterations?: number;
-}
-
-export interface DisplayMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  actions?: ChatAction[];
-  actionResults?: Map<number, Record<string, unknown>>;
-  // Pending-marker set while the SSE stream is in flight.  A bubble with
-  // _pending set is rendered as a spinner; on successful reply we replace
-  // it with the real content, on error we rewrite it to an error bubble,
-  // and on page reload we reconcile against the server copy or offer retry.
-  _pending?: { started_at: number };
-  // Live thinking timeline accumulated while _pending is true.  The user
-  // sees what the agent is doing in real time (tool calls, intermediate
-  // text between tool rounds).  Cleared when the message is replaced with
-  // the final reply.
-  _thinking?: ThinkingStep[];
-  // F3.2: populated when the backend emits an honest_abstention SSE event.
-  // Rendered as a distinctive pale-blue ✓ card instead of raw markdown.
-  _abstention?: {
-    failed_tools?: string;
-    empty_tools?: string;
-    rationale?: string;
-    suggested_next_step?: string;
-    reason?: string;
-  };
-  // R11-NEW-1: Populated when the error bubble needs an action button
-  // (e.g. payload_too_large prompting a "Start new chat"). The UI renders the
-  // corresponding CTA based on the value. Leaving it undefined has no effect on regular bubbles.
-  _action_hint?: "new_chat";
-  // 2026-07-03 honesty surfacing: per-reply validation summary from the
-  // backend gate stack. Optional — old messages lack it and render
-  // unchanged (no badge).
-  _validation?: ValidationSummary;
-  // True when the agent loop hit its iteration cap — the reply is a
-  // truncated workflow, not a complete answer.
-  _truncated?: boolean;
-}
-
-export interface StoredMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  actions?: ChatAction[];
-  actionResults?: [number, Record<string, unknown>][];
-  // Marker written before the stream starts; replaced in place with the real
-  // reply on success, or with an error bubble on failure.  If the page is
-  // refreshed mid-stream, loadChatHistory reconciles against the server copy
-  // or surfaces a "retry" CTA instead of a blank bubble.
-  _pending?: { started_at: number };
-  _validation?: ValidationSummary;
-  _truncated?: boolean;
-}
+export type { DisplayMessage, StoredMessage, ThinkingStep } from "./chatMessages";
 
 const ANON_CHAT_SCOPE = "anon";
 const CHAT_HISTORY_STORAGE_KEY = "astro_chat_history";
@@ -117,10 +56,23 @@ export function loadChatHistory(scope: string): DisplayMessage[] {
     const raw = localStorage.getItem(scopedChatStorageKey(CHAT_HISTORY_STORAGE_KEY, scope));
     if (!raw) return [];
     const stored = JSON.parse(raw) as StoredMessage[];
-    return stored.map((m) => ({
-      ...m,
-      actionResults: m.actionResults ? new Map(m.actionResults) : new Map(),
-    }));
+    return stored.map((m) => {
+      const message = deserializeDisplayMessage(m);
+      let actionResults = m.actionResults ? new Map(m.actionResults) : new Map();
+      if (Array.isArray(m.actions) && (message.actions?.length ?? 0) !== m.actions.length) {
+        // Results use action positions; filtering cards must move their results too.
+        const storedResults = actionResults;
+        actionResults = new Map();
+        let actionIndex = 0;
+        m.actions.forEach((action, storedIndex) => {
+          if (!isChatAction(action)) return;
+          const result = storedResults.get(storedIndex);
+          if (result !== undefined) actionResults.set(actionIndex, result);
+          actionIndex += 1;
+        });
+      }
+      return { ...m, ...message, actionResults };
+    });
   } catch {
     return [];
   }
@@ -135,8 +87,8 @@ const CHAT_HISTORY_SOFT_CAP_BYTES = 4 * 1024 * 1024;
 function serializeStored(messages: DisplayMessage[]): StoredMessage[] {
   return messages.map((m) => ({
     id: m.id,
+    ...serializeDisplayMessage(m),
     role: m.role,
-    content: m.content,
     // _pruneToolResults mutates tool_result objects in place (delete heavy
     // fields, replace figures with a marker).  Clone the actions array and
     // each action's tool_result so the pruner never touches the live React
@@ -152,8 +104,6 @@ function serializeStored(messages: DisplayMessage[]): StoredMessage[] {
     }),
     actionResults: m.actionResults ? Array.from(m.actionResults.entries()) : undefined,
     _pending: m._pending,
-    _validation: m._validation,
-    _truncated: m._truncated,
   }));
 }
 
@@ -283,7 +233,7 @@ export interface LocalChatSession {
   title: string;
   updated_at: string;
   message_count: number;
-  messages: Array<{ role: string; content: string; actions?: unknown[] }>;
+  messages: PersistedChatMessage[];
 }
 
 function localChatSessionsKey(scope: string): string {
@@ -320,7 +270,7 @@ export function summarizeLocalSessions(scope: string): ChatSessionSummary[] {
 }
 
 export function saveLocalChatSession(
-  messages: Array<{ role: string; content: string; actions?: unknown[] }>,
+  messages: PersistedChatMessage[],
   scope: string,
   sessionId?: string | null,
 ): { id: string } {

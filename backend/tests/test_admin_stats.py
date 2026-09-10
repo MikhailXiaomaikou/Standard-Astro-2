@@ -8,16 +8,15 @@ from datetime import datetime, timedelta, timezone
 
 # ── 1. CORS null-origin policy ──
 
-def test_cors_origins_includes_null_in_development(monkeypatch):
+def test_cors_origins_defaults_to_independent_v2_frontend(monkeypatch):
     from app.cors import get_cors_origins
 
     monkeypatch.setenv("ENV", "dev")
     monkeypatch.delenv("CORS_ORIGINS", raising=False)
     origins = get_cors_origins()
-    assert "null" in origins, (
-        "桌面 admin HTML 双击打开时浏览器发 Origin: null, "
-        "本地开发默认允许"
-    )
+    assert origins == ["http://localhost:5220", "http://127.0.0.1:5220"]
+    assert "null" not in origins
+    assert "http://localhost:5173" not in origins
 
 
 def test_cors_origins_requires_explicit_null_opt_in_in_production(monkeypatch):

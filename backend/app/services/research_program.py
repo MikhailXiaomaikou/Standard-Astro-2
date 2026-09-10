@@ -1759,7 +1759,12 @@ def _report_failed_attempts(
         # demotes a tainted result INTO it, so the signal is safe to read.
         blocked_tier = str(result.get("chain_tier") or "").strip().lower() == "blocked"
         error = str(result.get("error") or "")
-        if failed_statuses or blocked_tier or result.get("success") is False or error:
+        # A completed task may intentionally prepare a config before running
+        # its matching numerical step. Keep config-only non-runs visible, but
+        # do not label that successful prerequisite as a failed attempt when
+        # the same server task plan records its actual, non-blocked execution.
+        prepared_and_run = _task_preparation_has_matching_run(item, result, tool_results)
+        if (failed_statuses or blocked_tier or result.get("success") is False or error) and not prepared_and_run:
             bits = ["tool " + _report_safe_text(_tool_name_from_entry(item), "unknown tool")]
             shown = sorted(failed_statuses) if failed_statuses else sorted(statuses)
             bits.append(
@@ -1790,6 +1795,34 @@ def _report_failed_attempts(
             )
         )
     return entries
+
+
+def _task_preparation_has_matching_run(item: dict, result: dict, tool_results: list[dict]) -> bool:
+    if (_tool_name_from_entry(item) != "build_cosmology_likelihood"
+            or result.get("success") is not True or result.get("error")
+            or result.get("analysis_status") != "CONFIG_READY"):
+        return False
+    inputs = item.get("input") or {}
+    binding = inputs.get("_task_execution_binding") if isinstance(inputs, dict) else None
+    identity_keys = ("task_id", "plan_version", "plan_hash", "runtime_manifest_hash")
+    if not isinstance(binding, dict) or not all(binding.get(key) for key in identity_keys):
+        return False
+    for candidate in tool_results:
+        if not isinstance(candidate, dict) or _tool_name_from_entry(candidate) != "run_cosmology_likelihood_chain":
+            continue
+        run, run_inputs = candidate.get("result"), candidate.get("input")
+        if not isinstance(run, dict) or not isinstance(run_inputs, dict):
+            continue
+        run_binding = run_inputs.get("_task_execution_binding")
+        if not isinstance(run_binding, dict) or any(run_binding.get(key) != binding[key] for key in identity_keys):
+            continue
+        if any(run_inputs.get(key) != inputs.get(key) for key in ("model", "dataset_keys", "priors")):
+            continue
+        if (run.get("success") is True and not run.get("error")
+                and run.get("chain_tier") in {"exploratory", "publication"}
+                and run.get("datasets_not_run") == []):
+            return True
+    return False
 
 
 def _report_failed_cell_line(cell: dict[str, Any]) -> str:

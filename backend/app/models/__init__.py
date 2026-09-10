@@ -13,6 +13,13 @@ from app.models.claim_audit_records import (
     PrivacyPreference,
 )
 from app.models.research_records import ProvenanceRecord, ResearchJob
+from app.models.task_records import (
+    ResearchTask,
+    ResearchTaskEvent,
+    ResearchTaskExecutionRef,
+    ResearchTaskPlan,
+    ResearchTaskStep,
+)
 from app.models.foundry_records import (
     CapabilityRequest,
     FoundryCandidate,
@@ -55,6 +62,11 @@ __all__ = [
     "PrivacyPreference",
     "ProvenanceRecord",
     "ResearchJob",
+    "ResearchTask",
+    "ResearchTaskPlan",
+    "ResearchTaskStep",
+    "ResearchTaskExecutionRef",
+    "ResearchTaskEvent",
     "CapabilityRequest",
     "FoundryCandidate",
     "FoundryCandidateEvent",

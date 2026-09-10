@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   deserializeDisplayMessage,
   serializeDisplayMessage,
-} from "../pages/Chat/chatHelpers";
+} from "../pages/Chat/chatMessages";
 
 describe("chat evidence persistence", () => {
   it("preserves validation and truncation across every shared decoder", () => {

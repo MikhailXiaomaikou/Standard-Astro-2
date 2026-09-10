@@ -32,8 +32,8 @@ def _serialize(row: ResearchJob, *, include_payload: bool = False) -> dict[str, 
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "started_at": row.started_at.isoformat() if row.started_at else None,
         "completed_at": row.completed_at.isoformat() if row.completed_at else None,
-        "can_cancel": row.status in {"queued", "running"},
-        "can_retry": row.status in {"failed", "cancelled"} and bool(row.args_replayable),
+        "can_cancel": row.background_backend != "task_inline" and row.status in {"queued", "running"},
+        "can_retry": row.background_backend != "task_inline" and row.status in {"failed", "cancelled"} and bool(row.args_replayable),
     }
     if include_payload:
         result["args"] = row.args if row.args_replayable else None
@@ -115,7 +115,9 @@ async def cancel_research_job(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await _owned_job(db, user, job_id)
+    row = await _owned_job(db, user, job_id)
+    if row.background_backend == "task_inline":
+        raise HTTPException(status_code=409, detail="Cancel this run through its research task and current task version")
     from app.services.async_tool_runtime import cancel_async_job
 
     result = cancel_async_job(job_id, owner_id=str(user.id))
@@ -134,6 +136,8 @@ async def retry_research_job(
     user: User = Depends(get_current_user),
 ):
     row = await _owned_job(db, user, job_id)
+    if row.background_backend == "task_inline":
+        raise HTTPException(status_code=409, detail="Retry this run through its research task and current task version")
     if row.status not in {"failed", "cancelled"}:
         raise HTTPException(status_code=409, detail="Only failed or cancelled jobs can be retried")
     if not row.args_replayable or not isinstance(row.args, dict):

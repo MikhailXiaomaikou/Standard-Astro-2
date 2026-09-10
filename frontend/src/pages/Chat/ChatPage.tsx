@@ -20,6 +20,7 @@ import {
   type ChatAction,
   type ThinkingEvent,
   type ChatSessionSummary,
+  type PersistedChatMessage,
 } from "../../api/client";
 import { useI18n } from "../../i18n";
 import { useAuth } from "../../context/AuthContext";
@@ -50,14 +51,13 @@ import {
   buildMinimalChatHistory,
   modelDisplayLabel,
   generateLatexFallback,
-  deserializeDisplayMessage,
-  serializeDisplayMessage,
-  validateActions,
   type ToastState,
 } from "./chatHelpers";
+import { deserializeDisplayMessage, serializeDisplayMessage, validateActions } from "./chatMessages";
 import { ApiKeyPrompt } from "./ChatPanels";
 import { ChatSidebar } from "./ChatSidebar";
 import { ChatMessageList } from "./ChatMessageList";
+import { ChatTaskContext } from "./ChatTaskContext";
 import { ShareModal, PaperDraftModal } from "./ChatModals";
 import { useAiBackendStatus } from "./useAiBackendStatus";
 import { useUserTools } from "./useUserTools";
@@ -107,7 +107,7 @@ function NextStepsPanel({ onSend }: { onSend: (msg: string) => void }) {
 }
 
 export default function ChatPage() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   // PART Y Q3: depend on user?.id, not the user object — chatStorageScope
   // is a function of identity, not of the wrapping object's reference.
@@ -129,6 +129,7 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<DisplayMessage[]>(() => (
     freshChatRequestedAtBoot ? [] : loadChatHistory(storageScope)
   ));
+  const [messageScope, setMessageScope] = useState(storageScope);
   const conversationProvenance = useConversationProvenance(messages);
   const [input, setInput] = useState("");
   const [pageError, _setPageError] = useState<string | null>(null);
@@ -199,7 +200,7 @@ export default function ChatPage() {
   }, [refreshSessions]);
 
   const persistSession = useCallback(async (
-    data: Array<{ role: string; content: string; actions?: unknown[] }>,
+    data: PersistedChatMessage[],
     sessionId?: string | null,
   ) => {
     if (user) {
@@ -336,7 +337,7 @@ export default function ChatPage() {
         if (autosaved) {
           const parsed = JSON.parse(autosaved) as DisplayMessage[];
           if (parsed.length > 0) {
-            initialMessages = parsed.map((m) => ({ ...m, actionResults: new Map() }));
+            initialMessages = parsed.map((m) => ({ ...m, ...deserializeDisplayMessage(m), actionResults: new Map() }));
             safeSetChatHistory(initialMessages, storageScope);
           }
         }
@@ -346,6 +347,7 @@ export default function ChatPage() {
     }
 
     setMessages(initialMessages);
+    setMessageScope(storageScope);
 
     // ── Phase 2 (async): single server fetch for refresh-resume + figure-rehydrate ──
     if (newSession || !user) return;
@@ -381,13 +383,10 @@ export default function ChatPage() {
                 (sm) => sm.role === "user" && sm.content === prevUser.content,
               );
               if (idx >= 0 && idx + 1 < srvMsgs.length && srvMsgs[idx + 1].role === "assistant") {
-                // Stage 3 Bug 4: validateActions filters out dirty entries
-                const validated = validateActions(srvMsgs[idx + 1].actions);
+                // Preserve saved validation evidence while retaining the pending bubble's identity.
                 const adopted: DisplayMessage = {
+                  ...deserializeDisplayMessage(srvMsgs[idx + 1]),
                   id: last.id,
-                  role: "assistant",
-                  content: srvMsgs[idx + 1].content,
-                  actions: validated.length > 0 ? validated : undefined,
                   actionResults: new Map(),
                 };
                 nextMessages = nextMessages.map((m) => (m.id === last.id ? adopted : m));
@@ -456,7 +455,7 @@ export default function ChatPage() {
   // quota-guarded; server save is debounced 5s and flushed on tab hide/unload
   // so we never lose the latest state but also don't hammer the API.
   const serverSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingSavePayloadRef = useRef<{ data: Array<{ role: string; content: string; actions?: ChatAction[] }>; sessionId: string | null } | null>(null);
+  const pendingSavePayloadRef = useRef<{ data: PersistedChatMessage[]; sessionId: string | null } | null>(null);
 
   const flushServerSaveRef = useRef<() => Promise<void>>(async () => {});
   flushServerSaveRef.current = async () => {
@@ -1250,6 +1249,13 @@ export default function ChatPage() {
       )}
 
       <div className="chat-messages">
+        <ChatTaskContext
+          ownerId={user?.id || null}
+          authLoading={authLoading}
+          latestUserMessage={messageScope === storageScope
+            ? [...messages].reverse().find((message) => message.role === "user")?.content || ""
+            : ""}
+        />
         {pageError && <div className="error-banner">{pageError}</div>}
         {aiBackendReady && (
           <div

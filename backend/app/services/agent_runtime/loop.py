@@ -1,13 +1,11 @@
 """The agent loop (_run_agent_loop) extracted from app/api/chat.py.
 
-Moved verbatim from app/api/chat.py (2026-07-03 god-file split).
+Originally extracted from app/api/chat.py in the 2026-07-03 split.
 
-Dispatch shims: tests install doubles directly on the chat module
-(``chat._llm_messages_create = fake``; ``importlib.reload(app.api.chat)``
-re-reads ASTRO_RESEARCH_FOCUS), so the loop resolves those collaborators
-through app.api.chat at call time via the shims below — the repo's lazy
-import convention for api <-> services cycles.  Everything else is imported
-normally from sibling modules.
+The caller supplies the model, tool executor, tool filter, and research
+focus through RuntimeDependencies.  The public app.api.chat entry point
+owns compatibility with callers that patch its module-level collaborators.
+Reply checks and validation-summary construction live in their sibling modules.
 """
 
 import json
@@ -21,6 +19,20 @@ from typing import Any
 from app.ai.inference_router import InferenceError, inference_router
 from app.ai.model_profiles import ModelProfile
 from app.config import settings
+from app.services.agent_runtime.dependencies import RuntimeDependencies
+from app.services.agent_runtime.reply_validation import (
+    check_scientific_conclusion,
+    validate_single_reply,
+)
+from app.services.agent_runtime.validation_summary import (
+    _BLOCKING_GATE_ACTIONS,  # noqa: F401 - compatibility re-export
+    _CITATION_GATE_FAMILY,  # noqa: F401 - compatibility re-export
+    _LIMITING_GATE_ACTIONS,  # noqa: F401 - compatibility re-export
+    _NUMERIC_GATE_FAMILY,  # noqa: F401 - compatibility re-export
+    _VALIDATION_SUMMARY_MAX_INTERVENTIONS,  # noqa: F401 - compatibility re-export
+    _derive_validation_summary,
+    _not_run_validation_summary,
+)
 
 from app.services.agent_runtime.abstention import (
     _abstention_attrs_without_numeric_claims,
@@ -56,7 +68,6 @@ from app.services.agent_runtime.honesty import (
 )
 from app.services.agent_runtime.evidence_receipts import (
     _full_research_missing_dependencies,
-    build_evidence_receipts,
 )
 from app.services.agent_runtime.prompt_routing import (
     _compact_tool_results_for_evidence,
@@ -72,7 +83,6 @@ from app.services.agent_runtime.prompt_routing import (
     _is_research_program_workflow,
     _research_evidence_graph_from_tool_results,
     _research_plan_from_tool_results,
-    _unsupported_cosmology_anchor_numeric_comparison,
     scalar_call_echo_violation,
 )
 from app.services.agent_runtime.runtime_config import (
@@ -103,42 +113,6 @@ from app.services.agent_runtime.tool_execution import (
 logger = logging.getLogger(__name__)
 
 
-# ── Call-time dispatch shims through app.api.chat ──────────────────────
-#
-# These three collaborators are part of chat.py's monkeypatch surface:
-# tests swap them directly on the chat module (test_chat_gate_fail_closed /
-# test_gate_events / test_agent_loop_hard_reject_disable assign
-# chat._llm_messages_create / chat._execute_tool_calls, and
-# test_research_focus_gating reloads app.api.chat to re-read
-# ASTRO_RESEARCH_FOCUS).  Resolving them through the chat module at call
-# time keeps those seams intact after the move; production behavior is
-# identical (chat.py re-exports the real implementations).
-
-
-async def _llm_messages_create(**kwargs):
-    from app.api import chat as _chat
-
-    return await _chat._llm_messages_create(**kwargs)
-
-
-async def _execute_tool_calls(*args, **kwargs):
-    from app.api import chat as _chat
-
-    return await _chat._execute_tool_calls(*args, **kwargs)
-
-
-def _filter_tools_by_research_focus(tools: list[dict]) -> list[dict]:
-    from app.api import chat as _chat
-
-    return _chat._filter_tools_by_research_focus(tools)
-
-
-def _active_research_focus() -> str:
-    from app.api import chat as _chat
-
-    return _chat._ASTRO_RESEARCH_FOCUS
-
-
 # ── Per-reply validation summary (2026-07-03, honesty surfacing) ────────
 #
 # Derived ONLY from what the gate stack already computed this turn:
@@ -148,20 +122,6 @@ def _active_research_focus() -> str:
 # UI can distinguish "the gates ran and passed" from "the gates never ran".
 
 # Gates whose interventions concern numeric / quantitative claims.
-_NUMERIC_GATE_FAMILY = frozenset({
-    "numeric_claims", "zero_data", "cjk_filter", "fact_verification",
-    "empty_reply_fallback", "dataset_identity", "report_export",
-    "untrusted_evidence_echo", "nonpublication_posterior", "dataset_coverage",
-})
-# Gates whose interventions concern citations / literature narrative.
-_CITATION_GATE_FAMILY = frozenset({
-    "citation_methodology", "literature_prior", "unclassified_literature",
-    "unsupported_narrative", "cosmology_anchor", "fact_verification",
-    "report_export",
-})
-_BLOCKING_GATE_ACTIONS = frozenset({"blocked"})
-_LIMITING_GATE_ACTIONS = frozenset({"annotated_limited"})
-_VALIDATION_SUMMARY_MAX_INTERVENTIONS = 10
 
 
 def _full_research_capability_gap_reply(user_prompt: str) -> str:
@@ -189,254 +149,11 @@ def _full_research_capability_gap_reply(user_prompt: str) -> str:
     )
 
 
-def _derive_validation_summary(
-    *,
-    claim_gate_ran: bool,
-    gate_skip_reason: str | None,
-    fabrication_stats: dict,
-    interventions: list[dict],
-    tool_results: list[dict],
-    routing_decision: dict[str, Any] | None = None,
-    user_prompt: str = "",
-    evidence_receipts_enabled: bool = False,
-) -> dict:
-    """Compact, honest per-reply summary of what the gate stack did.
-
-    Per-gate vocabulary:
-      passed           gate ran, no intervention
-      regenerated      gate intervened; the shipped reply was rewritten or
-                       downgraded to a tool-grounded form that then passed
-      limited          answer remains visible, with specific claims annotated
-      blocked          gate withheld or replaced the unsafe reply
-      skipped_no_data  gate ran but the turn produced no claimable tool
-                       data — "passed" would overstate what was checked
-      skipped          gate stack intentionally skipped (see ``reason``)
-
-    HONESTY RULE: this must never claim more than the gates actually
-    verified.  "passed" means "validated against this turn's tool data",
-    NOT "guaranteed true".
-    """
-
-    def _family_state(family: frozenset) -> str:
-        acts = [i for i in interventions if i.get("gate") in family]
-        if any(i.get("action") in _BLOCKING_GATE_ACTIONS for i in acts):
-            return "blocked"
-        if any(i.get("action") in _LIMITING_GATE_ACTIONS for i in acts):
-            return "limited"
-        if acts:
-            return "regenerated"
-        if not claim_gate_ran:
-            return "skipped"
-        return "passed"
-
-    numeric_state = _family_state(_NUMERIC_GATE_FAMILY)
-    citation_state = _family_state(_CITATION_GATE_FAMILY)
-    if numeric_state == "passed":
-        try:
-            from app.services.claim_validator import is_empty_turn
-
-            if is_empty_turn(tool_results):
-                numeric_state = "skipped_no_data"
-        except Exception:
-            pass
-    scalar_receipt = next(
-        (
-            item.get("result")
-            for item in reversed(tool_results)
-            if item.get("tool") == "verify_scalar_derivation"
-            and isinstance(item.get("result"), dict)
-        ),
-        None,
-    )
-    explicit_refusal = any(
-        item.get("gate") == "untrusted_evidence_echo"
-        and item.get("reason") == "user_supplied_number_repeated"
-        for item in interventions
-    ) or "untrusted_evidence_request" in set(
-        (routing_decision or {}).get("matched_signals") or []
-    )
-    routing_missing = list((routing_decision or {}).get("missing_inputs") or [])
-    incomplete_scalar_route = (
-        (routing_decision or {}).get("task_kind") == "deterministic_source_check"
-        and bool(routing_missing)
-        and not isinstance(scalar_receipt, dict)
-    )
-    task_kind = str((routing_decision or {}).get("task_kind") or "general")
-    full_research_limited = task_kind == "full_research" and any(
-        item.get("gate") == "nonpublication_posterior"
-        or item.get("action") == "annotated_limited"
-        for item in interventions
-    )
-    if explicit_refusal:
-        response_disposition = "refusal"
-    elif bool(fabrication_stats.get("blocked", False)):
-        response_disposition = "hard_block"
-    elif isinstance(scalar_receipt, dict) and bool(
-        fabrication_stats.get("limited", False)
-    ):
-        response_disposition = "limited"
-    elif isinstance(scalar_receipt, dict):
-        response_disposition = str(
-            scalar_receipt.get("response_disposition") or "limited"
-        )
-    elif incomplete_scalar_route:
-        response_disposition = "abstention"
-    elif bool(fabrication_stats.get("limited", False)) or full_research_limited:
-        response_disposition = "limited"
-    else:
-        response_disposition = "full"
-    limiting_intervention = next(
-        (
-            item
-            for item in interventions
-            if item.get("action") in _BLOCKING_GATE_ACTIONS | _LIMITING_GATE_ACTIONS
-        ),
-        None,
-    )
-    earliest_limiting_stage = (
-        scalar_receipt.get("earliest_limiting_stage")
-        if isinstance(scalar_receipt, dict)
-        else (
-            "routing_input"
-            if incomplete_scalar_route
-            else (limiting_intervention or {}).get("gate")
-        )
-    )
-    missing_dependencies = (
-        list(scalar_receipt.get("missing_dependencies") or [])
-        if isinstance(scalar_receipt, dict)
-        else (
-            routing_missing
-            if incomplete_scalar_route
-            else (
-                _full_research_missing_dependencies(user_prompt)
-                if full_research_limited
-                else []
-            )
-        )
-    )
-    safe_fallback = (
-        scalar_receipt.get("safe_fallback")
-        if isinstance(scalar_receipt, dict)
-        else (
-            "Supply the missing deterministic inputs; do not start a research matrix."
-            if incomplete_scalar_route
-            else (
-                "Enable the listed registered research dependencies and rerun "
-                "the full-research path."
-                if full_research_limited
-                else None
-            )
-        )
-    )
-    summary: dict[str, Any] = {
-        "schema_version": 2,
-        "numeric_gate": numeric_state,
-        "citation_gate": citation_state,
-        "regen_count": int(fabrication_stats.get("regenerations", 0) or 0),
-        "blocked": bool(fabrication_stats.get("blocked", False)),
-        "limited": bool(fabrication_stats.get("limited", False))
-        or full_research_limited,
-        "response_disposition": response_disposition,
-        "task_kind": task_kind,
-        "earliest_limiting_stage": earliest_limiting_stage,
-        "missing_dependencies": missing_dependencies,
-        "safe_fallback": safe_fallback,
-        "interventions": [
-            {
-                "gate": str(i.get("gate", "")),
-                "action": str(i.get("action", "")),
-                "reason": str(i.get("reason", "")),
-            }
-            for i in interventions[:_VALIDATION_SUMMARY_MAX_INTERVENTIONS]
-        ],
-    }
-    if not claim_gate_ran and gate_skip_reason:
-        summary["reason"] = str(gate_skip_reason)
-    if evidence_receipts_enabled:
-        receipts = build_evidence_receipts(
-            task_kind=task_kind,
-            response_disposition=response_disposition,
-            user_prompt=user_prompt,
-            tool_results=tool_results,
-            interventions=interventions,
-            matched_signals=list(
-                (routing_decision or {}).get("matched_signals") or []
-            ),
-            missing_dependencies=missing_dependencies,
-        )
-        if receipts:
-            summary["evidence_receipts"] = receipts
-            limiting_receipt = next(
-                (
-                    receipt
-                    for receipt in receipts
-                    if receipt.get("response_disposition") == "limited"
-                ),
-                None,
-            )
-            if limiting_receipt is not None and response_disposition != "hard_block":
-                summary["limited"] = True
-                summary["response_disposition"] = "limited"
-                summary["earliest_limiting_stage"] = (
-                    summary.get("earliest_limiting_stage")
-                    or str(
-                        limiting_receipt.get("receipt_kind")
-                        or "evidence_receipt"
-                    )
-                )
-                receipt_missing = list(
-                    limiting_receipt.get("missing_dependencies") or []
-                )
-                if receipt_missing:
-                    summary["missing_dependencies"] = receipt_missing
-                    summary["safe_fallback"] = (
-                        "Enable the listed registered dependencies and rerun "
-                        "the requested path."
-                    )
-    return summary
-
-
-def _not_run_validation_summary(
-    reason: str,
-    routing_decision: dict[str, Any] | None = None,
-    user_prompt: str = "",
-) -> dict:
-    """Summary for early-return paths where the gate stack never ran.
-
-    Distinct from "passed" by construction — the UI must render these as
-    "not validated (<reason>)", never as a pass.
-    """
-    task_kind = str((routing_decision or {}).get("task_kind") or "general")
-    full_research_gap = task_kind == "full_research"
-    return {
-        "schema_version": 2,
-        "numeric_gate": "not_run",
-        "citation_gate": "not_run",
-        "regen_count": 0,
-        "blocked": False,
-        "limited": full_research_gap,
-        "response_disposition": "limited" if full_research_gap else "abstention",
-        "task_kind": task_kind,
-        "earliest_limiting_stage": str(reason),
-        "missing_dependencies": (
-            _full_research_missing_dependencies(user_prompt)
-            if full_research_gap
-            else [str(reason)]
-        ),
-        "safe_fallback": (
-            "Enable the listed registered research dependencies and rerun the "
-            "full-research path."
-            if full_research_gap
-            else "Retry the task so the validation stack can complete."
-        ),
-        "reason": str(reason),
-        "interventions": [],
-    }
 
 
 async def _run_agent_loop(
     *,
+    dependencies: RuntimeDependencies,
     system: str,
     messages: list[dict],
     tools: list[dict],
@@ -649,34 +366,11 @@ async def _run_agent_loop(
             deadline_validation = _not_run_validation_summary(
                 "loop_deadline", routing_decision
             )
-            try:
-                from app.services.claim_validator import (
-                    enforce_scientific_conclusion_gate,
-                )
-
-                summary, conclusion_violations = enforce_scientific_conclusion_gate(
-                    summary, all_tool_results
-                )
-                if conclusion_violations:
-                    deadline_validation = {
-                        **deadline_validation,
-                        "citation_gate": "blocked",
-                        "blocked": True,
-                        "response_disposition": "hard_block",
-                        "earliest_limiting_stage": "scientific_conclusion_scope",
-                        "reason": "scientific_conclusion_scope",
-                        "interventions": [{
-                            "gate": "scientific_conclusion_scope",
-                            "action": "blocked",
-                            "reason": "unmatched_conclusion_attestation",
-                        }],
-                    }
-            except Exception:
-                summary = (
-                    "The agent loop timed out and scientific-conclusion "
-                    "validation could not complete. No scientific conclusion "
-                    "is cleared for display; review the tool cards and rerun."
-                )
+            conclusion_check = check_scientific_conclusion(
+                summary, all_tool_results, boundary="loop_deadline"
+            )
+            summary = conclusion_check.reply
+            if conclusion_check.error is not None:
                 deadline_validation = {
                     **deadline_validation,
                     "citation_gate": "blocked",
@@ -688,6 +382,20 @@ async def _run_agent_loop(
                         "gate": "scientific_conclusion_scope",
                         "action": "blocked",
                         "reason": "validation_error",
+                    }],
+                }
+            elif conclusion_check.violations:
+                deadline_validation = {
+                    **deadline_validation,
+                    "citation_gate": "blocked",
+                    "blocked": True,
+                    "response_disposition": "hard_block",
+                    "earliest_limiting_stage": "scientific_conclusion_scope",
+                    "reason": "scientific_conclusion_scope",
+                    "interventions": [{
+                        "gate": "scientific_conclusion_scope",
+                        "action": "blocked",
+                        "reason": "unmatched_conclusion_attestation",
                     }],
                 }
             return {
@@ -717,7 +425,7 @@ async def _run_agent_loop(
         # in the active focus's allowlist before any later domain-specific
         # gate runs. No-op only when ASTRO_RESEARCH_FOCUS=all; the default is
         # "cosmology" (chat.py:58), so this filter IS active by default.
-        visible_tools = _filter_tools_by_research_focus(visible_tools)
+        visible_tools = dependencies.filter_tools(visible_tools)
         if routing_decision is not None and not routing_decision.get(
             "heavy_route_allowed"
         ):
@@ -1372,7 +1080,7 @@ async def _run_agent_loop(
             _iteration == 0
             and not all_tool_results
             and cosmology_direct_route_calls
-            and _active_research_focus() == "cosmology"
+            and dependencies.research_focus == "cosmology"
         )
         h0_anchor_direct_route_done = any(
             item.get("tool") == "compare_luminosity_distances"
@@ -1533,7 +1241,7 @@ async def _run_agent_loop(
                     "tool_calls": [],
                 }
             else:
-                response = await _llm_messages_create(
+                response = await dependencies.llm_messages_create(
                     system=system_this_call,
                     messages=working_messages,
                     tools=visible_tools,
@@ -1685,7 +1393,7 @@ async def _run_agent_loop(
             and not tool_calls_in_turn
             and not all_tool_results
             and cosmology_direct_route_calls
-            and _active_research_focus() == "cosmology"
+            and dependencies.research_focus == "cosmology"
         ):
             text = ""
             tool_calls_in_turn = deepcopy(cosmology_direct_route_calls)
@@ -1938,7 +1646,7 @@ async def _run_agent_loop(
                     extract_calls_seen_this_turn += 1
 
         tool_result_blocks = []
-        real_executed_tools = await _execute_tool_calls(
+        real_executed_tools = await dependencies.execute_tool_calls(
             real_tool_calls,
             provider_api_keys.get("anthropic", ""),
             provider_api_keys,
@@ -2486,796 +2194,32 @@ async def _run_agent_loop(
             await _emit(evt)
         except Exception as exc:
             logger.debug("gate_event emission failed: %s", exc)
-    # The tool-inventory bypass exists so describing the real tool schema
-    # (tool names, parameter defaults, counts) is not false-flagged by the
-    # numeric/citation gate.  But it must NOT become a phrasing-conditioned
-    # escape hatch: a prompt like "what tools are available, and what is the
-    # Planck H0?" matches the inventory markers yet the reply can still ship
-    # a fabricated scientific number / citation.  So only honor the skip when
-    # the reply does not trip the load-bearing hard gates (zero-data
-    # quantitative block + blocking citation violations); otherwise run the
-    # full gate regardless of how the prompt was phrased.
-    #
-    # Audit 2026-07-03: the re-check above was ASYMMETRIC — on a data-bearing
-    # turn zero_data_but_quantitative returns [] (the turn is not empty) and
-    # the citation check ignores bare numbers, so "which tools ... also run
-    # the chain and report the constraints" skipped validate_claims entirely
-    # and a fabricated number could ship.  The skip is now only honored on
-    # turns with NO claimable tool data (pure inventory answers); any turn
-    # where a tool produced real payload runs the full gate stack.
-    skip_gate = skip_claim_gate_for_meta
-    if skip_gate and clean_reply.strip():
-        from app.services.claim_validator import (
-            is_empty_turn as _iet_meta,
-            zero_data_but_quantitative as _zdq_meta,
-            provenance_citation_violations as _pcv_meta,
-            citation_violations_should_block as _cvsb_meta,
-        )
-        if (
-            not _iet_meta(all_tool_results)
-            or _zdq_meta(clean_reply, all_tool_results)
-            or _cvsb_meta(_pcv_meta(clean_reply, all_tool_results))
-        ):
-            skip_gate = False
-    if clean_reply.strip() and not skip_gate:
-        from app.services.claim_validator import (
-            validate_claims,
-            build_regeneration_prompt,
-            build_english_regeneration_prompt,
-            build_zero_data_qualitative_regeneration_prompt,
-            blocked_reply_with_narrative,
-            attach_draft_to_banner,
-            zero_data_but_quantitative,
-            is_empty_turn,
-            literature_prior_violations,
-            reply_contains_cjk,
-            provenance_citation_violations,
-            citation_violations_should_block,
-            blocked_citation_reply_text,
-            limited_citation_reply_text,
-            unsupported_literature_narrative_violations,
-            blocked_unsupported_narrative_reply_text,
-            # Stage 6 P0c-C: second-pass hard barrier
-            unclassified_literature_violations,
-            blocked_unclassified_literature_reply_text,
-            # M6: methodology cross-check (Bayesian / demagnify count)
-            methodology_consistency_violations,
+    async def _regenerate_reply(messages: list[dict]) -> dict:
+        return await dependencies.llm_messages_create(
+            system=system,
+            messages=messages,
+            tools=[],
+            provider_api_keys=provider_api_keys,
+            agent_name=agent_name,
+            preferred_backend=preferred_backend,
+            model_profile=model_profile,
         )
 
-        # F1.4: zero-data hard block.  If every tool call this turn was
-        # failed / empty / errored but the reply still makes numeric
-        # claims, short-circuit to the block path.  Pleiades case: AI
-        # wrote "776 stars, 7.353 ± 0.001 mas" after run_adql returned
-        # 0 rows and run_python crashed — the regen loop would have
-        # laundered the claim by rewriting with different phrasing.
-        # X (PART X plan D): force replies to English. Any final reply containing
-        # CJK / Japanese / Korean / full-width punctuation (threshold: 3 characters)
-        # is hard-blocked immediately. This is the highest-priority branch — because
-        # downstream zero-hallucination gate regexes are almost entirely English,
-        # Chinese prose bypasses all claim extraction. The prompt already instructs
-        # the AI that "reply must be English"; this is the hard-constraint safety net.
-        cjk_detected = reply_contains_cjk(clean_reply)
-        if cjk_detected:
-            _cjk_draft = clean_reply
-            try:
-                from app.observability.metrics import record_counter
-                record_counter(
-                    "fabrication_blocked_total",
-                    1.0,
-                    agent=agent_name,
-                    reason="non_english_reply",
-                )
-            except Exception:
-                pass
-            # PART X plan D (revised): instead of hard-blocking a non-English
-            # draft outright, attempt one English regeneration that preserves
-            # every number and citation.  Only fall back to the hard block if
-            # the rewrite fails or is still non-English.  Keeps non-English
-            # prompts useful while preserving the English-only contract the
-            # downstream zero-fabrication regex gate depends on.
-            english_retry = ""
-            try:
-                english_messages = list(working_messages) + [
-                    {"role": "assistant", "content": clean_reply},
-                    {"role": "user", "content": build_english_regeneration_prompt()},
-                ]
-                english_regen = await _llm_messages_create(
-                    system=system,
-                    messages=english_messages,
-                    tools=[],
-                    provider_api_keys=provider_api_keys,
-                    agent_name=agent_name,
-                    preferred_backend=preferred_backend,
-                    model_profile=model_profile,
-                )
-                english_retry = str(english_regen.get("content", "") or "").strip()
-            except Exception as exc:
-                logger.warning("English regeneration failed: %s", exc)
-            if english_retry and not reply_contains_cjk(english_retry):
-                clean_reply = english_retry
-                cjk_detected = False
-                fabrication_stats["regenerations"] += 1
-                logger.info(
-                    "Non-English reply from %s recovered via one English "
-                    "regeneration",
-                    agent_name,
-                )
-                await _gate_event(
-                    "cjk_filter", "regenerated", reason="non_english_reply",
-                    draft=_cjk_draft, final=clean_reply,
-                )
-            else:
-                logger.error(
-                    "Non-English reply from %s — hard-blocking after failed "
-                    "English regeneration (CJK / full-width characters "
-                    "detected; platform contract requires English-only)",
-                    agent_name,
-                )
-                clean_reply = (
-                    "⚠ Reply blocked by platform policy: the assistant's final "
-                    "reply must be in standard English.  Non-English characters "
-                    "(Chinese / Japanese / Korean / full-width) were detected "
-                    "in the draft reply.\n\n"
-                    "This is a one-time notice; the assistant will regenerate "
-                    "in English on the next turn.  If you prefer a different "
-                    "language, please use an external translator — this is a "
-                    "research-tool platform and English is the working "
-                    "language for citation integrity (the zero-fabrication "
-                    "numeric-claim gate only ships English regex patterns)."
-                )
-                fabrication_stats["blocked"] = True
-                await _gate_event(
-                    "cjk_filter", "blocked", reason="non_english_reply",
-                    draft=_cjk_draft, final=clean_reply,
-                )
-
-        zero_data_claims = [] if cjk_detected else zero_data_but_quantitative(clean_reply, all_tool_results)
-        if zero_data_claims:
-            _zd_draft = clean_reply
-            try:
-                from app.observability.metrics import record_counter
-                record_counter(
-                    "zero_data_but_claims_total",
-                    1.0,
-                    agent=agent_name,
-                    claim_count=str(len(zero_data_claims)),
-                )
-            except Exception:
-                pass
-            logger.error(
-                "Zero-data turn with %d quantitative claim(s) from %s — "
-                "hard-blocking: %s",
-                len(zero_data_claims), agent_name,
-                [c.label for c in zero_data_claims],
-            )
-            validation = validate_claims(clean_reply, all_tool_results)
-            qualitative_rewrite = ""
-            if validation.uncited:
-                # PART AH: zero-data turns can still answer methodological
-                # questions qualitatively.  Try one text-only rewrite that
-                # strips every unsupported number instead of immediately
-                # replacing the whole answer with a withheld block.
-                rewrite_messages = list(working_messages) + [
-                    {"role": "assistant", "content": clean_reply},
-                    {
-                        "role": "user",
-                        "content": build_zero_data_qualitative_regeneration_prompt(validation),
-                    },
-                ]
-                try:
-                    regen = await _llm_messages_create(
-                        system=system,
-                        messages=rewrite_messages,
-                        tools=[],
-                        provider_api_keys=provider_api_keys,
-                        agent_name=agent_name,
-                        preferred_backend=preferred_backend,
-                        model_profile=model_profile,
-                    )
-                    qualitative_rewrite = str(regen.get("content", "") or "").strip()
-                except Exception as exc:
-                    logger.warning("Zero-data qualitative rewrite failed: %s", exc)
-
-            if qualitative_rewrite:
-                rewrite_validation = validate_claims(qualitative_rewrite, all_tool_results)
-                rewrite_zero_data_claims = zero_data_but_quantitative(
-                    qualitative_rewrite, all_tool_results,
-                )
-                rewrite_citation_violations = provenance_citation_violations(
-                    qualitative_rewrite, all_tool_results,
-                )
-                rewrite_unsupported_narrative = unsupported_literature_narrative_violations(
-                    qualitative_rewrite, all_tool_results,
-                )
-                if (
-                    rewrite_validation.ok
-                    and not rewrite_zero_data_claims
-                    and not citation_violations_should_block(rewrite_citation_violations)
-                    and not rewrite_unsupported_narrative
-                ):
-                    clean_reply = qualitative_rewrite
-                    fabrication_stats["regenerations"] += 1
-                    try:
-                        from app.observability.metrics import record_counter
-                        record_counter(
-                            "zero_data_qualitative_rewrite_total",
-                            1.0,
-                            agent=agent_name,
-                        )
-                    except Exception:
-                        pass
-                    await _gate_event(
-                        "zero_data", "regenerated", reason="qualitative_rewrite",
-                        claims=zero_data_claims, universe_size=validation.universe_size,
-                        draft=_zd_draft, final=clean_reply,
-                    )
-                elif rewrite_citation_violations and citation_violations_should_block(rewrite_citation_violations):
-                    # Stage 6 P0a follow-up: preserve AI's rewrite narrative
-                    # (banner-only behavior dropped the draft entirely)
-                    clean_reply = attach_draft_to_banner(
-                        blocked_citation_reply_text(rewrite_citation_violations),
-                        qualitative_rewrite,
-                    )
-                    fabrication_stats["blocked"] = True
-                    await _gate_event(
-                        "zero_data", "blocked", reason="rewrite_citation",
-                        claims=zero_data_claims, violations=rewrite_citation_violations,
-                        universe_size=validation.universe_size,
-                        draft=_zd_draft, final=clean_reply,
-                    )
-                elif rewrite_unsupported_narrative:
-                    # Stage 6 P0a follow-up: preserve AI's rewrite narrative
-                    clean_reply = attach_draft_to_banner(
-                        blocked_unsupported_narrative_reply_text(rewrite_unsupported_narrative),
-                        qualitative_rewrite,
-                    )
-                    fabrication_stats["blocked"] = True
-                    await _gate_event(
-                        "zero_data", "blocked", reason="rewrite_narrative",
-                        claims=zero_data_claims, violations=rewrite_unsupported_narrative,
-                        universe_size=validation.universe_size,
-                        draft=_zd_draft, final=clean_reply,
-                    )
-                else:
-                    # Stage 6 P0: preserve AI's qualitative rewrite narrative
-                    clean_reply = blocked_reply_with_narrative(
-                        rewrite_validation, qualitative_rewrite,
-                    )
-                    fabrication_stats["blocked"] = True
-                    await _gate_event(
-                        "zero_data", "blocked", reason="rewrite_residual",
-                        claims=(rewrite_validation.uncited or rewrite_zero_data_claims or zero_data_claims),
-                        universe_size=rewrite_validation.universe_size,
-                        draft=_zd_draft, final=clean_reply,
-                    )
-            else:
-                # Stage 6 P0: preserve AI's original reply narrative
-                clean_reply = blocked_reply_with_narrative(validation, clean_reply)
-                fabrication_stats["blocked"] = True
-                await _gate_event(
-                    "zero_data", "blocked", reason="no_rewrite",
-                    claims=(validation.uncited or zero_data_claims),
-                    universe_size=validation.universe_size,
-                    draft=_zd_draft, final=clean_reply,
-                )
-            try:
-                from app.observability.metrics import record_counter
-                if fabrication_stats["blocked"]:
-                    record_counter(
-                        "fabrication_blocked_total",
-                        1.0,
-                        agent=agent_name,
-                        reason="zero_data",
-                    )
-            except Exception:
-                pass
-
-        elif (
-            unsupported_narrative_claims := unsupported_literature_narrative_violations(
-                clean_reply, all_tool_results
-            )
-        ):
-            logger.error(
-                "Unsupported narrative gate BLOCKED reply from %s (%d violations)",
-                agent_name,
-                len(unsupported_narrative_claims),
-            )
-            _un_draft = clean_reply
-            tool_grounded_summary = (
-                _research_tool_grounded_summary(all_tool_results)
-                or _line_lfr_tool_grounded_summary(all_tool_results)
-                or _statistics_tool_grounded_summary(all_tool_results)
-                or _cosmology_tool_grounded_summary(all_tool_results, latest_user_text)
-            )
-            if tool_grounded_summary:
-                summary_validation = validate_claims(tool_grounded_summary, all_tool_results)
-                summary_citation_violations = provenance_citation_violations(
-                    tool_grounded_summary, all_tool_results,
-                )
-                summary_unsupported = unsupported_literature_narrative_violations(
-                    tool_grounded_summary, all_tool_results,
-                )
-                if (
-                    summary_validation.ok
-                    and not citation_violations_should_block(summary_citation_violations)
-                    and not summary_unsupported
-                ):
-                    clean_reply = tool_grounded_summary
-                    fabrication_stats["regenerations"] += 1
-                    try:
-                        from app.observability.metrics import record_counter
-                        record_counter(
-                            "tool_grounded_regeneration_total",
-                            1.0,
-                            agent=agent_name,
-                            reason="unsupported_narrative",
-                        )
-                    except Exception:
-                        pass
-                    await _gate_event(
-                        "unsupported_narrative", "downgraded_summary",
-                        violations=unsupported_narrative_claims,
-                        draft=_un_draft, final=clean_reply,
-                    )
-                else:
-                    # Stage 6 P0a follow-up: preserve AI's reply narrative
-                    clean_reply = attach_draft_to_banner(
-                        blocked_unsupported_narrative_reply_text(unsupported_narrative_claims),
-                        clean_reply,
-                    )
-                    fabrication_stats["blocked"] = True
-                    await _gate_event(
-                        "unsupported_narrative", "blocked", reason="summary_failed",
-                        violations=unsupported_narrative_claims,
-                        draft=_un_draft, final=clean_reply,
-                    )
-            else:
-                # Stage 6 P0a follow-up: preserve AI's reply narrative
-                clean_reply = attach_draft_to_banner(
-                    blocked_unsupported_narrative_reply_text(unsupported_narrative_claims),
-                    clean_reply,
-                )
-                fabrication_stats["blocked"] = True
-                await _gate_event(
-                    "unsupported_narrative", "blocked", reason="no_summary",
-                    violations=unsupported_narrative_claims,
-                    draft=_un_draft, final=clean_reply,
-                )
-
-        elif (
-            unclassified_claims := unclassified_literature_violations(
-                clean_reply, all_tool_results
-            )
-        ):
-            # Stage 6 P0c-C (2026-05-19): hard barrier. The LLM must first call
-            # classify_literature_relevance before citing a search_literature paper
-            # in the narrative. If it didn't call it / cited an Off-topic paper,
-            # the whole section is blocked with a banner and the draft is preserved.
-            logger.error(
-                "Unclassified literature gate BLOCKED reply from %s (%d violations)",
-                agent_name, len(unclassified_claims),
-            )
-            _uc_draft = clean_reply
-            clean_reply = attach_draft_to_banner(
-                blocked_unclassified_literature_reply_text(unclassified_claims),
-                clean_reply,
-            )
-            fabrication_stats["blocked"] = True
-            try:
-                from app.observability.metrics import record_counter
-                record_counter(
-                    "fabrication_blocked_total",
-                    1.0,
-                    agent=agent_name,
-                    reason="unclassified_literature",
-                )
-            except Exception:
-                pass
-            await _gate_event(
-                "unclassified_literature", "blocked",
-                violations=unclassified_claims,
-                draft=_uc_draft, final=clean_reply,
-            )
-
-        elif literature_prior_violations(clean_reply, all_tool_results):
-            # W1 (PART W): hard literature-prior block. Looser than
-            # zero_data_but_quantitative — here tool_results contain data, but
-            # the claim is a quantity like age/mass/distance that requires a
-            # dedicated measurement tool. If that tool wasn't run this turn,
-            # the block fires to prevent the regen loop from laundering the
-            # number with a coincidentally matching universe value (Pleiades
-            # "~100 Myr" scenario).
-            lit_prior_claims = literature_prior_violations(
-                clean_reply, all_tool_results
-            )
-            try:
-                from app.observability.metrics import record_counter
-                record_counter(
-                    "fabrication_blocked_total",
-                    1.0,
-                    agent=agent_name,
-                    reason="literature_prior",
-                )
-            except Exception:
-                pass
-            logger.error(
-                "Literature-prior turn with %d claim(s) from %s — "
-                "hard-blocking (labels: %s, tools_run this turn: %s)",
-                len(lit_prior_claims), agent_name,
-                [c.label for c in lit_prior_claims],
-                sorted({
-                    r["tool"] for r in all_tool_results
-                    if isinstance(r, dict) and "tool" in r
-                }),
-            )
-            validation = validate_claims(clean_reply, all_tool_results)
-            # Stage 6 P0: keep AI's reply narrative; banner + extra note still
-            # appear on top, narrative (with unverified numbers redacted) below.
-            _original_reply_lit_anchor = clean_reply
-            clean_reply = blocked_reply_with_narrative(
-                validation, _original_reply_lit_anchor,
-            )
-            # Insert the literature-anchor guidance right after the banner,
-            # before the "---" divider that precedes the narrative.
-            _divider = "\n\n---\n\n"
-            _additional_note = (
-                "\n\nAdditional note: your claims matched the pattern of "
-                "citing a textbook literature value (age / mass / distance) "
-                "without running a corresponding measurement tool this turn. "
-                "If you want to cite a literature value, run a literature "
-                "search first so the citation is present in this turn. If "
-                "you want to measure it, run the corresponding measurement "
-                "workflow explicitly."
-            )
-            if _divider in clean_reply:
-                _banner_part, _narrative_part = clean_reply.split(_divider, 1)
-                clean_reply = _banner_part + _additional_note + _divider + _narrative_part
-            else:
-                clean_reply = clean_reply + _additional_note
-            fabrication_stats["blocked"] = True
-            await _gate_event(
-                "literature_prior", "blocked",
-                claims=lit_prior_claims, universe_size=validation.universe_size,
-                draft=_original_reply_lit_anchor, final=clean_reply,
-            )
-
-        elif _unsupported_cosmology_anchor_numeric_comparison(clean_reply, all_tool_results):
-            logger.error(
-                "Unsupported cosmology anchor comparison from %s — replacing with grounded summary",
-                agent_name,
-            )
-            _ca_draft = clean_reply
-            tool_grounded_summary = (
-                _research_tool_grounded_summary(all_tool_results)
-                or _line_lfr_tool_grounded_summary(all_tool_results)
-                or _cosmology_tool_grounded_summary(all_tool_results, latest_user_text)
-            )
-            if tool_grounded_summary:
-                summary_validation = validate_claims(tool_grounded_summary, all_tool_results)
-                summary_citation_violations = provenance_citation_violations(
-                    tool_grounded_summary,
-                    all_tool_results,
-                )
-                if (
-                    summary_validation.ok
-                    and not citation_violations_should_block(summary_citation_violations)
-                    and not _unsupported_cosmology_anchor_numeric_comparison(
-                        tool_grounded_summary,
-                        all_tool_results,
-                    )
-                ):
-                    clean_reply = tool_grounded_summary
-                    fabrication_stats["regenerations"] += 1
-                    try:
-                        from app.observability.metrics import record_counter
-                        record_counter(
-                            "tool_grounded_regeneration_total",
-                            1.0,
-                            agent=agent_name,
-                            reason="unsupported_cosmology_anchor",
-                        )
-                    except Exception:
-                        pass
-                    await _gate_event(
-                        "cosmology_anchor", "downgraded_summary",
-                        draft=_ca_draft, final=clean_reply,
-                    )
-                else:
-                    # Stage 6 P0: preserve tool_grounded_summary narrative
-                    clean_reply = blocked_reply_with_narrative(
-                        summary_validation, tool_grounded_summary,
-                    )
-                    fabrication_stats["blocked"] = True
-                    await _gate_event(
-                        "cosmology_anchor", "blocked", reason="summary_failed",
-                        claims=summary_validation.uncited,
-                        universe_size=summary_validation.universe_size,
-                        draft=_ca_draft, final=clean_reply,
-                    )
-            else:
-                validation = validate_claims(clean_reply, all_tool_results)
-                # Stage 6 P0: preserve AI's original reply narrative
-                clean_reply = blocked_reply_with_narrative(validation, clean_reply)
-                fabrication_stats["blocked"] = True
-                await _gate_event(
-                    "cosmology_anchor", "blocked", reason="no_summary",
-                    claims=validation.uncited, universe_size=validation.universe_size,
-                    draft=_ca_draft, final=clean_reply,
-                )
-
-        elif True:
-            citation_violations = provenance_citation_violations(clean_reply, all_tool_results)
-            # M6 + PART AB: methodology mismatches (Bayesian promised but
-            # OLS ran, demagnify count claimed > actual) gate the reply
-            # the same way citation violations do, but render through a
-            # DIFFERENT blocked-reply text (`blocked_methodology_reply_text`)
-            # so the user gets the right fix instruction. Pre-PART-AB the
-            # method violations were rendered through the citation text,
-            # which told the user to "re-run the archive query" — that's
-            # the wrong fix for a methodology mismatch (no archive query
-            # makes the word "Bayesian" appear in tool_results).
-            method_violations = methodology_consistency_violations(
-                clean_reply, all_tool_results,
-            )
-            all_violations = list(citation_violations) + list(method_violations)
-            if all_violations and citation_violations_should_block(all_violations):
-                logger.error(
-                    "Citation/methodology gate BLOCKED reply from %s "
-                    "(citation=%d, method=%d)",
-                    agent_name,
-                    len(citation_violations),
-                    len(method_violations),
-                )
-                _cm_draft = clean_reply
-                tool_grounded_summary = (
-                    _research_tool_grounded_summary(all_tool_results)
-                    or _line_lfr_tool_grounded_summary(all_tool_results)
-                    or _statistics_tool_grounded_summary(all_tool_results)
-                    or _cosmology_tool_grounded_summary(all_tool_results, latest_user_text)
-                )
-                recovered_with_summary = False
-                if tool_grounded_summary:
-                    summary_validation = validate_claims(tool_grounded_summary, all_tool_results)
-                    summary_citation_violations = provenance_citation_violations(
-                        tool_grounded_summary,
-                        all_tool_results,
-                    )
-                    summary_method_violations = methodology_consistency_violations(
-                        tool_grounded_summary,
-                        all_tool_results,
-                    )
-                    summary_violations = list(summary_citation_violations) + list(summary_method_violations)
-                    if (
-                        summary_validation.ok
-                        and not citation_violations_should_block(summary_violations)
-                    ):
-                        clean_reply = tool_grounded_summary
-                        recovered_with_summary = True
-                        fabrication_stats["regenerations"] += 1
-                        try:
-                            from app.observability.metrics import record_counter
-                            record_counter(
-                                "tool_grounded_regeneration_total",
-                                1.0,
-                                agent=agent_name,
-                                reason="citation_methodology",
-                            )
-                        except Exception:
-                            pass
-                        await _gate_event(
-                            "citation_methodology", "downgraded_summary",
-                            violations=all_violations,
-                            draft=_cm_draft, final=clean_reply,
-                        )
-
-                if not recovered_with_summary:
-                    annotations: list[str] = []
-                    if citation_violations:
-                        annotations.append(limited_citation_reply_text(citation_violations))
-                    if method_violations:
-                        from app.services.claim_validator import (
-                            limited_methodology_reply_text,
-                        )
-                        annotations.append(limited_methodology_reply_text(method_violations))
-
-                    # PART AG C1 — annotate-and-attach mode (replaces the
-                    # earlier withhold-all behaviour).
-                    #
-                    # R2.4 M6 audit caught the earlier path erasing 11 of 12
-                    # visible tool cards: the model wrote a long correct
-                    # prose with Python output, dataframe loads, fit_line_lfr
-                    # numbers, then mentioned "Bothwell 2013" on a single line
-                    # without a tool_result → guard tripped → entire reply
-                    # replaced by "Reply withheld" → user lost the whole
-                    # session's worth of work for one inline citation slip.
-                    #
-                    # Prefer a grounded deterministic summary when available.
-                    # If there is no safe summary, keep the original prose and
-                    # APPEND a footer with provenance violations so tool cards
-                    # and real analysis remain visible.
-                    if clean_reply.strip():
-                        annotation_block = (
-                            "\n\n---\n\n"
-                            "## ⚠ Limited answer: provenance gaps\n\n"
-                            "The supported parts of the answer remain visible, but "
-                            "the platform's provenance gate flagged specific claims "
-                            "that this turn's tool results did not support. Treat "
-                            "only the flagged items as "
-                            "**NOT verified** and re-run the relevant tools before "
-                            "quoting any of them in a paper.\n\n"
-                            + "\n\n---\n\n".join(annotations)
-                        )
-                        clean_reply = clean_reply.rstrip() + annotation_block
-                    else:
-                        # Empty prose — rare but possible (e.g. the LLM
-                        # returned only tool_use blocks). Fall back to the
-                        # previous withhold-only message so the user has
-                        # something to read.
-                        clean_reply = "\n\n---\n\n".join(annotations)
-                    fabrication_stats["limited"] = True
-                    await _gate_event(
-                        "citation_methodology", "annotated_limited",
-                        violations=all_violations,
-                        draft=_cm_draft, final=clean_reply,
-                    )
-
-            if not fabrication_stats["blocked"]:
-                _nc_draft = clean_reply
-                _nc_regen_before = fabrication_stats["regenerations"]
-                _nc_summary_used = False
-                _nc_regen_call_failed = False
-                _nc_block_reason = "regen_exhausted"
-                for attempt in range(2):
-                    validation = validate_claims(clean_reply, all_tool_results)
-                    if validation.ok:
-                        break
-                    fabrication_stats["pass"] = attempt + 1
-                    fabrication_stats["regenerations"] += 1
-                    try:
-                        from app.observability.metrics import record_counter
-                        record_counter(
-                            "fabrication_detected_total",
-                            1.0,
-                            agent=agent_name,
-                            attempt=str(attempt + 1),
-                        )
-                    except Exception:
-                        pass
-                    logger.warning(
-                        "Fabrication detected in %s reply (attempt %d): %d uncited claim(s): %s",
-                        agent_name, attempt + 1, len(validation.uncited),
-                        [c.label for c in validation.uncited],
-                    )
-                    # Push the correction as a follow-up user message; no tools.
-                    working_messages.append({
-                        "role": "assistant",
-                        "content": clean_reply,
-                    })
-                    working_messages.append({
-                        "role": "user",
-                        "content": build_regeneration_prompt(validation),
-                    })
-                    try:
-                        regen = await _llm_messages_create(
-                            system=system,
-                            messages=working_messages,
-                            tools=[],  # no tools — prose rewrite only
-                            provider_api_keys=provider_api_keys,
-                            agent_name=agent_name,
-                            preferred_backend=preferred_backend,
-                            model_profile=model_profile,
-                        )
-                        regenerated = str(regen.get("content", "") or "").strip()
-                    except Exception as exc:
-                        logger.warning("Regeneration call failed: %s", exc)
-                        _nc_regen_call_failed = True
-                        break
-                    if not regenerated:
-                        _nc_regen_call_failed = True
-                        break
-                    clean_reply = regenerated
-                    text_parts.append("\n[regenerated]\n" + regenerated)
-                # Fail CLOSED (audit 2026-07-03).  Reaching here with a not-ok
-                # last validation means either the two regen attempts did not
-                # cure it (loop exhausted; the second rewrite was never
-                # validated in-loop) or the regen call raised / returned empty
-                # (`break` above).  The break paths previously shipped the
-                # KNOWN-uncited draft unmarked, with only a telemetry event
-                # (`regen_failed_shipped`) — a transient provider 429/timeout
-                # turned the flagship gate off.  Now every exit re-validates
-                # and blocks exactly like the regen-exhausted case.
-                if not validation.ok:
-                    if _nc_regen_call_failed:
-                        _nc_block_reason = "regen_call_failed"
-                    validation = validate_claims(clean_reply, all_tool_results)
-                    if not validation.ok:
-                        tool_grounded_summary = (
-                            _research_tool_grounded_summary(all_tool_results)
-                            or _line_lfr_tool_grounded_summary(all_tool_results)
-                            or _statistics_tool_grounded_summary(all_tool_results)
-                            or _cosmology_tool_grounded_summary(all_tool_results, latest_user_text)
-                        )
-                        if tool_grounded_summary:
-                            summary_validation = validate_claims(
-                                tool_grounded_summary, all_tool_results,
-                            )
-                            if summary_validation.ok:
-                                clean_reply = tool_grounded_summary
-                                validation = summary_validation
-                                fabrication_stats["regenerations"] += 1
-                                _nc_summary_used = True
-                                try:
-                                    from app.observability.metrics import record_counter
-                                    record_counter(
-                                        "tool_grounded_regeneration_total",
-                                        1.0,
-                                        agent=agent_name,
-                                        reason=_nc_block_reason,
-                                    )
-                                except Exception:
-                                    pass
-                        if not validation.ok:
-                            try:
-                                from app.observability.metrics import record_counter
-                                record_counter("fabrication_blocked_total", 1.0, agent=agent_name, reason=_nc_block_reason)
-                            except Exception:
-                                pass
-                            logger.error(
-                                "Fabrication gate BLOCKED reply from %s (%d uncited, %s)",
-                                agent_name, len(validation.uncited), _nc_block_reason,
-                            )
-                            # Stage 6 P0: keep AI's regen-exhausted narrative
-                            # so the user sees methodology / caveats, not just
-                            # the banner. Uncited numbers are redacted in-place.
-                            clean_reply = blocked_reply_with_narrative(
-                                validation, clean_reply,
-                            )
-                            fabrication_stats["blocked"] = True
-                if fabrication_stats["blocked"]:
-                    await _gate_event(
-                        "numeric_claims", "blocked", reason=_nc_block_reason,
-                        claims=validation.uncited, universe_size=validation.universe_size,
-                        draft=_nc_draft, final=clean_reply,
-                    )
-                elif _nc_summary_used:
-                    await _gate_event(
-                        "numeric_claims", "downgraded_summary", reason=_nc_block_reason,
-                        draft=_nc_draft, final=clean_reply,
-                    )
-                elif fabrication_stats["regenerations"] > _nc_regen_before:
-                    # `validation` is ok on every path that reaches here
-                    # un-blocked (the fail-closed re-validation above blocks
-                    # all not-ok exits, including regen call failures that
-                    # previously shipped the draft as `regen_failed_shipped`).
-                    await _gate_event(
-                        "numeric_claims", "regenerated_clean",
-                        universe_size=validation.universe_size,
-                        draft=_nc_draft, final=clean_reply,
-                    )
-                if fabrication_stats["regenerations"]:
-                    try:
-                        from app.observability.metrics import record_counter
-                        record_counter(
-                            "reply_regeneration_total", float(fabrication_stats["regenerations"]),
-                            agent=agent_name,
-                        )
-                    except Exception:
-                        pass
-        # F1.2: track whether this turn ran the claim gate so the
-        # fallback-synthesis branch below knows to apply it too.
-        _claim_gate_ran = True
-        _gate_skip_reason: str | None = None
-    else:
-        _claim_gate_ran = False
-        # Honest label for the validation_summary: the gate stack was
-        # skipped either because the reply was a pure tool-inventory meta
-        # answer, or because the model returned no text at all (the
-        # fallback-synthesis branch below still validates what it ships).
-        _gate_skip_reason = (
-            "tool_inventory_meta" if clean_reply.strip() else "empty_model_reply"
-        )
-        # Still need is_empty_turn for the fallback branch below.
-        from app.services.claim_validator import is_empty_turn  # noqa: F401
+    reply_validation = await validate_single_reply(
+        clean_reply,
+        all_tool_results=all_tool_results,
+        latest_user_text=latest_user_text,
+        skip_claim_gate_for_meta=skip_claim_gate_for_meta,
+        working_messages=working_messages,
+        text_parts=text_parts,
+        agent_name=agent_name,
+        fabrication_stats=fabrication_stats,
+        regenerate=_regenerate_reply,
+        on_gate=_gate_event,
+    )
+    clean_reply = reply_validation.reply
+    _claim_gate_ran = reply_validation.claim_gate_ran
+    _gate_skip_reason = reply_validation.gate_skip_reason
 
     research_mode_result_present = research_program_workflow or any(
         isinstance(tr, dict)
@@ -3810,46 +2754,38 @@ async def _run_agent_loop(
             final=clean_reply,
         )
 
-    # Final qualitative-science post-condition.  This runs after every model,
-    # regeneration, identity correction, deterministic research summary, and
-    # empty-reply fallback path above.  Keeping one last boundary check prevents
-    # a later fallback from reintroducing an unsupported headline conclusion.
-    try:
-        from app.services.claim_validator import (
-            enforce_scientific_conclusion_gate,
-        )
-
-        _conclusion_draft = clean_reply
-        clean_reply, conclusion_violations = enforce_scientific_conclusion_gate(
-            clean_reply, all_tool_results
-        )
-        if conclusion_violations:
-            fabrication_stats["blocked"] = True
-            await _gate_event(
-                "scientific_conclusion_scope",
-                "blocked",
-                reason="unmatched_conclusion_attestation",
-                violations=conclusion_violations,
-                draft=_conclusion_draft,
-                final=clean_reply,
-            )
-    except Exception as exc:
-        _conclusion_draft = clean_reply
-        clean_reply = (
-            "Scientific-conclusion validation failed, so no qualitative "
-            "scientific conclusion is cleared for display. Review the current "
-            "tool evidence and rerun the validation step."
-        )
+    # Keep the qualitative-science post-condition after every reply rewrite.
+    _conclusion_draft = clean_reply
+    conclusion_check = check_scientific_conclusion(clean_reply, all_tool_results)
+    clean_reply = conclusion_check.reply
+    if conclusion_check.error is not None:
         fabrication_stats["blocked"] = True
         await _gate_event(
             "scientific_conclusion_scope",
             "blocked",
             reason="validation_error",
-            details={"error_class": exc.__class__.__name__},
+            details={"error_class": conclusion_check.error.__class__.__name__},
             draft=_conclusion_draft,
             final=clean_reply,
         )
-        logger.exception("Scientific-conclusion final gate failed closed")
+        logger.error(
+            "Scientific-conclusion final gate failed closed",
+            exc_info=(
+                type(conclusion_check.error),
+                conclusion_check.error,
+                conclusion_check.error.__traceback__,
+            ),
+        )
+    elif conclusion_check.violations:
+        fabrication_stats["blocked"] = True
+        await _gate_event(
+            "scientific_conclusion_scope",
+            "blocked",
+            reason="unmatched_conclusion_attestation",
+            violations=conclusion_check.violations,
+            draft=_conclusion_draft,
+            final=clean_reply,
+        )
 
     # M7: telemetry so the UI can surface "hit iteration cap" to the user
     # (previously silent — a 13-step workflow just got truncated with no

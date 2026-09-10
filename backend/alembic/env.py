@@ -52,6 +52,13 @@ from app.models.schemas import (  # noqa: E402, F401
     User,
 )
 from app.models.research_records import ProvenanceRecord, ResearchJob  # noqa: E402, F401
+from app.models.task_records import (  # noqa: E402, F401
+    ResearchTask,
+    ResearchTaskEvent,
+    ResearchTaskExecutionRef,
+    ResearchTaskPlan,
+    ResearchTaskStep,
+)
 from app.models.foundry_records import (  # noqa: E402, F401
     CapabilityRequest,
     FoundryCandidate,

@@ -3,13 +3,13 @@ import binascii
 import json
 import os
 import re
-import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
 from pydantic_settings import BaseSettings
 
 _PROJECT_DIR = Path(__file__).resolve().parent.parent.parent
+_LOCAL_RUNTIME_DIR = _PROJECT_DIR / ".local" / "runtime"
 
 _ENV = os.getenv("ENV", "dev").strip().lower()
 if _ENV == "prod":
@@ -32,7 +32,7 @@ def _ensure_writable_home():
     home = os.environ.get("HOME", "")
     home_ok = home and os.path.isdir(home) and os.access(home, os.W_OK)
     if not home_ok:
-        fallback = os.path.join(tempfile.gettempdir(), "standard_astro_home")
+        fallback = str(_LOCAL_RUNTIME_DIR / "library-home")
         os.makedirs(fallback, exist_ok=True)
         # Force-set HOME (not setdefault) — HOME may exist but point to /nonexistent
         os.environ["HOME"] = fallback
@@ -93,8 +93,8 @@ class Settings(BaseSettings):
     app_role: str = "" if _ENV == "production" else "api"
     science_execution_backend: str = "celery"
 
-    database_url: str = f"sqlite+aiosqlite:///{_PROJECT_DIR / 'data' / 'astro.db'}"
-    redis_url: str = "redis://localhost:6379/0"
+    database_url: str = f"sqlite+aiosqlite:///{_LOCAL_RUNTIME_DIR / 'astro2.db'}"
+    redis_url: str = "redis://127.0.0.1:6392/0"
     jwt_secret: str = ""
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 4  # 4 hours; WebSocket puts JWT in the URL where proxy logs can capture it — shorter expiry limits the window after theft
@@ -121,7 +121,7 @@ class Settings(BaseSettings):
     local_storage_dir: str = str(
         Path("/app/data/fits")
         if _ENV == "production"
-        else _PROJECT_DIR / "data" / "fits"
+        else _LOCAL_RUNTIME_DIR / "artifacts"
     )
     s3_endpoint_url: str = ""
     s3_bucket: str = ""
@@ -137,7 +137,7 @@ class Settings(BaseSettings):
     # metrics backend instead of assuming the container filesystem is durable.
     gate_events_jsonl_path: str = str(
         Path("/app/data/gate_events.jsonl") if _ENV == "production"
-        else _PROJECT_DIR / "data" / "gate_events.jsonl"
+        else _LOCAL_RUNTIME_DIR / "gate_events.jsonl"
     )
 
     # Pipeline execution mode: "sync" (dev only) or "celery" (default).
@@ -220,6 +220,7 @@ class Settings(BaseSettings):
     signup_mode: str = "invite_only" if _ENV == "production" else "public"
     claim_audit_enabled: bool = False
     research_workspace_enabled: bool = False
+    research_tasks_enabled: bool = False
     arxiv_reader_enabled: bool = False
     union3_reproduction_enabled: bool = False
     evidence_pack_v2_enabled: bool = False
@@ -314,7 +315,7 @@ class Settings(BaseSettings):
     # APP_ROLE=science_worker is selected by its dedicated image/entrypoint.
     science_control_plane_url: str = ""
     science_worker_node_key: str = ""
-    science_worker_cache_dir: str = str(_PROJECT_DIR / "data" / "science-worker")
+    science_worker_cache_dir: str = str(_LOCAL_RUNTIME_DIR / "science-worker")
 
     # HTTPS-worker task envelopes use a dedicated Ed25519 key, never an
     # Evidence Pack or login-token key. The API owns the private seed; science
@@ -347,7 +348,10 @@ class Settings(BaseSettings):
     # intentionally read with os.getenv at call time. Ignore those additional
     # keys when a self-hoster keeps them beside declared Settings fields in a
     # local .env file.
-    model_config = {"env_file": ".env", "extra": "ignore"}
+    model_config = {
+        "env_file": os.getenv("ASTRO_SETTINGS_FILE", str(_PROJECT_DIR / ".env")),
+        "extra": "ignore",
+    }
 
     def __init__(self, **kwargs):
         role_contract_explicit = (

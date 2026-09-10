@@ -65,6 +65,7 @@ const BotPage = lazy(() => import("./pages/Bot/BotPage"));
 const ClaimAuditPage = lazy(() => import("./pages/ClaimAudit/ClaimAuditPage"));
 const PrivacyPage = lazy(() => import("./pages/Privacy/PrivacyPage"));
 const ResearchPage = lazy(() => import("./pages/Research/ResearchPage"));
+const ResearchTasksPage = lazy(() => import("./pages/ResearchTasks/ResearchTasksPage"));
 const ResearchWorkspacePage = lazy(() => import("./pages/Research/ResearchWorkspacePage"));
 const FoundryPage = lazy(() => import("./pages/Foundry/FoundryPage"));
 
@@ -123,6 +124,7 @@ function ResearchNavLinks({ onNavigate }: { onNavigate: () => void }) {
   const { t } = useI18n();
   const [enabled, setEnabled] = useState(false);
   const [foundryEnabled, setFoundryEnabled] = useState(false);
+  const [tasksEnabled, setTasksEnabled] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -131,6 +133,7 @@ function ResearchNavLinks({ onNavigate }: { onNavigate: () => void }) {
         if (!cancelled) {
           setEnabled(config.research_workspace_enabled === true);
           setFoundryEnabled(config.foundry_candidate_catalog_enabled === true);
+          setTasksEnabled(config.research_tasks_enabled === true);
         }
       })
       .catch(() => {
@@ -141,10 +144,11 @@ function ResearchNavLinks({ onNavigate }: { onNavigate: () => void }) {
     };
   }, []);
 
-  if (!enabled) return null;
+  if (!enabled && !tasksEnabled) return null;
   return (
     <>
-      <NavLink to="/research" onClick={onNavigate}>{t("nav.research")}</NavLink>
+      {tasksEnabled && <NavLink to="/tasks" onClick={onNavigate}>{t("nav.tasks")}</NavLink>}
+      {enabled && <NavLink to="/research" onClick={onNavigate}>{t("nav.research")}</NavLink>}
       {foundryEnabled && <NavLink to="/foundry" onClick={onNavigate}>{t("nav.foundry")}</NavLink>}
     </>
   );
@@ -166,8 +170,8 @@ function NavBar() {
       {/* Row 1 — brand + nav (8 items in "all" mode, 4 visible in "cosmology" mode) */}
       <div className="journal-masthead-row">
         <div className="journal-masthead-brand">
-          <NavLink to="/" className="journal-masthead-title" aria-label="Standard Astro home">
-            Standard · Astro
+          <NavLink to="/" className="journal-masthead-title" aria-label="Standard Astro 2.0 home">
+            Standard · Astro <span style={{ fontSize: ".52em", verticalAlign: "super", letterSpacing: ".04em" }}>2.0</span>
           </NavLink>
           <div className="journal-masthead-sub">{t("brand.sub")}</div>
         </div>
@@ -202,7 +206,7 @@ function NavBar() {
 
       {/* Row 2 — issue meta + language chips + theme + user controls */}
       <div className="journal-issue-meta">
-        <span className="journal-issue-line">{t("issue.line1")}</span>
+        <span className="journal-issue-line">Standard Astro 2.0 · Alpha 1</span>
         <div className="journal-issue-right">
           <LangSwitch />
           <button
@@ -373,14 +377,14 @@ function JournalFooter() {
     <footer className="journal-footer">
       <div className="journal-footer-row">
         <div>
-          <div className="journal-footer-title">Standard · Astro</div>
+          <div className="journal-footer-title">Standard · Astro 2.0</div>
           <div className="journal-footer-sub">{t("footer.sub")}</div>
         </div>
         <div className="journal-footer-cols">
           <div>
             <strong>{t("footer.col.platform")}</strong>
             <NavLink to="/help">{t("footer.link.docs")}</NavLink>
-            <a href="https://github.com/MikhailXiaomaikou/Standard-Astro" target="_blank" rel="noreferrer">GitHub</a>
+            <a href="https://github.com/MikhailXiaomaikou/Standard-Astro" target="_blank" rel="noreferrer">Original project source</a>
             <NavLink to="/observations">{t("nav.observations")}</NavLink>
           </div>
           {/* M3 (2026-05-18): "footer.col.science" column removed —
@@ -396,7 +400,7 @@ function JournalFooter() {
         </div>
       </div>
       <div className="journal-footer-base">
-        <span>© 2026 Standard Astro</span>
+        <span>© 2026 Standard Astro 2.0</span>
         <span>Planck18 · Gaia DR3 · PARSEC 3.9</span>
       </div>
     </footer>
@@ -431,6 +435,8 @@ function App() {
                 <Route path="/papers" element={<PapersPage />} />
                 <Route path="/papers/public/:token" element={<PapersPage />} />
                 <Route path="/research" element={<ResearchPage />} />
+                <Route path="/tasks" element={<ResearchTasksPage />} />
+                <Route path="/tasks/:taskId" element={<ResearchTasksPage />} />
                 <Route path="/research/workspaces/:workspaceId" element={<ResearchWorkspacePage />} />
                 <Route path="/foundry" element={<FoundryPage />} />
                 <Route path="/settings" element={<Navigate to="/account" replace />} />
