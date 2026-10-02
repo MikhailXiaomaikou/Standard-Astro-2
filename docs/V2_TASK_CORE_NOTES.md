@@ -28,6 +28,15 @@ the bounded inline workflows.
    numerical execution; unmatched, failed, or blocked runs remain visible.
 3. `union3_registered`: the original registered Audit, Worker, independent
    verification and review/pack stages, with actual record and attempt links.
+4. `galaxy_absmag_sfr` (2026-10-02, undergraduate semester adapter): four
+   persisted steps over an owner-uploaded catalog CSV: `analyze_galaxy_absmag_sfr`,
+   `build_evidence_graph`, `verify_research_facts`, `export_research_report`.
+   The analysis tool is dispatched only by the coordinator and is absent from
+   every prompt manifest. Inputs are strict (upload path, column profile,
+   bounded redshift cuts, sSFR split, bootstrap count, seed, row cap, source
+   note); the result is always exploratory with `publication_ready=false`
+   and explicit gate reasons (user-declared provenance, no K-correction,
+   magnitude-limited sample). See `plan/galaxy-absmag-sfr-semester-adapter.md`.
 
 The coordinator does not support arbitrary tools, code, datasets, priors, or
 client-authored evidence. New DESI plans execute the original research matrix

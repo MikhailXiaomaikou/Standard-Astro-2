@@ -23,11 +23,37 @@ class AnchorInputs(StrictModel):
         return self
 
 
+class GalaxyAbsmagSfrInputs(StrictModel):
+    """Undergraduate semester workflow: M_r versus SFR on an uploaded galaxy catalog.
+
+    ``user_file`` is an owner-scoped general upload; the task layer never reads
+    it directly, the analysis tool resolves ownership through the shared
+    storage authorization. Every other field is a bounded analysis choice that
+    is recorded verbatim in the plan and the result.
+    """
+
+    user_file: str = Field(min_length=12, max_length=512, pattern=r"^uploads/[^\s]+\.csv$")
+    catalog_profile: Literal["sdss_mpajhu_csv", "generic_absmag_csv"] = "sdss_mpajhu_csv"
+    redshift_min: float = Field(default=0.02, ge=0.0, le=0.3)
+    redshift_max: float = Field(default=0.05, gt=0.0, le=0.3)
+    ssfr_split_log10: float = Field(default=-11.0, ge=-13.0, le=-9.0)
+    n_bootstrap: Literal[200, 500, 1000, 2000, 5000] = 1000
+    random_seed: int = Field(default=20260503, ge=0, le=4294967295)
+    max_rows: Literal[2000, 5000, 20000, 50000] = 20000
+    source_note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def ordered_redshift_cuts(self):
+        if self.redshift_max <= self.redshift_min:
+            raise ValueError("redshift_max must be larger than redshift_min")
+        return self
+
+
 class TaskCreate(StrictModel):
     title: str = Field(min_length=1, max_length=180)
     goal: str = Field(min_length=1, max_length=4000)
-    workflow: Literal["h0_anchor_comparison", "desi_dr2_bao_lcdm", "union3_registered"] = "h0_anchor_comparison"
-    inputs: "AnchorInputs | BaoInputs | Union3Inputs" = Field(default_factory=AnchorInputs)
+    workflow: Literal["h0_anchor_comparison", "desi_dr2_bao_lcdm", "union3_registered", "galaxy_absmag_sfr"] = "h0_anchor_comparison"
+    inputs: "AnchorInputs | BaoInputs | Union3Inputs | GalaxyAbsmagSfrInputs" = Field(default_factory=AnchorInputs)
     workspace_id: UUID | None = None
     chat_session_id: UUID | None = None
     idempotency_key: str = Field(min_length=8, max_length=128)
@@ -40,6 +66,8 @@ class TaskCreate(StrictModel):
             raise ValueError("DESI workflow requires its own dataset and model inputs")
         if self.workflow == "h0_anchor_comparison" and not isinstance(self.inputs, AnchorInputs):
             raise ValueError("Anchor comparison requires cosmology preset inputs")
+        if self.workflow == "galaxy_absmag_sfr" and not isinstance(self.inputs, GalaxyAbsmagSfrInputs):
+            raise ValueError("The galaxy absolute magnitude vs SFR workflow requires an uploaded catalog and its analysis choices")
         return self
 
 
@@ -61,7 +89,7 @@ class VersionCommand(StrictModel):
 
 
 class PlanCreate(VersionCommand):
-    inputs: AnchorInputs | BaoInputs | Union3Inputs
+    inputs: AnchorInputs | BaoInputs | Union3Inputs | GalaxyAbsmagSfrInputs
 
 
 class PlanView(BaseModel):

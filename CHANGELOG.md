@@ -8,6 +8,25 @@ need entries unless they change user-visible behavior or research validity.
 
 ## Unreleased
 
+### Galaxy absolute magnitude vs SFR task workflow (2026-10-02)
+
+- Added the `galaxy_absmag_sfr` research-task workflow for an undergraduate
+  semester project: a student uploads a galaxy catalog CSV (SDSS SkyServer
+  MPA-JHU columns or a table with absolute magnitudes), and a fixed four-step
+  plan runs the new task-dispatched tool `analyze_galaxy_absmag_sfr`
+  (Planck 2018 distance modulus without K-correction, Pearson/Spearman/Kendall,
+  bootstrap OLS and Theil-Sen slopes, binned medians, sSFR split) followed by
+  the existing evidence graph, fact check and report export.
+- The tool is owner-scoped through the shared upload authorization, records
+  the file SHA-256 and the user's source note, is always
+  `publication_ready=false` with explicit gate reasons, and is hidden from the
+  chat model (no prompt module or manifest change; visible tool count for the
+  cosmology focus unchanged).
+- Task UI: workflow option, catalog upload picker, result view and bilingual
+  copy. Guide: `docs/research/GALAXY_ABSMAG_SFR_SEMESTER_GUIDE.zh-CN.md`;
+  roadmap entry: `plan/galaxy-absmag-sfr-semester-adapter.md`.
+
+
 ### Lightweight verification v0.2 hardening (2026-08-03 → 2026-08-07)
 
 - Added a dark-launched deterministic source-check path for bounded scalar

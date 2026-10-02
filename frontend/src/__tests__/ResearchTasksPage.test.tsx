@@ -6,10 +6,10 @@ import ResearchTasksPage from "../pages/ResearchTasks/ResearchTasksPage";
 import TaskResultView from "../pages/ResearchTasks/TaskResultView";
 
 const mock = vi.hoisted(() => ({ user: { id: "owner-1" } as { id: string } | null, enabled: true, translate: (key: string) => key,
-  list: vi.fn(), get: vi.fn(), events: vi.fn(), result: vi.fn(), create: vi.fn(), command: vi.fn(), plan: vi.fn() }));
+  list: vi.fn(), get: vi.fn(), events: vi.fn(), result: vi.fn(), create: vi.fn(), command: vi.fn(), plan: vi.fn(), upload: vi.fn() }));
 vi.mock("../context/AuthContext", () => ({ useAuth: () => ({ user: mock.user, loading: false }) }));
 vi.mock("../i18n", () => ({ useI18n: () => ({ t: mock.translate }) }));
-vi.mock("../api/client", () => ({ getRuntimeConfig: async () => ({ research_tasks_enabled: mock.enabled }) }));
+vi.mock("../api/client", () => ({ getRuntimeConfig: async () => ({ research_tasks_enabled: mock.enabled }), uploadGeneralFile: mock.upload }));
 vi.mock("../api/researchTasks", () => ({ listTasks: mock.list, getTask: mock.get, getTaskEvents: mock.events,
   getTaskResult: mock.result, createTask: mock.create, taskCommand: mock.command, updateTaskPlan: mock.plan,
   taskError: (_error: unknown, fallback: string) => fallback }));
@@ -269,5 +269,70 @@ describe("persistent research workbench", () => {
     expect(screen.getByText("tasks.channel.withheld")).toBeInTheDocument();
     expect(screen.queryByText(/UNRELEASED MATRIX CELL|71.234/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "tasks.download" })).not.toBeInTheDocument();
+  });
+});
+
+describe("galaxy absolute magnitude vs SFR workflow", () => {
+  async function openGalaxyComposer() {
+    render(app("/tasks"));
+    fireEvent.change(await screen.findByLabelText("tasks.name"), { target: { value: "M_r vs SFR semester study" } });
+    fireEvent.change(screen.getByLabelText("tasks.goal"), { target: { value: "How does r-band luminosity relate to star formation?" } });
+    fireEvent.change(screen.getByLabelText("tasks.workflow"), { target: { value: "galaxy_absmag_sfr" } });
+    expect(screen.getByText("tasks.galaxy_scope")).toBeInTheDocument();
+    return screen.getByRole("button", { name: "tasks.create" });
+  }
+  it("uploads a catalog, fills the owned path and saves the fixed plan", async () => {
+    mock.upload.mockResolvedValue({ id: "f1", filename: "galaxies.csv", path: "uploads/owner-1/abc_galaxies.csv", size_bytes: 42 });
+    const create = await openGalaxyComposer();
+    expect(create).toBeDisabled();
+    const file = new File(["z,modelMag_r,sfr_tot_p50\n0.03,17.0,0.1\n"], "galaxies.csv", { type: "text/csv" });
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.upload"), { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByLabelText("tasks.galaxy.user_file")).toHaveValue("uploads/owner-1/abc_galaxies.csv"));
+    expect(mock.upload).toHaveBeenCalledWith(file);
+    expect(screen.getByRole("status")).toHaveTextContent("galaxies.csv");
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.redshift_max"), { target: { value: "0.08" } });
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.source_note"), { target: { value: "SDSS DR17 SkyServer export" } });
+    expect(create).toBeEnabled();
+    fireEvent.click(create);
+    await waitFor(() => expect(mock.create).toHaveBeenCalledTimes(1));
+    expect(mock.create.mock.calls[0][0]).toMatchObject({ workflow: "galaxy_absmag_sfr", inputs: {
+      user_file: "uploads/owner-1/abc_galaxies.csv", catalog_profile: "sdss_mpajhu_csv", redshift_min: 0.02, redshift_max: 0.08,
+      ssfr_split_log10: -11, n_bootstrap: 1000, max_rows: 20000, random_seed: 20260503, source_note: "SDSS DR17 SkyServer export" } });
+  });
+  it("keeps the plan unsaved after a failed upload or reversed redshift cuts", async () => {
+    mock.upload.mockRejectedValueOnce(new Error("413"));
+    const create = await openGalaxyComposer();
+    const file = new File(["z\n0.03\n"], "too-big.csv", { type: "text/csv" });
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.upload"), { target: { files: [file] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("tasks.galaxy.upload_failed");
+    expect(screen.getByLabelText("tasks.galaxy.user_file")).toHaveValue("");
+    expect(create).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.user_file"), { target: { value: "uploads/owner-1/manual.csv" } });
+    expect(create).toBeEnabled();
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.redshift_min"), { target: { value: "0.1" } });
+    expect(create).toBeDisabled();
+    fireEvent.click(create);
+    expect(mock.create).not.toHaveBeenCalled();
+  });
+  it("renders the exploratory relation, its subsets and its limits", () => {
+    const relation = {
+      relations: { absmag_vs_log_sfr: { correlation: { n: 150, spearman_rho: -0.82, spearman_p: 0, pearson_r: -0.8, pearson_p: 0 },
+        linear_fit: { ols_slope: -0.41, ols_slope_ci_16_84: [-0.44, -0.38] },
+        binned: { bins: [{ absmag_low: -22, absmag_high: -21, n: 40, median: 0.5, p16: 0.3, p84: 0.7 }] } } },
+      sample: { n: 150 }, catalog: { user_file: "uploads/owner-1/x.csv", sha256: "abc", n_rows_in_file: 152, n_after_cuts: 150 },
+      subsets: { star_forming: { n: 100, correlation: { spearman_rho: -0.9 }, linear_fit: { ols_slope: -0.45 } } },
+      limitations: ["No K-correction was applied to the derived absolute magnitudes."],
+      publication_gate: { reasons: ["no_k_correction_applied"] },
+    };
+    render(<TaskResultView result={{ task_id: "task-a", plan_version: 1, job_id: "task-1", read_only: true, new_turn_claim_trust: false, publication_ready: false,
+      scientific_status: "exploratory", text_release: "released", result: {},
+      step_results: [{ step_id: "s1", key: "analyze_relation", tool_name: "analyze_galaxy_absmag_sfr", job_id: "task-1", result: relation }] }} />);
+    expect(screen.getByRole("region", { name: "tasks.galaxy.result_title" })).toBeInTheDocument();
+    expect(screen.getByText("-0.82")).toBeInTheDocument();
+    expect(screen.getByText("-0.41")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "tasks.galaxy.bins_title" })).toHaveTextContent("40");
+    expect(screen.getByRole("table", { name: "tasks.galaxy.subsets_title" })).toHaveTextContent("star_forming");
+    expect(screen.getByText("No K-correction was applied to the derived absolute magnitudes.")).toBeInTheDocument();
+    expect(screen.getAllByText(/no_k_correction_applied/).length).toBeGreaterThan(0);
   });
 });

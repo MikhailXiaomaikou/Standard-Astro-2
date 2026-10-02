@@ -26,8 +26,9 @@ The cosmology examples come first because that is the platform's focus, and they
 
 *(Example verification status, as of 2026-08-07: every tool named above was checked to be registered and visible under cosmology focus via `build_allowed_tools("cosmology")`. The exact prompts still need to be re-run end-to-end after the latest source-matching hardening; actual routing also depends on the model provider you configure.)*
 
-The AI has access to a global tool catalog of **81 tools** (live import,
-2026-08-07) covering search, literature, statistics, observational-cosmology
+The AI has access to a global tool catalog of **82 tools** (live import,
+2026-10-02; one of them, `analyze_galaxy_absmag_sfr`, is task-layer only and
+not visible to the chat model) covering search, literature, statistics, observational-cosmology
 likelihoods, and scalar verification. The active research module
 (`ASTRO_RESEARCH_FOCUS`, which fails closed to `cosmology`) has **61 tools** in
 its manifest allowlist. Because v0.2 is off by default, the wire-visible surface
