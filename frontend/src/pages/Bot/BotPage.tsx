@@ -2,14 +2,18 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 
 import {
   chatWithAutomationBot,
+  getAutomationBotProviders,
   getAutomationResearchReport,
   getAutomationResearchStatus,
   triggerAutomationResearch,
   type AutomationBotMessage,
+  type AutomationBotProvider,
+  type AutomationBotProviderId,
   type AutomationResearchReport,
   type AutomationResearchStatus,
 } from "../../api/client";
 import MarkdownText from "../../components/chat/MarkdownText";
+import { useAuth } from "../../context/AuthContext";
 import { useI18n } from "../../i18n";
 import { BOT_CONSOLE_ENABLED } from "../../routes";
 import "./BotPage.css";
@@ -18,6 +22,36 @@ type MobileTab = "chat" | "status" | "report";
 
 interface DisplayBotMessage extends AutomationBotMessage {
   id: string;
+  model?: string;
+}
+
+interface BotConversation {
+  messages: DisplayBotMessage[];
+  input: string;
+  error: string | null;
+  failedMessage: string | null;
+  model: string;
+}
+
+const PROVIDER_NAMES = { codex: "Codex", claude: "Claude Code" } as const;
+const PROVIDER_PREFERENCE_KEY = "astro_bot_provider";
+
+function savedProvider(): AutomationBotProviderId {
+  try {
+    return localStorage.getItem(PROVIDER_PREFERENCE_KEY) === "claude" ? "claude" : "codex";
+  } catch {
+    return "codex";
+  }
+}
+
+function emptyConversation(): BotConversation {
+  return { messages: [], input: "", error: null, failedMessage: null, model: "" };
+}
+
+function displayModel(model: string, translate: (key: string) => string): string {
+  return ["codex-config-default", "claude-config-default"].includes(model)
+    ? translate("bot.provider.default_model")
+    : safeDisplayText(model);
 }
 
 const MAX_CHAT_MESSAGES = 16;
@@ -45,6 +79,14 @@ function researchUnavailableMessage(code: unknown, translate: (key: string) => s
   return null;
 }
 
+function cliUnavailableMessage(code: unknown, provider: string, translate: (key: string) => string): string | null {
+  if (code === "cli_disabled" || code === "cli_not_installed"
+    || code === "cli_not_authenticated" || code === "cli_probe_failed" || code === "cli_request_failed") {
+    return translate(`bot.error.${code}`).replace("{provider}", provider);
+  }
+  return null;
+}
+
 function errorMessage(error: unknown, fallback: string, translate: (key: string) => string): string {
   const candidate = error as {
     response?: { status?: number; data?: { detail?: unknown } };
@@ -53,7 +95,11 @@ function errorMessage(error: unknown, fallback: string, translate: (key: string)
   if (candidate?.response?.status === 401) return translate("bot.error.authentication_required");
   const detail = candidate?.response?.data?.detail;
   if (detail && typeof detail === "object" && !Array.isArray(detail)) {
-    const availability = researchUnavailableMessage((detail as { code?: unknown }).code, translate);
+    const diagnostic = detail as { code?: unknown; provider?: unknown };
+    const provider = diagnostic.provider === "codex" || diagnostic.provider === "claude"
+      ? PROVIDER_NAMES[diagnostic.provider] : translate("bot.provider.unknown");
+    const availability = researchUnavailableMessage(diagnostic.code, translate)
+      || cliUnavailableMessage(diagnostic.code, provider, translate);
     if (availability) return availability;
   }
   if (typeof detail === "string" && detail.trim()) return safeDisplayText(detail.trim());
@@ -133,12 +179,15 @@ function formatTimestamp(value: string, language: string): string {
 function BotConsole() {
   const { lang, t } = useI18n();
   const [mobileTab, setMobileTab] = useState<MobileTab>("chat");
-  const [messages, setMessages] = useState<DisplayBotMessage[]>([]);
-  const [input, setInput] = useState("");
+  const [selectedProvider, setSelectedProvider] = useState<AutomationBotProviderId>(savedProvider);
+  const [conversations, setConversations] = useState<Record<AutomationBotProviderId, BotConversation>>(() => ({
+    codex: emptyConversation(), claude: emptyConversation(),
+  }));
+  const [providers, setProviders] = useState<AutomationBotProvider[]>([]);
+  const [providersLoading, setProvidersLoading] = useState(true);
+  const [providersError, setProvidersError] = useState<string | null>(null);
+  const [providerSignInRequired, setProviderSignInRequired] = useState(false);
   const [sending, setSending] = useState(false);
-  const [chatError, setChatError] = useState<string | null>(null);
-  const [failedMessage, setFailedMessage] = useState<string | null>(null);
-  const [model, setModel] = useState("");
   const [status, setStatus] = useState<AutomationResearchStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -150,6 +199,44 @@ function BotConsole() {
   const [triggerNotice, setTriggerNotice] = useState<{ text: string; error: boolean } | null>(null);
   const messageId = useRef(0);
   const messagesRef = useRef<HTMLDivElement>(null);
+  const { messages, input, error: chatError, failedMessage, model: replyModel } = conversations[selectedProvider];
+  const provider = providers.find((item) => item.id === selectedProvider);
+  const model = displayModel(replyModel || provider?.model || "", t);
+  const providerReason = provider && !provider.available
+    ? cliUnavailableMessage(provider.unavailable_reason, PROVIDER_NAMES[selectedProvider], t) || t("bot.error.providers")
+    : null;
+  const chatReady = Boolean(provider?.available) && !providersLoading && !providersError;
+
+  const updateConversation = (id: AutomationBotProviderId, change: Partial<BotConversation>) => {
+    setConversations((current) => ({ ...current, [id]: { ...current[id], ...change } }));
+  };
+
+  const refreshProviders = useCallback(async () => {
+    setProvidersLoading(true);
+    try {
+      const result = await getAutomationBotProviders();
+      setProviders(result.providers);
+      setProvidersError(null);
+      setProviderSignInRequired(false);
+    } catch (error) {
+      setProvidersError(errorMessage(error, t("bot.error.providers"), t));
+      setProviderSignInRequired((error as { response?: { status?: number } })?.response?.status === 401);
+    } finally {
+      setProvidersLoading(false);
+    }
+  }, [t]);
+
+  useEffect(() => { void refreshProviders(); }, [refreshProviders]);
+
+  const changeProvider = (value: string) => {
+    if (sending || (value !== "codex" && value !== "claude")) return;
+    setSelectedProvider(value);
+    try {
+      localStorage.setItem(PROVIDER_PREFERENCE_KEY, value);
+    } catch {
+      // The selection remains usable when browser storage is unavailable.
+    }
+  };
 
   const nextMessageId = useCallback((role: AutomationBotMessage["role"]) => {
     messageId.current += 1;
@@ -161,7 +248,6 @@ function BotConsole() {
     try {
       const nextStatus = await getAutomationResearchStatus();
       setStatus(nextStatus);
-      setModel(nextStatus.model);
       setStatusError(null);
       setSignInRequired(false);
     } catch (error) {
@@ -208,23 +294,31 @@ function BotConsole() {
     nextMessages: DisplayBotMessage[],
     retryText: string,
   ) => {
+    const requestedProvider = selectedProvider;
     setSending(true);
-    setChatError(null);
-    setFailedMessage(null);
+    updateConversation(requestedProvider, { error: null, failedMessage: null });
     try {
-      const response = await chatWithAutomationBot(requestMessages(nextMessages));
-      setModel(response.model);
-      setMessages((current) => [
-        ...current,
-        {
+      const response = await chatWithAutomationBot(requestMessages(nextMessages), requestedProvider);
+      updateConversation(requestedProvider, { model: response.model, messages: [
+        ...nextMessages, {
           id: nextMessageId("assistant"),
           role: "assistant",
           content: safeDisplayText(response.reply),
+          model: response.model,
         },
-      ]);
+      ] });
     } catch (error) {
-      setChatError(errorMessage(error, t("bot.error.chat"), t));
-      setFailedMessage(retryText);
+      updateConversation(requestedProvider, { error: errorMessage(error, t("bot.error.chat"), t), failedMessage: retryText });
+      const response = (error as { response?: { status?: number; data?: { detail?: { code?: unknown } } } })?.response;
+      const code = response?.data?.detail?.code;
+      if (code === "cli_disabled" || code === "cli_not_installed" || code === "cli_not_authenticated" || code === "cli_probe_failed") {
+        setProviders((current) => current.map((item) => item.id === requestedProvider
+          ? { ...item, available: false, unavailable_reason: code } : item));
+      }
+      if (response?.status === 401) {
+        setProvidersError(t("bot.error.authentication_required"));
+        setProviderSignInRequired(true);
+      }
     } finally {
       setSending(false);
     }
@@ -233,13 +327,12 @@ function BotConsole() {
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const text = input.trim();
-    if (!text || sending) return;
+    if (!text || sending || !chatReady) return;
     const nextMessages = [
       ...messages,
       { id: nextMessageId("user"), role: "user" as const, content: text },
     ];
-    setMessages(nextMessages);
-    setInput("");
+    updateConversation(selectedProvider, { messages: nextMessages, input: "" });
     void completeChatRequest(nextMessages, text);
   };
 
@@ -251,7 +344,7 @@ function BotConsole() {
   };
 
   const handleRetryMessage = () => {
-    if (!failedMessage || sending) return;
+    if (!failedMessage || sending || !chatReady) return;
     void completeChatRequest(messages, failedMessage);
   };
 
@@ -303,7 +396,6 @@ function BotConsole() {
             <span className={`j-tag ${connected ? "verified" : "warn"}`}>
               {connectionLabel}
             </span>
-            {model && <span className="j-tag">{model}</span>}
             {status && !statusError && (
               <span className={`j-tag ${statusTone(status.status)}`}>
                 {translatedStatusLabel(status, t)}
@@ -364,6 +456,27 @@ function BotConsole() {
           </div>
           <p className="abstract">{t("bot.chat.unverified_notice")}</p>
 
+          <div className="bot-provider-controls">
+            <div className="bot-provider-picker">
+              <label htmlFor="bot-provider">{t("bot.provider.label")}</label>
+              <select id="bot-provider" value={selectedProvider} onChange={(event) => changeProvider(event.target.value)} disabled={sending}>
+                <option value="codex">Codex</option>
+                <option value="claude">Claude Code</option>
+              </select>
+            </div>
+            <button type="button" className="btn-journal-ghost small" onClick={() => { void refreshProviders(); }} disabled={sending || providersLoading}>
+              {t("bot.provider.refresh")}
+            </button>
+          </div>
+          <div className="bot-provider-status" aria-live="polite">
+            {providersLoading && <p role="status">{t("bot.provider.loading")}</p>}
+            {!providersLoading && (providersError || providerReason || !provider) && (
+              <p className="error-banner" role="alert">{providersError || providerReason || t("bot.error.providers")}</p>
+            )}
+            {chatReady && <span className="j-tag verified">{t("bot.provider.ready")}</span>}
+            {providerSignInRequired && <a className="btn-journal-ghost small" href="/auth">{t("bot.sign_in")}</a>}
+          </div>
+
           <div
             ref={messagesRef}
             className="bot-messages"
@@ -381,7 +494,7 @@ function BotConsole() {
             {messages.map((message) => (
               <article key={message.id} className={`bot-message ${message.role}`}>
                 <div className="bot-message-meta">
-                  {message.role === "user" ? t("bot.chat.you") : (model || t("bot.chat.assistant"))}
+                  {message.role === "user" ? t("bot.chat.you") : `${PROVIDER_NAMES[selectedProvider]} · ${displayModel(message.model || "", t) || t("bot.provider.default_model")}`}
                 </div>
                 <div className="bot-message-content">
                   {message.role === "assistant"
@@ -392,7 +505,7 @@ function BotConsole() {
             ))}
             {sending && (
               <div className="bot-message assistant bot-message-pending" role="status">
-                <div className="bot-message-meta">{model || t("bot.chat.assistant")}</div>
+                <div className="bot-message-meta">{PROVIDER_NAMES[selectedProvider]}</div>
                 <div>{t("bot.chat.thinking")}</div>
               </div>
             )}
@@ -406,7 +519,7 @@ function BotConsole() {
                   type="button"
                   className="btn-journal-ghost small"
                   onClick={handleRetryMessage}
-                  disabled={sending}
+                  disabled={sending || !chatReady}
                 >
                   {t("bot.chat.retry")}
                 </button>
@@ -419,17 +532,17 @@ function BotConsole() {
             <textarea
               id="bot-message-input"
               value={input}
-              onChange={(event) => setInput(event.target.value)}
+              onChange={(event) => updateConversation(selectedProvider, { input: event.target.value })}
               onKeyDown={handleInputKeyDown}
               placeholder={t("bot.chat.placeholder")}
               rows={2}
               maxLength={MAX_INPUT_CHARACTERS}
-              disabled={sending}
+              disabled={sending || !chatReady}
             />
             <button
               type="submit"
               className="btn-journal-primary small"
-              disabled={sending || !input.trim()}
+              disabled={sending || !chatReady || !input.trim()}
             >
               {sending ? t("bot.chat.sending") : t("bot.chat.send")}
             </button>
@@ -470,7 +583,7 @@ function BotConsole() {
                   <div className="tl-row">
                     <span className="tl-dot ok" />
                     <span>{t("bot.status.model")}</span>
-                    <em>{model || t("bot.status.none")}</em>
+                    <em>{displayModel(status.model, t) || t("bot.status.none")}</em>
                   </div>
                   <div className="tl-row">
                     <span className={`tl-dot ${running ? "run" : "ok"}`} />
@@ -538,7 +651,8 @@ function BotConsole() {
 
 export default function BotPage() {
   const { t } = useI18n();
-  if (BOT_CONSOLE_ENABLED) return <BotConsole />;
+  const { user, loading } = useAuth();
+  if (BOT_CONSOLE_ENABLED && !loading && user) return <BotConsole key={user.id} />;
 
   return (
     <div className="journal-page bot-page">
@@ -549,9 +663,16 @@ export default function BotPage() {
           <p className="page-sub">{t("bot.subtitle")}</p>
         </div>
       </header>
-      <div className="abstract bot-disabled-notice" role="status">
-        <strong>{t("bot.disabled_title")}</strong>{" "}{t("bot.disabled_body")}
-      </div>
+      {BOT_CONSOLE_ENABLED
+        ? <div className="abstract bot-disabled-notice" role={loading ? "status" : "alert"}>
+          {loading ? t("common.loading") : <>
+            <p>{t("bot.error.authentication_required")}</p>
+            <a className="btn-journal-ghost small" href="/auth">{t("bot.sign_in")}</a>
+          </>}
+        </div>
+        : <div className="abstract bot-disabled-notice" role="status">
+          <strong>{t("bot.disabled_title")}</strong>{" "}{t("bot.disabled_body")}
+        </div>}
     </div>
   );
 }

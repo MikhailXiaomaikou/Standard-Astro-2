@@ -88,6 +88,46 @@
   flex-direction: column;
 }
 
+.bot-provider-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 8px;
+}
+
+.bot-provider-picker {
+  display: grid;
+  gap: 6px;
+  min-width: 180px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.bot-provider-picker select {
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  background: var(--paper-2);
+  color: var(--ink);
+  font: inherit;
+}
+
+.bot-provider-picker select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.bot-provider-status {
+  padding: 0 18px 12px;
+  font-size: 13px;
+}
+
+.bot-provider-status p {
+  margin: 0;
+}
+
 .bot-messages {
   flex: 1;
   min-height: 460px;

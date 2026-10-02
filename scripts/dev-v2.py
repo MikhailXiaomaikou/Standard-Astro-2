@@ -70,6 +70,9 @@ SECRET_KEYS = {
     "JWT_SECRET", "FERNET_KEY", "ADMIN_SECRET", "DELETION_TOMBSTONE_KEY",
     "EVIDENCE_SIGNING_KEY",
 }
+CODEX_BUNDLED_PATHS = (
+    Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
+)
 
 
 class IsolationError(RuntimeError):
@@ -164,6 +167,15 @@ def build_environment(redis_available: bool) -> dict[str, str]:
     env.update(FIXED_ENV)
     env.update({key: str(inside_runtime(value)) for key, value in PATH_ENV.items()})
     env.update(local_settings())
+    # Finder launches may not include the desktop app's bundled Codex on PATH.
+    # Resolve installed executables here; never inherit another project's CLI
+    # command override. The explicit project-local enablement flags still apply.
+    for key, command in (("OPENAI_CLI_COMMAND", "codex"), ("CLAUDE_CLI_COMMAND", "claude")):
+        executable = shutil.which(command, path=env.get("PATH", os.defpath))
+        if not executable and command == "codex":
+            executable = next((str(path) for path in CODEX_BUNDLED_PATHS if path.is_file() and os.access(path, os.X_OK)), None)
+        if executable:
+            env[key] = executable
     env["CONNECTOR_CACHE_BACKEND"] = "redis" if redis_available else "sqlite"
     secret_path = inside_runtime(RUNTIME / "secrets.json")
     if secret_path.exists():

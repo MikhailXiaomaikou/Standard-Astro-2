@@ -91,27 +91,34 @@ describe("Linked research Bot API helpers", () => {
     const {
       default: api,
       chatWithAutomationBot,
+      getAutomationBotProviders,
       getAutomationResearchReport,
       getAutomationResearchStatus,
       triggerAutomationResearch,
     } = await import("../api/client");
     const postSpy = vi.spyOn(api, "post")
       .mockResolvedValueOnce({ data: { reply: "answer", model: "gpt-5.6-sol" } })
-      .mockResolvedValueOnce({ data: { submitted: true, status: "pending" } });
+      .mockResolvedValueOnce({ data: { submitted: true, status: "pending" } })
+      .mockResolvedValueOnce({ data: { reply: "answer", model: "claude-config-default", provider: "claude" } });
     const getSpy = vi.spyOn(api, "get")
       .mockResolvedValueOnce({ data: { week_id: "2026-W28", status: "pending" } })
-      .mockResolvedValueOnce({ data: { week_id: "2026-W28", markdown: "report" } });
+      .mockResolvedValueOnce({ data: { week_id: "2026-W28", markdown: "report" } })
+      .mockResolvedValueOnce({ data: { providers: [] } });
     const messages = [{ role: "user" as const, content: "hello" }];
 
     await chatWithAutomationBot(messages);
     await getAutomationResearchStatus();
     await getAutomationResearchReport();
     await triggerAutomationResearch();
+    await getAutomationBotProviders();
+    await chatWithAutomationBot(messages, "claude");
 
-    expect(postSpy).toHaveBeenNthCalledWith(1, "/api/automation/bot/chat", { messages });
+    expect(postSpy).toHaveBeenNthCalledWith(1, "/api/automation/bot/chat", { messages, provider: "codex" });
     expect(getSpy).toHaveBeenNthCalledWith(1, "/api/automation/research/status");
     expect(getSpy).toHaveBeenNthCalledWith(2, "/api/automation/research/report");
     expect(postSpy).toHaveBeenNthCalledWith(2, "/api/automation/research/trigger");
+    expect(getSpy).toHaveBeenNthCalledWith(3, "/api/automation/bot/providers");
+    expect(postSpy).toHaveBeenNthCalledWith(3, "/api/automation/bot/chat", { messages, provider: "claude" });
 
     postSpy.mockRestore();
     getSpy.mockRestore();
@@ -125,9 +132,13 @@ describe("Research availability and backend recovery", () => {
     sessionStorage.clear();
   });
 
-  const availabilityCases = ["status", "report", "trigger"].flatMap((endpoint) => [
+  const availabilityCases = ["research/status", "research/report", "research/trigger"].flatMap((endpoint) => [
     "research_not_configured", "research_runner_unavailable", "research_unavailable",
-  ].map((code) => ({ endpoint, code })));
+  ].map((code) => ({ endpoint, code }))).concat(
+    ["bot/providers", "bot/chat"].flatMap((endpoint) => [
+      "cli_disabled", "cli_not_installed", "cli_not_authenticated", "cli_probe_failed", "cli_request_failed",
+    ].map((code) => ({ endpoint, code }))),
+  );
 
   it.each(availabilityCases)("does not retry or announce backend recovery for $endpoint/$code", async ({ endpoint, code }) => {
     const { default: api } = await import("../api/client");
@@ -139,7 +150,7 @@ describe("Research availability and backend recovery", () => {
       handlers: Array<{ rejected: (error: unknown) => Promise<unknown> }>;
     }).handlers;
     const error = {
-      config: { url: `/api/automation/research/${endpoint}` },
+      config: { url: `/api/automation/${endpoint}` },
       response: { status: 503, data: { detail: { code, message: "Research unavailable" } } },
     };
     const result = handlers[0].rejected(error).then(
@@ -161,6 +172,9 @@ describe("Research availability and backend recovery", () => {
     { status: 504, url: "/api/automation/research/status", detail: { code: "research_unavailable" } },
     { status: 503, url: "/api/other", detail: { code: "research_unavailable" } },
     { status: 503, url: "/api/automation/research/status", detail: { code: "other_error" } },
+    { status: 503, url: "/api/automation/bot/chat", detail: { code: "other_error" } },
+    { status: 503, url: "/api/other", detail: { code: "cli_request_failed" } },
+    { status: 503, url: "/api/automation/research/status", detail: { code: "cli_request_failed" } },
   ])("retains recovery for $status at $url with $detail", async ({ status, url, detail }) => {
     const { default: api } = await import("../api/client");
     vi.useFakeTimers();

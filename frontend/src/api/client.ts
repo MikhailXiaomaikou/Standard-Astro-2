@@ -61,6 +61,10 @@ const RESEARCH_AVAILABILITY_CODES = new Set([
   "research_runner_unavailable",
   "research_unavailable",
 ]);
+const BOT_CLI_ENDPOINTS = new Set(["/api/automation/bot/providers", "/api/automation/bot/chat"]);
+const BOT_CLI_ERROR_CODES = new Set([
+  "cli_disabled", "cli_not_installed", "cli_not_authenticated", "cli_probe_failed", "cli_request_failed",
+]);
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -72,8 +76,10 @@ api.interceptors.response.use(
     // A reachable research endpoint can report a missing local program.
     // Retrying cannot configure it and must not label the whole backend offline.
     if (status === 503
-      && RESEARCH_AVAILABILITY_ENDPOINTS.has(config.url)
-      && RESEARCH_AVAILABILITY_CODES.has(error?.response?.data?.detail?.code)) {
+      && ((RESEARCH_AVAILABILITY_ENDPOINTS.has(config.url)
+        && RESEARCH_AVAILABILITY_CODES.has(error?.response?.data?.detail?.code))
+        || (BOT_CLI_ENDPOINTS.has(config.url)
+          && BOT_CLI_ERROR_CODES.has(error?.response?.data?.detail?.code)))) {
       return Promise.reject(error);
     }
     // Avoid infinite loops — only retry once per original request.
@@ -3595,6 +3601,28 @@ export interface AutomationBotMessage {
 export interface AutomationBotChatResponse {
   reply: string;
   model: string;
+  provider: AutomationBotProviderId;
+}
+
+export type AutomationBotProviderId = "codex" | "claude";
+
+export type AutomationBotUnavailableReason =
+  | "cli_disabled"
+  | "cli_not_installed"
+  | "cli_not_authenticated"
+  | "cli_probe_failed";
+
+export interface AutomationBotProvider {
+  id: AutomationBotProviderId;
+  name: string;
+  model: string;
+  available: boolean;
+  unavailable_reason: AutomationBotUnavailableReason | null;
+}
+
+export async function getAutomationBotProviders(): Promise<{ providers: AutomationBotProvider[] }> {
+  const { data } = await api.get<{ providers: AutomationBotProvider[] }>("/api/automation/bot/providers");
+  return data;
 }
 
 export type AutomationResearchUnavailableReason =
@@ -3638,10 +3666,11 @@ export interface AutomationResearchTriggerResponse {
 
 export async function chatWithAutomationBot(
   messages: AutomationBotMessage[],
+  provider: AutomationBotProviderId = "codex",
 ): Promise<AutomationBotChatResponse> {
   const { data } = await api.post<AutomationBotChatResponse>(
     "/api/automation/bot/chat",
-    { messages },
+    { messages, provider },
   );
   return data;
 }

@@ -77,8 +77,9 @@ async def test_all_console_endpoints_require_authentication(app_client) -> None:
         await app_client.get("/api/automation/research/status"),
         await app_client.get("/api/automation/research/report"),
         await app_client.post("/api/automation/research/trigger"),
+        await app_client.get("/api/automation/bot/providers"),
     ]
-    assert [response.status_code for response in responses] == [401, 401, 401, 401]
+    assert [response.status_code for response in responses] == [401, 401, 401, 401, 401]
 
 
 @pytest.mark.asyncio
@@ -111,7 +112,8 @@ async def test_local_origin_can_reach_console(
 ) -> None:
     _, token = test_user
 
-    async def fake_chat(_messages):
+    async def fake_chat(_messages, provider="codex"):
+        assert provider == "codex"
         return "local answer"
 
     monkeypatch.setattr(console, "chat_with_sol", fake_chat)
@@ -122,7 +124,7 @@ async def test_local_origin_can_reach_console(
     )
 
     assert response.status_code == 200
-    assert response.json() == {"reply": "local answer", "model": TEST_MODEL_ID}
+    assert response.json() == {"reply": "local answer", "model": TEST_MODEL_ID, "provider": "codex"}
 
 
 @pytest.mark.asyncio
@@ -202,6 +204,7 @@ async def test_sol_service_forces_model_and_disables_tools(
 ) -> None:
     captured: dict = {}
     monkeypatch.setenv("OPENAI_CLI_MODEL", "not-the-requested-model")
+    monkeypatch.setattr(console, "_probe_cli", lambda provider: None)
 
     async def fake_complete(self, messages, **kwargs):
         captured["messages"] = messages
@@ -240,6 +243,7 @@ async def test_sol_service_rejects_non_cli_profile_before_backend_call(
 ) -> None:
     monkeypatch.setenv("BOT_CONSOLE_MODEL_PROFILE", "local:default")
     monkeypatch.setenv("LOCAL_MODEL_ENABLED", "1")
+    monkeypatch.setattr(console, "_probe_cli", lambda provider: None)
 
     async def fail_if_called(*_args, **_kwargs):
         raise AssertionError("generic local backend must not be called")
@@ -258,7 +262,7 @@ async def test_sol_failure_response_is_redacted(
     _, token = test_user
     private_detail = "telegram-secret /Users/private/codex"
 
-    async def fail(_messages):
+    async def fail(_messages, provider="codex"):
         raise console.SolUnavailable(private_detail)
 
     monkeypatch.setattr(console, "chat_with_sol", fail)
@@ -902,3 +906,189 @@ async def test_unexpected_research_failure_remains_redacted(
     }
     assert "/Users/" not in response.text
     assert "secret error" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_provider_list_is_available_without_weekly_research_configuration(app_client, test_user, monkeypatch):
+    monkeypatch.delenv("COSMO_SECOND_ORDER_ROOT", raising=False)
+    monkeypatch.setenv("CLAUDE_CLI_ENABLED", "0")
+    monkeypatch.setenv("OPENAI_CLI_ENABLED", "0")
+    response = await app_client.get("/api/automation/bot/providers", headers=_auth_headers(test_user[1]))
+    assert response.status_code == 200
+    providers = response.json()["providers"]
+    assert [item["id"] for item in providers] == ["codex", "claude"]
+    assert all(item["available"] is False and item["unavailable_reason"] == "cli_disabled" for item in providers)
+
+
+@pytest.mark.asyncio
+async def test_arbitrary_bot_provider_is_rejected_before_execution(app_client, test_user, monkeypatch):
+    async def fail(*args, **kwargs):
+        raise AssertionError("unregistered provider must never run")
+    monkeypatch.setattr(console, "chat_with_sol", fail)
+    response = await app_client.post("/api/automation/bot/chat", headers=_auth_headers(test_user[1]), json={
+        "messages": [{"role": "user", "content": "hello"}], "provider": "arbitrary-shell-command",
+    })
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_selected_disabled_claude_does_not_fall_back_to_codex(app_client, test_user, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CLI_ENABLED", "0")
+    async def fail(*args, **kwargs):
+        raise AssertionError("disabled Claude must not call any backend")
+    monkeypatch.setattr(console.LocalBackend, "complete", fail)
+    response = await app_client.post("/api/automation/bot/chat", headers=_auth_headers(test_user[1]), json={
+        "messages": [{"role": "user", "content": "hello"}], "provider": "claude",
+    })
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "cli_disabled"
+    assert response.json()["detail"]["provider"] == "claude"
+
+
+@pytest.mark.parametrize("provider, output, error_output, returncode, reason", [
+    ("codex", "", "Logged in using ChatGPT\n", 0, None),
+    ("codex", "Logged in using ChatGPT\n", "", 0, None),
+    ("codex", "", "Not logged in\n", 1, "cli_not_authenticated"),
+    ("codex", "unknown status", "private /Users/operator/account", 0, "cli_probe_failed"),
+    ("claude", '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"private@example.invalid"}', "", 0, None),
+    ("claude", '{"loggedIn":true,"authMethod":"claude.ai"}', "", 0, None),
+    ("claude", '{"loggedIn":true,"authMethod":"api_key"}', "", 0, "cli_probe_failed"),
+    ("claude", '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock"}', "", 0, "cli_probe_failed"),
+    ("claude", '{"loggedIn":true}', "", 0, "cli_probe_failed"),
+    ("claude", '{"loggedIn":false}', "", 1, "cli_not_authenticated"),
+    ("claude", '{"loggedIn":"yes"}', "", 0, "cli_probe_failed"),
+    ("claude", '[]', "", 0, "cli_probe_failed"),
+    ("claude", 'invalid JSON', "", 0, "cli_probe_failed"),
+    ("claude", '{"loggedIn":true}', "", 1, "cli_probe_failed"),
+])
+def test_cli_readiness_uses_bounded_read_only_probe_and_safe_environment(
+    monkeypatch, provider, output, error_output, returncode, reason,
+):
+    monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "private-anthropic-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "private-openai-key")
+    monkeypatch.setenv("DATABASE_URL", "private-database")
+    monkeypatch.setattr(console.shutil, "which", lambda command, **kwargs: f"/fixture/{command}")
+    calls = []
+
+    def probe(arguments, **kwargs):
+        calls.append(arguments)
+        assert arguments == [f"/fixture/{provider}", "login" if provider == "codex" else "auth", "status"]
+        assert kwargs["stdin"] is subprocess.DEVNULL
+        assert kwargs["shell"] is False and kwargs["timeout"] == 5
+        assert kwargs["env"] == console._cli_child_env()
+        assert not {"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DATABASE_URL"} & kwargs["env"].keys()
+        assert Path(kwargs["cwd"]).is_dir()
+        assert not list(Path(kwargs["cwd"]).iterdir())
+        return subprocess.CompletedProcess(arguments, returncode, stdout=output, stderr=error_output)
+
+    monkeypatch.setattr(console.subprocess, "run", probe)
+    assert console._probe_cli(provider) == reason
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_missing_cli_is_distinct_from_unverifiable_login(monkeypatch, provider):
+    monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
+    monkeypatch.setattr(console.shutil, "which", lambda *args, **kwargs: None)
+    def fail(*args, **kwargs):
+        raise AssertionError("missing executable must not spawn")
+    monkeypatch.setattr(console.subprocess, "run", fail)
+    assert console._probe_cli(provider) == "cli_not_installed"
+
+
+@pytest.mark.parametrize("error, reason", [
+    (subprocess.TimeoutExpired("fixture", 5), "cli_probe_failed"),
+    (PermissionError("private path"), "cli_probe_failed"),
+    (FileNotFoundError("private path"), "cli_not_installed"),
+])
+def test_cli_probe_errors_are_classified_without_private_output(monkeypatch, error, reason):
+    monkeypatch.setattr(console.shutil, "which", lambda *args, **kwargs: "/fixture/codex")
+    def fail(*args, **kwargs):
+        raise error
+    monkeypatch.setattr(console.subprocess, "run", fail)
+    assert console._probe_cli("codex") == reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider, profile_id, model", [
+    ("codex", "local:openai-cli", "codex-config-default"),
+    ("claude", "local:claude-cli", "claude-config-default"),
+])
+async def test_chat_uses_exact_selected_cli_and_reports_its_identity(
+    app_client, test_user, monkeypatch, provider, profile_id, model,
+):
+    monkeypatch.delenv("BOT_CONSOLE_MODEL_ID")
+    monkeypatch.delenv("OPENAI_CLI_MODEL", raising=False)
+    monkeypatch.delenv("CLAUDE_CLI_MODEL", raising=False)
+    probed = []
+    def ready(selected):
+        probed.append(selected)
+        return None
+    monkeypatch.setattr(console, "_probe_cli", ready)
+    captured = []
+    async def complete(self, messages, **kwargs):
+        captured.append(kwargs)
+        return {"content": "local fixture reply", "tool_calls": []}
+    monkeypatch.setattr(console.LocalBackend, "complete", complete)
+    response = await app_client.post("/api/automation/bot/chat", headers=_auth_headers(test_user[1]), json={
+        "messages": [{"role": "user", "content": "hello"}], "provider": provider,
+    })
+    assert response.json() == {"reply": "local fixture reply", "provider": provider, "model": model}
+    assert probed == [provider]
+    assert len(captured) == 1
+    assert captured[0]["model_profile"].id == profile_id
+    assert captured[0]["model_profile"].resolved_model_id == model
+    assert captured[0]["tools"] is None
+    assert captured[0]["system"] == console._BOT_SYSTEM_PROMPT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exception, code", [
+    (console.LocalCliAuthenticationError("private auth detail"), "cli_not_authenticated"),
+    (RuntimeError("private /Users/operator/token"), "cli_request_failed"),
+])
+async def test_selected_cli_request_errors_are_safe_without_fallback(app_client, test_user, monkeypatch, exception, code):
+    monkeypatch.setattr(console, "_probe_cli", lambda provider: None)
+    calls = []
+    async def complete(self, messages, **kwargs):
+        calls.append(kwargs["model_profile"].id)
+        raise exception
+    monkeypatch.setattr(console.LocalBackend, "complete", complete)
+    response = await app_client.post("/api/automation/bot/chat", headers=_auth_headers(test_user[1]), json={
+        "messages": [{"role": "user", "content": "hello"}], "provider": "claude",
+    })
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == code
+    assert response.json()["detail"]["provider"] == "claude"
+    assert "private" not in response.text and "/Users/" not in response.text
+    assert calls == ["local:claude-cli"]
+
+
+@pytest.mark.asyncio
+async def test_provider_metadata_does_not_expose_cli_account_fields(app_client, test_user, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
+    monkeypatch.setattr(console.shutil, "which", lambda command, **kwargs: f"/fixture/{command}")
+    def probe(arguments, **kwargs):
+        output = '{"loggedIn":true,"authMethod":"claude.ai","email":"private@example.invalid","token":"private-token"}' if arguments[1] == "auth" else "Logged in using ChatGPT"
+        return subprocess.CompletedProcess(arguments, 0, stdout=output, stderr="")
+    monkeypatch.setattr(console.subprocess, "run", probe)
+    response = await app_client.get("/api/automation/bot/providers", headers=_auth_headers(test_user[1]))
+    assert response.status_code == 200
+    assert all(item["available"] is True for item in response.json()["providers"])
+    assert "private" not in response.text
+    assert response.json()["providers"][1]["model"] == "claude-config-default"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment, origin, expected", [
+    ("production", "http://127.0.0.1:5173", 404),
+    ("dev", "https://hosted.example", 403),
+])
+async def test_provider_probe_retains_local_only_guard(app_client, test_user, monkeypatch, environment, origin, expected):
+    monkeypatch.setenv("ENV", environment)
+    def fail(provider):
+        raise AssertionError("probe must not run before local authorization")
+    monkeypatch.setattr(console, "_probe_cli", fail)
+    response = await app_client.get("/api/automation/bot/providers", headers=_auth_headers(test_user[1], origin=origin))
+    assert response.status_code == expected

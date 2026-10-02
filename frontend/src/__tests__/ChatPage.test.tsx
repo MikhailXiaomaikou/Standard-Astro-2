@@ -1540,7 +1540,7 @@ describe("ChatPage saved evidence flows", () => {
     expect(await screen.findByText(reply.content)).toBeInTheDocument();
     expect(screen.getByText(/chat.validation.badge_blocked/)).toBeInTheDocument();
     expect(screen.getByText(/chat.validation.truncated/)).toBeInTheDocument();
-    expect(screen.getByText("Recorded tool output")).toBeInTheDocument();
+    expect(await screen.findByText("Recorded tool output")).toBeInTheDocument();
     await waitFor(() => {
       const stored = JSON.parse(localStorage.getItem(historyKey) || "[]");
       expect(stored.at(-1)).toMatchObject(reply);

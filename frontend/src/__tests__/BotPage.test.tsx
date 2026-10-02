@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import BotPage from "../pages/Bot/BotPage";
 
 const api = vi.hoisted(() => ({
   chatWithAutomationBot: vi.fn(),
+  getAutomationBotProviders: vi.fn(),
   getAutomationResearchStatus: vi.fn(),
   getAutomationResearchReport: vi.fn(),
   triggerAutomationResearch: vi.fn(),
@@ -12,7 +13,15 @@ const api = vi.hoisted(() => ({
 
 vi.mock("../api/client", () => api);
 
+const auth = vi.hoisted(() => ({
+  user: { id: "operator-a" } as { id: string } | null,
+  loading: false,
+}));
+
+vi.mock("../context/AuthContext", () => ({ useAuth: () => auth }));
+
 const labels: Record<string, string> = {
+  "common.loading": "Loading…",
   "bot.eyebrow": "Local automation",
   "bot.title": "Linked Research Bot",
   "bot.subtitle": "Local linked research console",
@@ -43,6 +52,18 @@ const labels: Record<string, string> = {
   "bot.chat.sending": "Sending…",
   "bot.chat.send": "Send",
   "bot.chat.hint": "Enter to send",
+  "bot.provider.label": "Conversation provider",
+  "bot.provider.refresh": "Refresh model connection",
+  "bot.provider.loading": "Checking local CLI connections…",
+  "bot.provider.ready": "Ready to chat",
+  "bot.provider.default_model": "CLI default model",
+  "bot.provider.unknown": "Selected CLI",
+  "bot.error.providers": "Could not check local CLI connections. Refresh to try again.",
+  "bot.error.cli_disabled": "Enable {provider} in local app settings, then refresh.",
+  "bot.error.cli_not_installed": "Install {provider} on this computer, then refresh.",
+  "bot.error.cli_not_authenticated": "Open {provider} on this computer and sign in, then refresh.",
+  "bot.error.cli_probe_failed": "Could not check {provider}. Check its local installation and refresh.",
+  "bot.error.cli_request_failed": "{provider} could not complete the request. Your message was kept; retry when ready.",
   "bot.status.title": "Bot & research status",
   "bot.status.loading": "Loading status",
   "bot.status.bot": "Local Bot bridge",
@@ -114,14 +135,26 @@ const REPORT = {
   updated_at: "2026-07-11T10:30:00+08:00",
 };
 
+const PROVIDERS = {
+  providers: [
+    { id: "codex", name: "Codex", model: "codex-config-default", available: true, unavailable_reason: null },
+    { id: "claude", name: "Claude Code", model: "claude-config-default", available: true, unavailable_reason: null },
+  ],
+};
+
 describe("BotPage", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    auth.user = { id: "operator-a" };
+    auth.loading = false;
+    localStorage.removeItem("astro_bot_provider");
+    api.getAutomationBotProviders.mockResolvedValue(PROVIDERS);
     api.getAutomationResearchStatus.mockResolvedValue(STATUS);
     api.getAutomationResearchReport.mockResolvedValue(REPORT);
     api.chatWithAutomationBot.mockResolvedValue({
       reply: "SOL answer",
       model: "gpt-5.6-sol",
+      provider: "codex",
     });
     api.triggerAutomationResearch.mockResolvedValue({
       week_id: "2026-W28",
@@ -129,6 +162,214 @@ describe("BotPage", () => {
       status: "pending",
       message: "Research submitted.",
     });
+  });
+
+  it("waits for app authentication before loading private Bot state", async () => {
+    auth.loading = true;
+    auth.user = null;
+    const { rerender } = render(<BotPage />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading…");
+    expect(api.getAutomationBotProviders).not.toHaveBeenCalled();
+    expect(api.getAutomationResearchStatus).not.toHaveBeenCalled();
+    expect(api.getAutomationResearchReport).not.toHaveBeenCalled();
+
+    auth.loading = false;
+    rerender(<BotPage />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign in to use the research Bot.");
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth");
+    expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
+    expect(api.getAutomationBotProviders).not.toHaveBeenCalled();
+  });
+
+  it("clears visible conversations and weekly state immediately after logout", async () => {
+    const { rerender } = render(<BotPage />);
+    expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Message for SOL"), { target: { value: "Private account question" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("SOL answer")).toBeInTheDocument();
+    expect(screen.getByText("Weekly result")).toBeInTheDocument();
+
+    auth.user = null;
+    rerender(<BotPage />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign in to use the research Bot.");
+    expect(screen.queryByText("Ready to chat")).not.toBeInTheDocument();
+    expect(screen.queryByText("Private account question")).not.toBeInTheDocument();
+    expect(screen.queryByText("SOL answer")).not.toBeInTheDocument();
+    expect(screen.queryByText("Weekly result")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Message for SOL")).not.toBeInTheDocument();
+  });
+
+  it("starts a fresh console for another account and ignores the previous account's late reply", async () => {
+    let resolveChat: ((value: { reply: string; model: string; provider: string }) => void) | undefined;
+    api.chatWithAutomationBot.mockReturnValueOnce(new Promise((resolve) => { resolveChat = resolve; }));
+    const { rerender } = render(<BotPage />);
+    expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Message for SOL"), { target: { value: "First account question" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    auth.user = { id: "operator-b" };
+    api.getAutomationResearchReport.mockRejectedValue({ response: { status: 404 } });
+    rerender(<BotPage />);
+    expect(await screen.findByText("No weekly report yet")).toBeInTheDocument();
+    expect(api.getAutomationBotProviders).toHaveBeenCalledTimes(2);
+    expect(screen.getByLabelText("Message for SOL")).toHaveValue("");
+    expect(screen.queryByText("First account question")).not.toBeInTheDocument();
+    expect(screen.queryByText("Weekly result")).not.toBeInTheDocument();
+    await act(async () => {
+      resolveChat?.({ reply: "First account private reply", model: "codex-config-default", provider: "codex" });
+    });
+    expect(screen.queryByText("First account private reply")).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Conversation provider" })).toBeEnabled();
+  });
+
+  it("keeps local chat available when weekly research is not configured", async () => {
+    api.getAutomationResearchStatus.mockRejectedValue({
+      response: { status: 503, data: { detail: { code: "research_not_configured" } } },
+    });
+    render(<BotPage />);
+    const conversation = within(screen.getByRole("region", { name: "SOL conversation" }));
+
+    expect(await conversation.findByText("Ready to chat")).toBeInTheDocument();
+    expect(conversation.getByRole("combobox", { name: "Conversation provider" })).toHaveValue("codex");
+    expect(conversation.getByText("CLI default model")).toBeInTheDocument();
+    expect(screen.queryByText("codex-config-default")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Research unavailable" })).toBeDisabled();
+    fireEvent.change(conversation.getByLabelText("Message for SOL"), { target: { value: "A chat question" } });
+    expect(conversation.getByRole("button", { name: "Send" })).toBeEnabled();
+  });
+
+  it("sends each provider only its own history and remembers the selection", async () => {
+    api.chatWithAutomationBot
+      .mockResolvedValueOnce({ reply: "Codex reply", model: "codex-config-default", provider: "codex" })
+      .mockResolvedValueOnce({ reply: "Claude reply", model: "claude-config-default", provider: "claude" })
+      .mockResolvedValueOnce({ reply: "Codex follow-up", model: "codex-config-default", provider: "codex" });
+    render(<BotPage />);
+    expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
+    const picker = screen.getByRole("combobox", { name: "Conversation provider" });
+    const input = screen.getByLabelText("Message for SOL");
+    fireEvent.change(input, { target: { value: "Only Codex sees this" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Codex reply")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "Codex draft" } });
+
+    fireEvent.change(picker, { target: { value: "claude" } });
+    expect(input).toHaveValue("");
+    expect(screen.queryByText("Only Codex sees this")).not.toBeInTheDocument();
+    expect(localStorage.getItem("astro_bot_provider")).toBe("claude");
+    fireEvent.change(input, { target: { value: "Only Claude sees this" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Claude reply")).toBeInTheDocument();
+    expect(api.chatWithAutomationBot).toHaveBeenNthCalledWith(2, [
+      { role: "user", content: "Only Claude sees this" },
+    ], "claude");
+
+    fireEvent.change(picker, { target: { value: "codex" } });
+    expect(input).toHaveValue("Codex draft");
+    expect(screen.getByText("Codex reply")).toBeInTheDocument();
+    expect(screen.queryByText("Claude reply")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Codex follow-up")).toBeInTheDocument();
+    expect(api.chatWithAutomationBot).toHaveBeenNthCalledWith(3, [
+      { role: "user", content: "Only Codex sees this" },
+      { role: "assistant", content: "Codex reply" },
+      { role: "user", content: "Codex draft" },
+    ], "codex");
+  });
+
+  it("restores a saved provider without falling back when it is unavailable", async () => {
+    localStorage.setItem("astro_bot_provider", "claude");
+    api.getAutomationBotProviders.mockResolvedValue({ providers: [
+      PROVIDERS.providers[0],
+      { ...PROVIDERS.providers[1], available: false, unavailable_reason: "cli_not_authenticated" },
+    ] });
+    render(<BotPage />);
+
+    expect(await screen.findByText("Open Claude Code on this computer and sign in, then refresh.")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Conversation provider" })).toHaveValue("claude");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(api.chatWithAutomationBot).not.toHaveBeenCalled();
+  });
+
+  it.each(["cli_disabled", "cli_not_installed", "cli_not_authenticated", "cli_probe_failed"])(
+    "explains %s for the selected provider and recovers after refresh", async (reason) => {
+      api.getAutomationBotProviders.mockResolvedValue({ providers: [
+        { ...PROVIDERS.providers[0], available: false, unavailable_reason: reason },
+        PROVIDERS.providers[1],
+      ] });
+      render(<BotPage />);
+      expect(await screen.findByText(labels[`bot.error.${reason}`].replace("{provider}", "Codex"))).toBeInTheDocument();
+      expect(screen.getByLabelText("Message for SOL")).toBeDisabled();
+      api.getAutomationBotProviders.mockResolvedValue(PROVIDERS);
+      fireEvent.click(screen.getByRole("button", { name: "Refresh model connection" }));
+      expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
+      expect(screen.getByLabelText("Message for SOL")).toBeEnabled();
+    },
+  );
+
+  it("keeps the selected provider fixed while a request is running", async () => {
+    let resolveChat: ((value: { reply: string; model: string; provider: string }) => void) | undefined;
+    api.chatWithAutomationBot.mockReturnValueOnce(new Promise((resolve) => { resolveChat = resolve; }));
+    render(<BotPage />);
+    expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Message for SOL"), { target: { value: "Question" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("combobox", { name: "Conversation provider" })).toBeDisabled();
+    resolveChat?.({ reply: "Done", model: "codex-config-default", provider: "codex" });
+    expect(await screen.findByText("Done")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Conversation provider" })).toBeEnabled();
+  });
+
+  it("handles an expired Claude login discovered during chat without sending its retry to Codex", async () => {
+    api.chatWithAutomationBot
+      .mockRejectedValueOnce({ response: { status: 503, data: { detail: {
+        code: "cli_not_authenticated", provider: "claude", message: "Private detail /Users/operator/credentials",
+      } } } })
+      .mockResolvedValueOnce({ reply: "Claude recovered", model: "claude-config-default", provider: "claude" });
+    render(<BotPage />);
+    expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
+    const picker = screen.getByRole("combobox", { name: "Conversation provider" });
+    fireEvent.change(picker, { target: { value: "claude" } });
+    fireEvent.change(screen.getByLabelText("Message for SOL"), { target: { value: "Claude-only question" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await screen.findAllByText("Open Claude Code on this computer and sign in, then refresh.");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+    expect(screen.queryByText(/Private detail/)).not.toBeInTheDocument();
+    fireEvent.change(picker, { target: { value: "codex" } });
+    expect(screen.queryByText("Claude-only question")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    fireEvent.change(picker, { target: { value: "claude" } });
+    expect(screen.getByText("Claude-only question")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh model connection" }));
+    expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("Claude recovered")).toBeInTheDocument();
+    expect(api.chatWithAutomationBot).toHaveBeenCalledTimes(2);
+    for (const call of api.chatWithAutomationBot.mock.calls) {
+      expect(call).toEqual([[{ role: "user", content: "Claude-only question" }], "claude"]);
+    }
+  });
+
+  it("shows provider discovery errors independently of successful weekly status", async () => {
+    api.getAutomationBotProviders.mockRejectedValue({ response: { status: 401 } });
+    render(<BotPage />);
+    const conversation = within(screen.getByRole("region", { name: "SOL conversation" }));
+    expect(await conversation.findByRole("alert")).toHaveTextContent("Sign in to use the research Bot.");
+    expect(conversation.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth");
+    expect(conversation.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.getByText("2026-W28")).toBeInTheDocument();
+  });
+
+  it("shows loading until provider discovery completes", async () => {
+    let resolveProviders: ((value: typeof PROVIDERS) => void) | undefined;
+    api.getAutomationBotProviders.mockReturnValueOnce(new Promise((resolve) => { resolveProviders = resolve; }));
+    render(<BotPage />);
+    expect(screen.getByText("Checking local CLI connections…")).toBeInTheDocument();
+    expect(screen.getByLabelText("Message for SOL")).toBeDisabled();
+    resolveProviders?.(PROVIDERS);
+    expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
   });
 
   it("loads Bot status and the latest report independently", async () => {
@@ -278,6 +519,7 @@ describe("BotPage", () => {
       model: "gpt-5.6-sol",
     });
     render(<BotPage />);
+    expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Message for SOL"), {
       target: { value: "What changed?" },
@@ -286,7 +528,7 @@ describe("BotPage", () => {
 
     await waitFor(() => expect(api.chatWithAutomationBot).toHaveBeenCalledWith([
       { role: "user", content: "What changed?" },
-    ]));
+    ], "codex"));
     expect(await screen.findByText("Evidence:")).toBeInTheDocument();
     expect(screen.getByText("What changed?")).toBeInTheDocument();
   });
@@ -296,6 +538,7 @@ describe("BotPage", () => {
       .mockRejectedValueOnce(new Error("SOL unavailable"))
       .mockResolvedValueOnce({ reply: "Recovered", model: "gpt-5.6-sol" });
     render(<BotPage />);
+    expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Message for SOL"), {
       target: { value: "Retry this question" },
@@ -320,6 +563,7 @@ describe("BotPage", () => {
       .mockResolvedValueOnce({ reply: oversized, model: "gpt-5.6-sol" })
       .mockResolvedValueOnce({ reply: "Short answer", model: "gpt-5.6-sol" });
     render(<BotPage />);
+    expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Message for SOL"), {
       target: { value: "First question" },
@@ -352,6 +596,7 @@ describe("BotPage", () => {
       },
     });
     render(<BotPage />);
+    expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Message for SOL"), {
       target: { value: "Trigger validation" },
