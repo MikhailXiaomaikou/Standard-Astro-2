@@ -71,6 +71,7 @@ class ResearchStatusResponse(BaseModel):
     report_name: str | None
     notification_status: str | None
     can_trigger: bool
+    trigger_unavailable_reason: console.ResearchUnavailableCode | None = None
 
 
 class ResearchReportResponse(BaseModel):
@@ -166,10 +167,10 @@ async def get_research_status(
     del _operator
     try:
         payload = await console.research_status()
-    except console.ResearchUnavailable:
+    except console.ResearchUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The local research system is temporarily unavailable.",
+            detail=exc.public_detail(),
         ) from None
     return ResearchStatusResponse.model_validate(payload)
 
@@ -181,10 +182,10 @@ async def get_research_report(
     del _operator
     try:
         payload = console.research_report()
-    except console.ResearchUnavailable:
+    except console.ResearchUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The local research system is temporarily unavailable.",
+            detail=exc.public_detail(),
         ) from None
     if payload is None:
         raise HTTPException(status_code=404, detail="No readable weekly research report yet.")
@@ -200,9 +201,9 @@ async def trigger_research(
     del request, _operator
     try:
         payload = await console.trigger_research()
-    except console.ResearchUnavailable:
+    except console.ResearchUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The research run is not configured or could not be started.",
+            detail=exc.public_detail(),
         ) from None
     return ResearchTriggerResponse.model_validate(payload)

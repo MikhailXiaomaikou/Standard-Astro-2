@@ -4,7 +4,7 @@
  * These tests verify that axios is configured correctly and that
  * the auth token interceptor works as expected.
  */
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // Mock localStorage before importing the module
 const store: Record<string, string> = {};
@@ -115,6 +115,73 @@ describe("Linked research Bot API helpers", () => {
 
     postSpy.mockRestore();
     getSpy.mockRestore();
+  });
+});
+
+describe("Research availability and backend recovery", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    sessionStorage.clear();
+  });
+
+  const availabilityCases = ["status", "report", "trigger"].flatMap((endpoint) => [
+    "research_not_configured", "research_runner_unavailable", "research_unavailable",
+  ].map((code) => ({ endpoint, code })));
+
+  it.each(availabilityCases)("does not retry or announce backend recovery for $endpoint/$code", async ({ endpoint, code }) => {
+    const { default: api } = await import("../api/client");
+    vi.useFakeTimers();
+    sessionStorage.setItem("astro_backend_checked", "1");
+    const request = vi.spyOn(api, "request").mockResolvedValue({ data: "retried" });
+    const dispatch = vi.spyOn(window, "dispatchEvent");
+    const handlers = (api.interceptors.response as unknown as {
+      handlers: Array<{ rejected: (error: unknown) => Promise<unknown> }>;
+    }).handlers;
+    const error = {
+      config: { url: `/api/automation/research/${endpoint}` },
+      response: { status: 503, data: { detail: { code, message: "Research unavailable" } } },
+    };
+    const result = handlers[0].rejected(error).then(
+      (value) => ({ value }),
+      (reason) => ({ reason }),
+    );
+
+    await vi.runAllTimersAsync();
+
+    expect(await result).toEqual({ reason: error });
+    expect(request).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("astro_backend_checked")).toBe("1");
+  });
+
+  it.each([
+    { status: 503, url: "/api/automation/research/status", detail: "Service unavailable" },
+    { status: 502, url: "/api/automation/research/status", detail: { code: "research_unavailable" } },
+    { status: 504, url: "/api/automation/research/status", detail: { code: "research_unavailable" } },
+    { status: 503, url: "/api/other", detail: { code: "research_unavailable" } },
+    { status: 503, url: "/api/automation/research/status", detail: { code: "other_error" } },
+  ])("retains recovery for $status at $url with $detail", async ({ status, url, detail }) => {
+    const { default: api } = await import("../api/client");
+    vi.useFakeTimers();
+    sessionStorage.setItem("astro_backend_checked", "1");
+    const response = { data: "recovered" };
+    const request = vi.spyOn(api, "request").mockResolvedValue(response);
+    const dispatch = vi.spyOn(window, "dispatchEvent");
+    const handlers = (api.interceptors.response as unknown as {
+      handlers: Array<{ rejected: (error: unknown) => Promise<unknown> }>;
+    }).handlers;
+    const config = { url };
+    const result = handlers[0].rejected({ config, response: { status, data: { detail } } });
+
+    expect(request).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(await result).toEqual(response);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(config);
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "astro:backend-waking" }));
+    expect(sessionStorage.getItem("astro_backend_checked")).toBeNull();
   });
 });
 

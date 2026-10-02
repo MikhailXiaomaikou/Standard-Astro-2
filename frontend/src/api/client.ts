@@ -51,12 +51,29 @@ api.interceptors.request.use((config) => {
 // frontend otherwise correct".  This interceptor turns that into a
 // transparent retry + user-visible "waking up" notice.
 const COLD_START_STATUSES = new Set([502, 503, 504]);
+const RESEARCH_AVAILABILITY_ENDPOINTS = new Set([
+  "/api/automation/research/status",
+  "/api/automation/research/report",
+  "/api/automation/research/trigger",
+]);
+const RESEARCH_AVAILABILITY_CODES = new Set([
+  "research_not_configured",
+  "research_runner_unavailable",
+  "research_unavailable",
+]);
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const config = error?.config;
     const status = error?.response?.status;
     if (!config || !COLD_START_STATUSES.has(status)) {
+      return Promise.reject(error);
+    }
+    // A reachable research endpoint can report a missing local program.
+    // Retrying cannot configure it and must not label the whole backend offline.
+    if (status === 503
+      && RESEARCH_AVAILABILITY_ENDPOINTS.has(config.url)
+      && RESEARCH_AVAILABILITY_CODES.has(error?.response?.data?.detail?.code)) {
       return Promise.reject(error);
     }
     // Avoid infinite loops — only retry once per original request.
@@ -3580,6 +3597,11 @@ export interface AutomationBotChatResponse {
   model: string;
 }
 
+export type AutomationResearchUnavailableReason =
+  | "research_not_configured"
+  | "research_runner_unavailable"
+  | "research_unavailable";
+
 export interface AutomationResearchStatus {
   week_id: string;
   status: string;
@@ -3596,6 +3618,7 @@ export interface AutomationResearchStatus {
   report_name: string | null;
   notification_status: string | null;
   can_trigger: boolean;
+  trigger_unavailable_reason?: AutomationResearchUnavailableReason | null;
 }
 
 export interface AutomationResearchReport {

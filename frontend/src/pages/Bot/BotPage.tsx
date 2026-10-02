@@ -36,12 +36,26 @@ function safeDisplayText(value: string): string {
     .replace(/\/(?:Users|home)\/[^\s'"<>]+/g, "[local file]");
 }
 
-function errorMessage(error: unknown, fallback: string): string {
+function researchUnavailableMessage(code: unknown, translate: (key: string) => string): string | null {
+  if (code === "research_not_configured"
+    || code === "research_runner_unavailable"
+    || code === "research_unavailable") {
+    return translate(`bot.error.${code}`);
+  }
+  return null;
+}
+
+function errorMessage(error: unknown, fallback: string, translate: (key: string) => string): string {
   const candidate = error as {
-    response?: { data?: { detail?: unknown } };
+    response?: { status?: number; data?: { detail?: unknown } };
     message?: unknown;
   };
+  if (candidate?.response?.status === 401) return translate("bot.error.authentication_required");
   const detail = candidate?.response?.data?.detail;
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const availability = researchUnavailableMessage((detail as { code?: unknown }).code, translate);
+    if (availability) return availability;
+  }
   if (typeof detail === "string" && detail.trim()) return safeDisplayText(detail.trim());
   if (Array.isArray(detail)) {
     // FastAPI validation errors carry a list of {msg, ...} objects.
@@ -128,6 +142,7 @@ function BotConsole() {
   const [status, setStatus] = useState<AutomationResearchStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [signInRequired, setSignInRequired] = useState(false);
   const [report, setReport] = useState<AutomationResearchReport | null>(null);
   const [reportLoading, setReportLoading] = useState(true);
   const [reportError, setReportError] = useState<string | null>(null);
@@ -148,8 +163,10 @@ function BotConsole() {
       setStatus(nextStatus);
       setModel(nextStatus.model);
       setStatusError(null);
+      setSignInRequired(false);
     } catch (error) {
-      setStatusError(errorMessage(error, t("bot.error.status")));
+      setStatusError(errorMessage(error, t("bot.error.status"), t));
+      setSignInRequired((error as { response?: { status?: number } })?.response?.status === 401);
     } finally {
       setStatusLoading(false);
     }
@@ -166,7 +183,7 @@ function BotConsole() {
         setReport(null);
         setReportError(null);
       } else {
-        setReportError(errorMessage(error, t("bot.error.report")));
+        setReportError(errorMessage(error, t("bot.error.report"), t));
       }
     } finally {
       setReportLoading(false);
@@ -206,7 +223,7 @@ function BotConsole() {
         },
       ]);
     } catch (error) {
-      setChatError(errorMessage(error, t("bot.error.chat")));
+      setChatError(errorMessage(error, t("bot.error.chat"), t));
       setFailedMessage(retryText);
     } finally {
       setSending(false);
@@ -238,8 +255,15 @@ function BotConsole() {
     void completeChatRequest(messages, failedMessage);
   };
 
+  const triggerUnavailableReason = researchUnavailableMessage(status?.trigger_unavailable_reason, t);
+  const connected = Boolean(status) && !statusError && !triggerUnavailableReason;
+  const running = status?.status.toLowerCase() === "running";
+  const completed = ["completed", "completed_with_warnings", "no_new_data"].includes(status?.status.toLowerCase() || "");
+  const triggerBlocked = Boolean(statusError || triggerUnavailableReason);
+  const triggerDisabled = triggering || statusLoading || !status || triggerBlocked || running || status.can_trigger === false;
+
   const handleTrigger = async () => {
-    if (triggering || status?.can_trigger === false) return;
+    if (triggerDisabled) return;
     setTriggering(true);
     setTriggerNotice(null);
     try {
@@ -247,15 +271,20 @@ function BotConsole() {
       setTriggerNotice({ text: safeDisplayText(result.message), error: false });
       await Promise.all([refreshStatus(), refreshReport()]);
     } catch (error) {
-      setTriggerNotice({ text: errorMessage(error, t("bot.error.trigger")), error: true });
+      const message = errorMessage(error, t("bot.error.trigger"), t);
+      const response = (error as {
+        response?: { status?: number; data?: { detail?: { code?: unknown } } };
+      })?.response;
+      if (response?.status === 401 || researchUnavailableMessage(response?.data?.detail?.code, t)) {
+        setStatusError(message);
+        setSignInRequired(response?.status === 401);
+      }
+      setTriggerNotice({ text: message, error: true });
     } finally {
       setTriggering(false);
     }
   };
 
-  const connected = Boolean(status) && !statusError;
-  const running = status?.status.toLowerCase() === "running";
-  const triggerDisabled = triggering || statusLoading || !status || running || status.can_trigger === false;
   const reportMarkdown = report ? safeDisplayText(report.markdown) : "";
   const connectionLabel = statusLoading && !status
     ? t("bot.connecting")
@@ -275,7 +304,7 @@ function BotConsole() {
               {connectionLabel}
             </span>
             {model && <span className="j-tag">{model}</span>}
-            {status && (
+            {status && !statusError && (
               <span className={`j-tag ${statusTone(status.status)}`}>
                 {translatedStatusLabel(status, t)}
               </span>
@@ -290,11 +319,13 @@ function BotConsole() {
         >
           {triggering
             ? t("bot.triggering")
-            : running
-              ? t("bot.running")
-              : status?.can_trigger === false
-                ? t("bot.trigger_unavailable")
-                : t("bot.trigger")}
+            : triggerBlocked
+              ? t("bot.trigger_blocked")
+              : running
+                ? t("bot.running")
+                : status?.can_trigger === false
+                  ? t(completed ? "bot.trigger_unavailable" : "bot.trigger_blocked")
+                  : t("bot.trigger")}
         </button>
       </header>
 
@@ -424,7 +455,11 @@ function BotConsole() {
             {statusError && (
               <div className="error-banner bot-inline-error" role="alert">{statusError}</div>
             )}
-            {status && (
+            {signInRequired && <a className="btn-journal-ghost small" href="/auth">{t("bot.sign_in")}</a>}
+            {!statusError && triggerUnavailableReason && (
+              <div className="error-banner bot-inline-error" role="alert">{triggerUnavailableReason}</div>
+            )}
+            {status && !statusError && (
               <div className="j-side-block bot-status-block" aria-live="polite">
                 <div className="timeline bot-connections">
                   <div className="tl-row">

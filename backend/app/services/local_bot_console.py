@@ -29,7 +29,7 @@ import stat
 import subprocess
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from app.ai.inference_router import LocalBackend
 from app.ai.model_profiles import resolve_model_profile
@@ -106,8 +106,29 @@ class SolUnavailable(LocalBotConsoleError):
     """The pinned local SOL backend is unavailable or failed."""
 
 
+ResearchUnavailableCode = Literal[
+    "research_not_configured", "research_runner_unavailable", "research_unavailable",
+]
+_RESEARCH_ERROR_MESSAGES: dict[ResearchUnavailableCode, str] = {
+    "research_not_configured": "The local research pipeline is not configured or its configured directory is unavailable.",
+    "research_runner_unavailable": "The local research runner is unavailable. Check that it is supported and loaded on this machine.",
+    "research_unavailable": "The local research system is temporarily unavailable.",
+}
+
+
 class ResearchUnavailable(LocalBotConsoleError):
     """The local research files or launchd job are unavailable."""
+
+    def __init__(
+        self, message: str, *, code: ResearchUnavailableCode = "research_unavailable",
+    ) -> None:
+        super().__init__(message)
+        self.code = code if code in _RESEARCH_ERROR_MESSAGES else "research_unavailable"
+
+    def public_detail(self) -> dict[str, str]:
+        """Expose a fixed category and message, never private exception text."""
+
+        return {"code": self.code, "message": _RESEARCH_ERROR_MESSAGES[self.code]}
 
 
 def _env_truthy(name: str) -> bool:
@@ -193,15 +214,15 @@ def current_week_id(day: dt.date | None = None) -> str:
 def _cosmo_root() -> Path:
     raw = os.getenv("COSMO_SECOND_ORDER_ROOT", "").strip()
     if not raw:
-        raise ResearchUnavailable("research root is not configured")
-    root = Path(raw).expanduser()
+        raise ResearchUnavailable("research root is not configured", code="research_not_configured")
     try:
-        root = root.resolve(strict=True)
-    except OSError as exc:
+        root = Path(raw).expanduser().resolve(strict=True)
+        is_directory = root.is_dir()
+    except (OSError, RuntimeError, ValueError) as exc:
         logger.info("Research root is unavailable: %s", exc)
-        raise ResearchUnavailable("research root is unavailable") from exc
-    if not root.is_dir():
-        raise ResearchUnavailable("research root is not a directory")
+        raise ResearchUnavailable("research root is unavailable", code="research_not_configured") from exc
+    if not is_directory:
+        raise ResearchUnavailable("research root is not a directory", code="research_not_configured")
     return root
 
 
@@ -378,6 +399,14 @@ async def research_status() -> dict[str, Any]:
     quality = state.get("execution_quality") if isinstance(state, dict) else None
     report = _latest_safe_report(root, state)
     bot_online = await asyncio.to_thread(_run_bot_status_check)
+    can_trigger = _can_trigger(state)
+    trigger_unavailable_reason: ResearchUnavailableCode | None = None
+    if can_trigger:
+        try:
+            await _require_research_runner()
+        except ResearchUnavailable as exc:
+            can_trigger = False
+            trigger_unavailable_reason = exc.code
 
     return {
         "week_id": week_id,
@@ -403,7 +432,8 @@ async def research_status() -> dict[str, Any]:
         "report_available": report is not None,
         "report_name": report.name if report is not None else None,
         "notification_status": _notification_status_value(state),
-        "can_trigger": _can_trigger(state),
+        "can_trigger": can_trigger,
+        "trigger_unavailable_reason": trigger_unavailable_reason,
     }
 
 
@@ -469,6 +499,33 @@ def _run_launchctl(arguments: list[str]) -> subprocess.CompletedProcess[bytes]:
     )
 
 
+async def _require_research_runner() -> str:
+    """Read runner readiness without loading or starting an external job."""
+
+    if not _launchd_supported():
+        raise ResearchUnavailable(
+            "launchd job control is only supported on macOS", code="research_runner_unavailable",
+        )
+    label = _research_launchd_label()
+    if not label:
+        raise ResearchUnavailable(
+            "the weekly launchd job label is not configured", code="research_not_configured",
+        )
+    domain = f"gui/{os.getuid()}/{label}"
+    try:
+        checked = await asyncio.to_thread(_run_launchctl, ["/bin/launchctl", "print", domain])
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("Research launchd readiness check failed: %s", exc)
+        raise ResearchUnavailable(
+            "weekly launchd readiness check failed", code="research_runner_unavailable",
+        ) from exc
+    if checked.returncode != 0:
+        raise ResearchUnavailable(
+            "weekly launchd job is not loaded", code="research_runner_unavailable",
+        )
+    return domain
+
+
 async def trigger_research() -> dict[str, Any]:
     """Idempotently submit the fixed weekly launchd job."""
 
@@ -492,25 +549,19 @@ async def trigger_research() -> dict[str, Any]:
             "message": "This week's research is already complete; it will not be recomputed.",
         }
 
-    if not _launchd_supported():
-        raise ResearchUnavailable("launchd job control is only supported on macOS")
-    label = _research_launchd_label()
-    if not label:
-        raise ResearchUnavailable("the weekly launchd job label is not configured")
-
-    domain = f"gui/{os.getuid()}/{label}"
-    print_cmd = ["/bin/launchctl", "print", domain]
+    domain = await _require_research_runner()
     kickstart_cmd = ["/bin/launchctl", "kickstart", domain]
     try:
-        checked = await asyncio.to_thread(_run_launchctl, print_cmd)
-        if checked.returncode != 0:
-            raise ResearchUnavailable("weekly launchd job is not loaded")
         started = await asyncio.to_thread(_run_launchctl, kickstart_cmd)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.warning("Research launchd trigger failed: %s", exc)
-        raise ResearchUnavailable("weekly launchd trigger failed") from exc
+        raise ResearchUnavailable(
+            "weekly launchd trigger failed", code="research_runner_unavailable",
+        ) from exc
     if started.returncode != 0:
-        raise ResearchUnavailable("weekly launchd trigger returned a failure")
+        raise ResearchUnavailable(
+            "weekly launchd trigger returned a failure", code="research_runner_unavailable",
+        )
 
     return {
         "week_id": week_id,

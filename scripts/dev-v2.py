@@ -57,6 +57,7 @@ FIXED_ENV = {
     "REDIS_URL": "redis://127.0.0.1:6392/0",
     "STORAGE_BACKEND": "local",
     "CORS_ORIGINS": "http://127.0.0.1:5220,http://localhost:5220",
+    "LOCAL_CONTROL_ORIGINS": "http://127.0.0.1:5220,http://localhost:5220",
     "PUBLIC_APP_URL": "http://127.0.0.1:5220",
     "VITE_API_URL": "http://127.0.0.1:8020",
     "ASTRO_SETTINGS_FILE": str(RUNTIME / "settings.env"),

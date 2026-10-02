@@ -324,6 +324,7 @@ async def test_status_returns_structured_safe_fields_only(
         "report_name": report_name,
         "notification_status": "sent",
         "can_trigger": False,
+        "trigger_unavailable_reason": None,
     }
     assert str(tmp_path) not in response.text
     assert "must-not-leak" not in response.text
@@ -694,3 +695,210 @@ async def test_trigger_is_unavailable_on_unsupported_platform(
     )
 
     assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["status", "report", "trigger"])
+@pytest.mark.parametrize("root_kind", ["unset", "missing", "file"])
+async def test_unconfigured_research_returns_a_safe_actionable_error(
+    endpoint, root_kind, app_client, test_user, monkeypatch, tmp_path,
+) -> None:
+    _, token = test_user
+    monkeypatch.delenv("COSMO_SECOND_ORDER_ROOT", raising=False)
+    if root_kind != "unset":
+        private_path = tmp_path / "private-research-root"
+        if root_kind == "file":
+            private_path.write_text("not a pipeline directory")
+        monkeypatch.setenv("COSMO_SECOND_ORDER_ROOT", str(private_path))
+
+    method = app_client.post if endpoint == "trigger" else app_client.get
+    response = await method(
+        f"/api/automation/research/{endpoint}", headers=_auth_headers(token),
+    )
+
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail["code"] == "research_not_configured"
+    assert detail["message"] == "The local research pipeline is not configured or its configured directory is unavailable."
+    assert str(tmp_path) not in response.text
+    assert "private-research-root" not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "runner_condition, expected_code",
+    [
+        ("missing_label", "research_not_configured"),
+        ("unsupported", "research_runner_unavailable"),
+        ("unloaded", "research_runner_unavailable"),
+        ("print_error", "research_runner_unavailable"),
+    ],
+)
+async def test_status_disables_unavailable_runner_but_preserves_report_access(
+    runner_condition, expected_code, app_client, test_user, monkeypatch, tmp_path,
+) -> None:
+    _, token = test_user
+    _prepare_research_root(tmp_path, state={"status": "pending"}, report_name="2026-07-11.md")
+    monkeypatch.setenv("COSMO_SECOND_ORDER_ROOT", str(tmp_path))
+    monkeypatch.setattr(console, "_run_bot_status_check", lambda: False)
+    if runner_condition == "missing_label":
+        monkeypatch.delenv("RESEARCH_LAUNCHD_LABEL")
+    if runner_condition == "unsupported":
+        monkeypatch.setattr(console, "_launchd_supported", lambda: False)
+    calls = []
+
+    def probe(arguments):
+        calls.append(arguments)
+        assert arguments[1] == "print"
+        if runner_condition == "print_error":
+            raise OSError("private launchctl error /Users/private/research")
+        return subprocess.CompletedProcess(arguments, 113)
+
+    monkeypatch.setattr(console, "_run_launchctl", probe)
+    response = await app_client.get(
+        "/api/automation/research/status", headers=_auth_headers(token),
+    )
+    report = await app_client.get(
+        "/api/automation/research/report", headers=_auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "pending"
+    assert response.json()["can_trigger"] is False
+    assert response.json()["trigger_unavailable_reason"] == expected_code
+    assert response.json()["report_available"] is True
+    assert report.status_code == 200
+    assert "Evidence." in report.json()["markdown"]
+    assert len(calls) == (0 if runner_condition in {"missing_label", "unsupported"} else 1)
+    assert str(tmp_path) not in response.text
+    assert TEST_RESEARCH_LABEL not in response.text
+    assert "private launchctl error" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_ready_research_runner_can_start_without_notification_bot(
+    app_client, test_user, monkeypatch, tmp_path,
+) -> None:
+    _, token = test_user
+    _prepare_research_root(tmp_path, state={"status": "pending"})
+    monkeypatch.setenv("COSMO_SECOND_ORDER_ROOT", str(tmp_path))
+    monkeypatch.setattr(console, "_run_bot_status_check", lambda: False)
+    calls = []
+
+    def probe(arguments):
+        calls.append(arguments)
+        return subprocess.CompletedProcess(arguments, 0)
+
+    monkeypatch.setattr(console, "_run_launchctl", probe)
+    response = await app_client.get(
+        "/api/automation/research/status", headers=_auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["can_trigger"] is True
+    assert response.json()["trigger_unavailable_reason"] is None
+    assert response.json()["bot_online"] is False
+    assert calls == [["/bin/launchctl", "print", f"gui/{os.getuid()}/{TEST_RESEARCH_LABEL}"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("research_status", ["running", "completed"])
+async def test_non_triggerable_status_does_not_probe_research_runner(
+    research_status, app_client, test_user, monkeypatch, tmp_path,
+) -> None:
+    _, token = test_user
+    _prepare_research_root(
+        tmp_path, state={"status": research_status, "notification": {"status": "sent"}},
+    )
+    monkeypatch.setenv("COSMO_SECOND_ORDER_ROOT", str(tmp_path))
+    monkeypatch.setattr(console, "_run_bot_status_check", lambda: False)
+
+    def fail_if_called(_arguments):
+        raise AssertionError("completed or running research must not probe the runner")
+
+    monkeypatch.setattr(console, "_run_launchctl", fail_if_called)
+    response = await app_client.get(
+        "/api/automation/research/status", headers=_auth_headers(token),
+    )
+    assert response.status_code == 200
+    assert response.json()["can_trigger"] is False
+    assert response.json()["trigger_unavailable_reason"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "runner_condition, expected_code",
+    [
+        ("missing_label", "research_not_configured"),
+        ("unsupported", "research_runner_unavailable"),
+        ("unloaded", "research_runner_unavailable"),
+        ("print_error", "research_runner_unavailable"),
+        ("kickstart_error", "research_runner_unavailable"),
+        ("kickstart_failure", "research_runner_unavailable"),
+    ],
+)
+async def test_trigger_failure_exposes_only_a_safe_error_code(
+    runner_condition, expected_code, app_client, test_user, monkeypatch, tmp_path,
+) -> None:
+    _, token = test_user
+    _prepare_research_root(tmp_path, state={"status": "pending"})
+    monkeypatch.setenv("COSMO_SECOND_ORDER_ROOT", str(tmp_path))
+    if runner_condition == "missing_label":
+        monkeypatch.delenv("RESEARCH_LAUNCHD_LABEL")
+    if runner_condition == "unsupported":
+        monkeypatch.setattr(console, "_launchd_supported", lambda: False)
+    calls = []
+
+    def fake_launchctl(arguments):
+        calls.append(arguments)
+        command = arguments[1]
+        if runner_condition == f"{command}_error":
+            raise OSError("private launchctl error /Users/private/research")
+        code = 113 if (
+            (command == "print" and runner_condition == "unloaded")
+            or (command == "kickstart" and runner_condition == "kickstart_failure")
+        ) else 0
+        return subprocess.CompletedProcess(arguments, code)
+
+    monkeypatch.setattr(console, "_run_launchctl", fake_launchctl)
+    response = await app_client.post(
+        "/api/automation/research/trigger", headers=_auth_headers(token),
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == expected_code
+    assert len(calls) == (
+        0 if runner_condition in {"missing_label", "unsupported"}
+        else 2 if runner_condition.startswith("kickstart") else 1
+    )
+    assert str(tmp_path) not in response.text
+    assert TEST_RESEARCH_LABEL not in response.text
+    assert "private launchctl error" not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["status", "report", "trigger"])
+async def test_unexpected_research_failure_remains_redacted(
+    endpoint, app_client, test_user, monkeypatch,
+) -> None:
+    _, token = test_user
+
+    def fail():
+        raise console.ResearchUnavailable("private /Users/operator/research secret error")
+
+    async def async_fail():
+        fail()
+
+    service = {"status": "research_status", "report": "research_report", "trigger": "trigger_research"}[endpoint]
+    monkeypatch.setattr(console, service, fail if endpoint == "report" else async_fail)
+    method = app_client.post if endpoint == "trigger" else app_client.get
+    response = await method(
+        f"/api/automation/research/{endpoint}", headers=_auth_headers(token),
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == {
+        "code": "research_unavailable",
+        "message": "The local research system is temporarily unavailable.",
+    }
+    assert "/Users/" not in response.text
+    assert "secret error" not in response.text

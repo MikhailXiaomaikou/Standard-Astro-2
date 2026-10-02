@@ -56,6 +56,15 @@ class LauncherIsolationTests(unittest.TestCase):
                 with self.assertRaises(launcher.IsolationError):
                     launcher.build_environment(False)
 
+    def test_bot_control_uses_only_the_independent_frontend_origins(self):
+        with patch.dict(os.environ, {"LOCAL_CONTROL_ORIGINS": "http://127.0.0.1:5173,https://public.example"}):
+            env = launcher.build_environment(False)
+        self.assertEqual(
+            env.get("LOCAL_CONTROL_ORIGINS"),
+            "http://127.0.0.1:5220,http://localhost:5220",
+        )
+        self.assertEqual(env["LOCAL_CONTROL_ORIGINS"], env["CORS_ORIGINS"])
+
     def test_local_redis_is_preferred_and_shared_binary_is_rejected(self):
         binary = launcher.ROOT / ".local/bin/redis-server"
         binary.parent.mkdir(parents=True)

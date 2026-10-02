@@ -23,6 +23,8 @@ const labels: Record<string, string> = {
   "bot.triggering": "Submitting…",
   "bot.running": "Research in progress",
   "bot.trigger_unavailable": "This week is up to date",
+  "bot.trigger_blocked": "Research unavailable",
+  "bot.sign_in": "Sign in",
   "bot.refresh": "Refresh",
   "bot.mobile_tabs": "Bot console sections",
   "bot.tab.chat": "Conversation",
@@ -65,6 +67,10 @@ const labels: Record<string, string> = {
   "bot.error.status": "Status failed",
   "bot.error.report": "Report failed",
   "bot.error.trigger": "Trigger failed",
+  "bot.error.authentication_required": "Sign in to use the research Bot.",
+  "bot.error.research_not_configured": "No weekly research program is connected. Connect a program before starting research.",
+  "bot.error.research_runner_unavailable": "The weekly research program is unavailable. Restore its local service, then refresh.",
+  "bot.error.research_unavailable": "The weekly research system is unavailable. Refresh to check its status before starting research.",
   "bot.state.pending": "Waiting to run",
   "bot.state.running": "Running",
   "bot.state.completed": "Completed",
@@ -72,11 +78,13 @@ const labels: Record<string, string> = {
   "bot.disabled_body": "Open locally",
 };
 
+const translate = (key: string) => labels[key] || key;
+
 vi.mock("../i18n", () => ({
   useI18n: () => ({
     lang: "en" as const,
     setLang: vi.fn(),
-    t: (key: string) => labels[key] || key,
+    t: translate,
   }),
 }));
 
@@ -139,6 +147,129 @@ describe("BotPage", () => {
     expect(await screen.findByText("No weekly report yet")).toBeInTheDocument();
     expect(screen.queryByText("Report failed")).not.toBeInTheDocument();
     expect(await screen.findByText("2026-W28")).toBeInTheDocument();
+  });
+
+  it.each([
+    "research_not_configured",
+    "research_runner_unavailable",
+    "research_unavailable",
+  ])("explains %s without enabling research or claiming completion", async (code) => {
+    api.getAutomationResearchStatus.mockRejectedValue({
+      response: { status: 503, data: { detail: { code, message: "Server availability message" } } },
+    });
+    render(<BotPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels[`bot.error.${code}`]);
+    expect(screen.getByRole("button", { name: "Research unavailable" })).toBeDisabled();
+    expect(screen.queryByText("This week is up to date")).not.toBeInTheDocument();
+    expect(screen.getByText("Weekly result")).toBeInTheDocument();
+  });
+
+  it("offers sign-in when the local console requires authentication", async () => {
+    api.getAutomationResearchStatus.mockRejectedValue({
+      response: { status: 401, data: { detail: "Not authenticated" } },
+    });
+    render(<BotPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sign in to use the research Bot.");
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth");
+    expect(screen.getByRole("button", { name: "Research unavailable" })).toBeDisabled();
+  });
+
+  it("disables stale actionable status after a failed refresh and recovers on success", async () => {
+    render(<BotPage />);
+    const trigger = await screen.findByRole("button", { name: "Start this week's research" });
+    await waitFor(() => expect(trigger).toBeEnabled());
+
+    api.getAutomationResearchStatus.mockRejectedValue(new Error("Connection lost"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Connection lost");
+    expect(trigger).toBeDisabled();
+    fireEvent.click(trigger);
+    expect(api.triggerAutomationResearch).not.toHaveBeenCalled();
+
+    api.getAutomationResearchStatus.mockResolvedValue(STATUS);
+    fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0]);
+    await waitFor(() => expect(trigger).toBeEnabled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("explains an unavailable runner instead of labeling unfinished research as up to date", async () => {
+    api.getAutomationResearchStatus.mockResolvedValue({
+      ...STATUS,
+      can_trigger: false,
+      trigger_unavailable_reason: "research_runner_unavailable",
+    });
+    render(<BotPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels["bot.error.research_runner_unavailable"]);
+    expect(screen.getByRole("button", { name: "Research unavailable" })).toBeDisabled();
+    expect(screen.queryByText("This week is up to date")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { code: "research_not_configured", status: 503 },
+    { code: "research_runner_unavailable", status: 503 },
+    { code: "research_unavailable", status: 503 },
+    { code: "authentication_required", status: 401 },
+  ])("invalidates ready status when starting fails with $code until refresh succeeds", async ({ code, status }) => {
+    api.triggerAutomationResearch.mockRejectedValueOnce({
+      response: { status, data: { detail: { code, message: "Server availability message" } } },
+    });
+    render(<BotPage />);
+    const trigger = screen.getByRole("button", { name: "Start this week's research" });
+    await waitFor(() => expect(trigger).toBeEnabled());
+    fireEvent.click(trigger);
+
+    expect((await screen.findAllByText(labels[`bot.error.${code}`])).length).toBeGreaterThan(0);
+    expect(trigger).toBeDisabled();
+    expect(trigger).toHaveTextContent("Research unavailable");
+    fireEvent.click(trigger);
+    expect(api.triggerAutomationResearch).toHaveBeenCalledTimes(1);
+    if (status === 401) {
+      expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/auth");
+    }
+
+    fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0]);
+    await waitFor(() => expect(trigger).toBeEnabled());
+    expect(screen.queryByRole("link", { name: "Sign in" })).not.toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(await screen.findByText("Research submitted.")).toBeInTheDocument();
+    expect(api.triggerAutomationResearch).toHaveBeenCalledTimes(2);
+  });
+
+  it("allows retrying a transient trigger error without reporting unavailable research", async () => {
+    api.triggerAutomationResearch.mockRejectedValueOnce(new Error("Connection timed out"));
+    render(<BotPage />);
+    const trigger = screen.getByRole("button", { name: "Start this week's research" });
+    await waitFor(() => expect(trigger).toBeEnabled());
+    fireEvent.click(trigger);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Connection timed out");
+    expect(trigger).toBeEnabled();
+    fireEvent.click(trigger);
+    expect(await screen.findByText("Research submitted.")).toBeInTheDocument();
+    expect(api.triggerAutomationResearch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not call an unknown non-triggerable state up to date", async () => {
+    api.getAutomationResearchStatus.mockResolvedValue({
+      ...STATUS,
+      status: "unknown",
+      can_trigger: false,
+    });
+    render(<BotPage />);
+
+    expect(await screen.findByRole("button", { name: "Research unavailable" })).toBeDisabled();
+    expect(screen.queryByText("This week is up to date")).not.toBeInTheDocument();
+  });
+
+  it("keeps the completed label for a confirmed finished week", async () => {
+    api.getAutomationResearchStatus.mockResolvedValue({ ...STATUS, status: "completed", can_trigger: false });
+    render(<BotPage />);
+
+    expect(await screen.findByRole("button", { name: "This week is up to date" })).toBeDisabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("sends the conversation to SOL and renders its Markdown reply", async () => {
