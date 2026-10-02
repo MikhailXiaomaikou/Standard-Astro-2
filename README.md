@@ -4,6 +4,8 @@
 
 这是本地 2.0 Alpha 2（`2.0.0-alpha.2`）开发版本，已完成原设计范围内的架构实现、三类流程适配及本地集成验收。正式 Union3 的可信镜像成功路径仍受环境条件限制，实际验证到如实保留拒绝结果。具体通过项与限制见[最终验收报告](docs/V2_COMPLETION_ACCEPTANCE_2026-09-10.md)和[实际界面测试](docs/V2_COMPLETION_COMPUTER_USE_2026-09-10.md)；历史阶段及失败记录保存在[完成记录](docs/V2_COMPLETION_RECORD.md)。
 
+独立 GitHub 仓库：[MikhailXiaomaikou/Standard-Astro-2](https://github.com/MikhailXiaomaikou/Standard-Astro-2)。当前为私有仓库，保存源码和版本历史；本地与远程的分支关系及同步步骤见 [GitHub 同步说明](docs/V2_GITHUB_SYNC.md)。
+
 ## 打开应用
 
 1. 首次安装或依赖更新后，双击 **Setup.command**。首次安装需要网络，以及 Node.js 22.12+（22 系列）或 24+；Python 方面需要 Python 3 和 `uv`，或独立 Python 3.11。安装脚本只使用本项目的环境。
