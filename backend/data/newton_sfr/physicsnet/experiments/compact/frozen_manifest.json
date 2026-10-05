@@ -1,0 +1,12 @@
+{
+  "selected_candidate": "experiments/compact/compact.pt",
+  "selection": "First predeclared seed 427 on full training set; validation is diagnostic only. Freeze precedes independent physical-law and orbit audit.",
+  "sha256": {
+    "experiments/compact/compact.pt": "45387c3f94bd470bc9b1ce81dff15c3699f9a5c2f09dffe5d59901b582b396b6",
+    "experiments/compact/training_report.json": "f74c5462d5bdbd7d6aa7d0604b5ec8f08257e535efdd1ca03e9f2a6644dd35c0",
+    "compact_model.py": "e8183488c1d29c0d9247d0524371cd33033d11d4eddccb6d925a0c91db29de9f",
+    "train_compact.py": "cd89e8a155732a7b3e95acd004e5a3de71b41c729f830a20d8b975d5d710c9f9",
+    "experiments/precision_data/train_N2.npz": "b9ab3cd97d782eb1a1ea5c47e1d92473825d7e5bfd2f9dcc5e2ce233e5a48a1c",
+    "experiments/precision_data/val_N2.npz": "669bf7b0e90981ff969b820a22ac2fac8ff029e94caa9f10cd1ae2a39fe21c71"
+  }
+}

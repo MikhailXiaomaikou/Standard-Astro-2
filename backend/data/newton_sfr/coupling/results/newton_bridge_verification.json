@@ -1,0 +1,101 @@
+{
+  "status": "passed",
+  "date": "2026-10-04",
+  "checks": {
+    "primary_fixed_unit_grid": {
+      "count": 6069,
+      "acceleration_relative_max": 1.1821810204793428e-14,
+      "tidal_tensor_relative_frobenius_max": 1.1496469331448109e-14,
+      "dimensionless_tensor_relative_frobenius_max": 1.1223219804916668e-14,
+      "largest_eigenvalue_relative_max": 1.1251017781258134e-14,
+      "out_of_original_training_domain": 0
+    },
+    "expanded_domain_diagnostic": {
+      "count": 4805,
+      "acceleration_relative_max": 2.1265252309664013e-14,
+      "tidal_tensor_relative_frobenius_max": 2.1054968715147137e-14,
+      "dimensionless_tensor_relative_frobenius_max": 2.0645925736801006e-14,
+      "largest_eigenvalue_relative_max": 2.0808120097902185e-14,
+      "out_of_original_training_domain": 4194,
+      "interpretation": "Numerical power-law extrapolation check only; primary analysis stays inside training support."
+    },
+    "input_unit_invariance_relative": 4.2963999561592437e-16,
+    "normalization_gauge_relative_max": 7.574005145258797e-15,
+    "normalization_gauge_note": "Near-invariance is tested for these learned exponents; arbitrary non-Newtonian learned powers need not be gauge invariant.",
+    "unit_identity_relative": 1.7686419091878175e-16,
+    "target_mass_physical_acceleration_relative_span": 2.1648176968459033e-15,
+    "target_mass_physical_tidal_relative_span": 2.4538934983898957e-15,
+    "rotation_tensor_relative": 3.044668564904018e-16,
+    "independent_cartesian_autograd_tensor_relative": 2.548941102649238e-16,
+    "central_difference_tensor_relative": 1.2901542639394308e-10,
+    "summed_tensor_relative": 6.885379272009657e-15,
+    "aggregate_frobenius_Q": 0.0005290897844411628,
+    "sum_of_pair_frobenius_norms_not_used": 0.0010581795688823256,
+    "invalid_positive_input_checks": 16,
+    "works_inside_inference_no_grad": true,
+    "batch_30000_seconds": 0.02024558299990531
+  },
+  "metadata": {
+    "original_frozen_sha256": {
+      "compact_model.py": "e8183488c1d29c0d9247d0524371cd33033d11d4eddccb6d925a0c91db29de9f",
+      "experiments/compact/compact.pt": "45387c3f94bd470bc9b1ce81dff15c3699f9a5c2f09dffe5d59901b582b396b6"
+    },
+    "frozen_parameters": {
+      "gravity_log_coefficient": -5.929895170019246e-15,
+      "gravity_mass_product_exponent": 1.0000000000000007,
+      "gravity_r_exponent": -2.0000000000000018,
+      "spring_positive_log_coefficient": -1.0556235937764558e-14,
+      "spring_positive_mass_product_exponent": -7.847921843455281e-16,
+      "spring_positive_k_exponent": 1.0000000000000016,
+      "spring_positive_r_exponent": 1.0000000000000038,
+      "spring_positive_L_exponent": -1.902141415643449e-15,
+      "spring_negative_log_coefficient": -1.1286290675570528e-14,
+      "spring_negative_mass_product_exponent": -9.238789473823967e-16,
+      "spring_negative_k_exponent": 1.0000000000000016,
+      "spring_negative_r_exponent": -7.753002931257033e-16,
+      "spring_negative_L_exponent": 1.000000000000003,
+      "inertia_mass_exponent": -1.0
+    },
+    "physical_G_kpc_km2_s2_Msun": 4.300917270036279e-06,
+    "G_reference": "CODATA 2022",
+    "G_relative_standard_uncertainty": 2.2474266964325848e-05,
+    "constants_documentation": "https://docs.astropy.org/en/stable/constants/",
+    "training_domain": {
+      "each_mass_dimensionless": [
+        0.25,
+        4.0
+      ],
+      "separation_dimensionless": [
+        0.4,
+        8.0
+      ]
+    },
+    "default_units": {
+      "mass_solar": 10000000000.0,
+      "length_kpc": 25.0,
+      "time_seconds": 1.8598589708178064e+16
+    },
+    "declared_bridge_check_domain": {
+      "neighbor_to_target_mass_ratio": [
+        0.01,
+        100.0
+      ],
+      "target_mass_dimensionless": [
+        0.25,
+        4.0
+      ],
+      "separation_dimensionless": [
+        0.1,
+        100.0
+      ]
+    },
+    "spring": "disabled with K=0; L=1 is an inactive placeholder",
+    "source_of_acceleration": "original CompactPhysicsNet.forward (net_force * inertia)",
+    "source_of_tidal_derivative": "torch.autograd of that forward pass, not substituted Newtonian exponents",
+    "interpretation": "projected stellar-mass point-source proxy; not a true or total-mass gravitational field",
+    "SFR_used": false
+  },
+  "original_source_and_weights_unchanged": true,
+  "SFR_or_new_outcome_files_read": false,
+  "claim_boundary": "These tests validate frozen-network transfer, derivatives and units against point gravity. They neither validate stellar masses as total gravitating masses nor infer true 3D tidal fields or star-formation causality."
+}

@@ -6,9 +6,9 @@ import hashlib
 import importlib.metadata
 from pathlib import Path
 
-from app.services.research_tasks.contracts import AnchorInputs, BaoInputs, Union3Inputs, tool_input
+from app.services.research_tasks.contracts import AnchorInputs, BaoInputs, NewtonSfrInputs, Union3Inputs, tool_input
 
-WORKFLOWS = {"h0_anchor_comparison", "desi_dr2_bao_lcdm", "union3_registered"}
+WORKFLOWS = {"h0_anchor_comparison", "desi_dr2_bao_lcdm", "union3_registered", "newton_sfr_replay"}
 BAO_SCOPE = (
     "DESI DR2 BAO-only flat LCDM study using the registered released mean vector "
     "and covariance. No independent H0 measurement is claimed. "
@@ -17,6 +17,8 @@ BAO_SCOPE = (
 
 
 def normalize_inputs(workflow: str, inputs: dict) -> dict:
+    if workflow == "newton_sfr_replay":
+        return NewtonSfrInputs.model_validate(inputs).model_dump()
     if workflow == "h0_anchor_comparison":
         return AnchorInputs.model_validate(inputs).model_dump()
     if workflow == "desi_dr2_bao_lcdm":
@@ -28,6 +30,9 @@ def normalize_inputs(workflow: str, inputs: dict) -> dict:
 
 def step_definitions(workflow: str, inputs: dict, *, title: str | None = None) -> list[dict]:
     normalized = normalize_inputs(workflow, inputs)
+    if workflow == "newton_sfr_replay":
+        return [{"key": "replay_newton_sfr", "tool_name": "replay_newton_sfr",
+                 "inputs": normalized, "dependencies": [], "position": 0}]
     if workflow == "union3_registered":
         items = [("submit_registered", "union3_registered_audit", normalized),
                  ("primary_compute", "union3_primary_worker", normalized),
@@ -75,6 +80,11 @@ def runtime_manifest(workflow: str) -> dict:
         paths.extend([services / "union3_research_loop.py", services / "worker_protocol.py",
                       services / "research_tasks" / "formal.py", services / "research_tasks" / "budgets.py",
                       services / "research_tasks" / "control.py"])
+    if workflow == "newton_sfr_replay":
+        paths.extend(sorted((services / "newton_sfr").glob("*.py")))
+        paths.extend([services / "ai_tools" / "newton_sfr.py",
+                      services / "research_tasks" / "projection.py",
+                      backend / "requirements-newton-sfr.txt"])
     files = {str(path.relative_to(backend)): hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
     versions = {}
     for name in ("numpy", "scipy", "astropy", "emcee"):
@@ -82,7 +92,11 @@ def runtime_manifest(workflow: str) -> dict:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             versions[name] = "unavailable"
-    return {"protocol": "standard-astro-task/2", "workflow": workflow, "files": files, "libraries": versions}
+    manifest = {"protocol": "standard-astro-task/2", "workflow": workflow, "files": files, "libraries": versions}
+    if workflow == "newton_sfr_replay":
+        from app.services.ai_tools.newton_sfr import replay_runtime_manifest
+        manifest["newton_sfr"] = replay_runtime_manifest()
+    return manifest
 
 
 def execution_input(step, predecessors: list[dict]) -> dict:

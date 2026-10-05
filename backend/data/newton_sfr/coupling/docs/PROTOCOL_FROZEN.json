@@ -1,0 +1,21 @@
+{
+  "frozen_at_utc": "2026-10-04T21:28:35.960869+00:00",
+  "status": "frozen before new SFR association or training",
+  "historical_SFR_exposure": true,
+  "preflight_corrections": "Before new outcome use, graph expanded to all tracer-tracer edges and protocol hash salt; explicit finite R90 added, with unchanged final sample counts. No preflight SFR models or associations.",
+  "sha256": {
+    "docs/FROZEN_PROTOCOL.md": "b31a7345799d394ebf688751d0a35d8314ccd762f4d66e1aaf04c080a28e1c76",
+    "docs/PROTOCOL.md": "b31a7345799d394ebf688751d0a35d8314ccd762f4d66e1aaf04c080a28e1c76",
+    "src/prepare_neighbors.py": "a622f003f5eafa5b0adc23161404c928c3a33f7759c11f0960da3e28619a82d6",
+    "src/prepare_features.py": "745a5385af17bfd48c5c702c1bce4dedb791a3086022596dd142fa7369af0c70",
+    "src/newton_bridge.py": "b907443c861ec87ce9d8dbb8377baa4132a7b7f9e90519fd14964658a4df9c92",
+    "data/coupling_features.parquet": "935dc2a1584bbb277486bed7c29b9f4d6775d0532d85ba90f8623f2d5d6e361c",
+    "data/eligible_hosts.parquet": "2d4c31cd230900eb2f6603ae41a515a546efaeb90f90a77c5a2dfba54934edeb",
+    "data/neighbor_tracers.parquet": "3c08c7f930ac06811a03f071ee1daa6e9bcb9f1e8eaa8a29cb1c1b940159eb36",
+    "data/candidate_pairs.parquet": "3d44b1b22c6ad1f9e88c52fe72838d46f30e6d8fca71876b145a0ad589398dfc",
+    "data/group_graph_edges.parquet": "d154a4b86eec181c4b044297db4184296c035f818a960403513598c75b85e670",
+    "data/group_split.csv": "8ff4ec139f3ab902014d4e87df8609404c104abfd8b19f87841a25add81d6702",
+    "results/newton_bridge_verification.json": "9b60da73334c30959668e98ba16bb954ad824e4563a156d7fa1c92eb02410b0b",
+    "results/feature_preparation.json": "4b24a6e7cc2923e8f5b89103055fcb542c91b8c979f1dbab951ec31a93e335eb"
+  }
+}

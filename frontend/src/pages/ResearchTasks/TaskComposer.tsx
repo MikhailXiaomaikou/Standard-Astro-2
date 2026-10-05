@@ -20,7 +20,7 @@ export default function TaskComposer({ initialGoal = "", chatSessionId, ensureSe
   const request = useRef<{ signature: string; key: string; sessionId?: string | null } | null>(null);
   const active = useRef(false);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  const valid = !!title.trim() && !!goal.trim() && (!("source_document_id" in inputs) || !!(workspaceId && inputs.source_document_id && inputs.candidate_id && inputs.workflow_key));
+  const valid = !!title.trim() && !!goal.trim() && (!("source_document_id" in inputs) || !!(workspaceId && inputs.source_document_id && inputs.candidate_id && inputs.workflow_key)) && (workflow !== "newton_sfr_replay" || ("study" in inputs && inputs.study === "sdss_newton_sfr_20261004"));
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy || !valid) return;
@@ -37,17 +37,17 @@ export default function TaskComposer({ initialGoal = "", chatSessionId, ensureSe
     } catch (failure) { if (active.current) setError(taskError(failure, t("tasks.error"))); }
     finally { if (active.current) setBusy(false); }
   }
-  const method = workflow === "union3_registered" ? "tasks.channel.union3" : workflow === "h0_anchor_comparison" ? "tasks.method" : "tasks.bao_method";
+  const method = workflow === "newton_sfr_replay" ? "tasks.newton.title" : workflow === "union3_registered" ? "tasks.channel.union3" : workflow === "h0_anchor_comparison" ? "tasks.method" : "tasks.bao_method";
   return <form className="task-create" onSubmit={(event) => { void submit(event); }}>
     <span className="tasks-section-number">01 / {t("tasks.define")}</span><h2>{t("tasks.new")}</h2>
     <p className="task-scope">{t("tasks.channel.planner_origin")}</p>
     {error && <p className="tasks-error" role="alert">{error}</p>}
     <label><span>{t("tasks.name")}</span><input required maxLength={180} value={title} disabled={busy} onChange={(event) => setTitle(event.target.value)} placeholder={t("tasks.name_placeholder")} /></label>
     <label><span>{t("tasks.goal")}</span><textarea required maxLength={4000} rows={3} value={goal} disabled={busy} onChange={(event) => setGoal(event.target.value)} placeholder={t("tasks.goal_placeholder")} /></label>
-    <label><span>{t("tasks.workflow")}</span><select disabled={busy} value={workflow} onChange={(event) => { const next = event.target.value as TaskWorkflow; setWorkflow(next); setInputs(initialTaskInputs(next)); setWorkspaceId(""); }}><option value="desi_dr2_bao_lcdm">{t("tasks.bao_method")}</option><option value="h0_anchor_comparison">{t("tasks.method")}</option><option value="union3_registered">{t("tasks.channel.union3")}</option></select></label>
-    <div className="task-method"><strong>{t(method)}</strong><p>{t(workflow === "union3_registered" ? "tasks.channel.union3_body" : workflow === "h0_anchor_comparison" ? "tasks.method_body" : "tasks.bao_body")}</p></div>
+    <label><span>{t("tasks.workflow")}</span><select disabled={busy} value={workflow} onChange={(event) => { const next = event.target.value as TaskWorkflow; setWorkflow(next); setInputs(initialTaskInputs(next)); setWorkspaceId(""); }}><option value="desi_dr2_bao_lcdm">{t("tasks.bao_method")}</option><option value="h0_anchor_comparison">{t("tasks.method")}</option><option value="union3_registered">{t("tasks.channel.union3")}</option><option value="newton_sfr_replay">{t("tasks.newton.title")}</option></select></label>
+    <div className="task-method"><strong>{t(method)}</strong><p>{t(workflow === "newton_sfr_replay" ? "tasks.newton.body" : workflow === "union3_registered" ? "tasks.channel.union3_body" : workflow === "h0_anchor_comparison" ? "tasks.method_body" : "tasks.bao_body")}</p></div>
     <fieldset disabled={busy}>{"source_document_id" in inputs ? <Union3SourcePicker workspaceId={workspaceId} setWorkspaceId={setWorkspaceId} value={inputs} onChange={setInputs} /> : <TaskInputsForm value={inputs} onChange={setInputs} disabled={busy} />}</fieldset>
-    <p className="task-scope">{t(workflow === "union3_registered" ? "tasks.channel.union3_scope" : workflow === "h0_anchor_comparison" ? "tasks.scope" : "tasks.bao_scope")}</p>
+    <p className="task-scope">{t(workflow === "newton_sfr_replay" ? "tasks.newton.scope" : workflow === "union3_registered" ? "tasks.channel.union3_scope" : workflow === "h0_anchor_comparison" ? "tasks.scope" : "tasks.bao_scope")}</p>
     <button className="btn-primary" type="submit" disabled={busy || !valid}>{t(busy ? "tasks.saving" : "tasks.create")}</button>
   </form>;
 }

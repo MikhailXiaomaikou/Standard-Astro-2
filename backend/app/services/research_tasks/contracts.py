@@ -26,14 +26,16 @@ class AnchorInputs(StrictModel):
 class TaskCreate(StrictModel):
     title: str = Field(min_length=1, max_length=180)
     goal: str = Field(min_length=1, max_length=4000)
-    workflow: Literal["h0_anchor_comparison", "desi_dr2_bao_lcdm", "union3_registered"] = "h0_anchor_comparison"
-    inputs: "AnchorInputs | BaoInputs | Union3Inputs" = Field(default_factory=AnchorInputs)
+    workflow: Literal["h0_anchor_comparison", "desi_dr2_bao_lcdm", "union3_registered", "newton_sfr_replay"] = "h0_anchor_comparison"
+    inputs: "AnchorInputs | BaoInputs | Union3Inputs | NewtonSfrInputs" = Field(default_factory=AnchorInputs)
     workspace_id: UUID | None = None
     chat_session_id: UUID | None = None
     idempotency_key: str = Field(min_length=8, max_length=128)
 
     @model_validator(mode="after")
     def matching_workflow(self):
+        if self.workflow == "newton_sfr_replay" and not isinstance(self.inputs, NewtonSfrInputs):
+            raise ValueError("NewtonNet replay requires its fixed frozen study inputs")
         if self.workflow == "union3_registered" and (not isinstance(self.inputs, Union3Inputs) or self.workspace_id is None):
             raise ValueError("Union3 requires its registered source inputs and an owned workspace")
         if self.workflow == "desi_dr2_bao_lcdm" and not isinstance(self.inputs, BaoInputs):
@@ -56,12 +58,16 @@ class Union3Inputs(StrictModel):
     workflow_key: str = Field(min_length=1, max_length=255)
 
 
+class NewtonSfrInputs(StrictModel):
+    study: Literal["sdss_newton_sfr_20261004"]
+
+
 class VersionCommand(StrictModel):
     expected_version: int = Field(ge=1)
 
 
 class PlanCreate(VersionCommand):
-    inputs: AnchorInputs | BaoInputs | Union3Inputs
+    inputs: AnchorInputs | BaoInputs | Union3Inputs | NewtonSfrInputs
 
 
 class PlanView(BaseModel):
