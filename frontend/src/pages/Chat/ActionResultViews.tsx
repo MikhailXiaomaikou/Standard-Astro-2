@@ -142,12 +142,12 @@ function CitationModal({ objectName, onClose }: { objectName: string; onClose: (
         {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
         {!loading && refs.length === 0 && !error && <p>No references found.</p>}
         {refs.map((ref) => (
-          <div key={ref.bibcode} style={{ marginBottom: 12, padding: 8, background: "rgba(255,255,255,0.05)", borderRadius: 6 }}>
+          <div key={ref.bibcode} style={{ marginBottom: 12, padding: 8, background: "color-mix(in srgb, var(--text) 4%, transparent)", borderRadius: 6 }}>
             <div style={{ fontWeight: 600, fontSize: "0.85rem" }}>{ref.title}</div>
-            <div style={{ fontSize: "0.75rem", color: "rgba(255,255,255,0.6)", marginTop: 2 }}>
+            <div style={{ fontSize: "0.75rem", color: "var(--text-2)", marginTop: 2 }}>
               {ref.authors.slice(0, 3).join(", ")}{ref.authors.length > 3 ? " et al." : ""} ({ref.year})
             </div>
-            <div style={{ fontSize: "0.72rem", color: "rgba(255,255,255,0.4)", marginTop: 2 }}>
+            <div style={{ fontSize: "0.72rem", color: "var(--text-3)", marginTop: 2 }}>
               {ref.bibcode}
               {ref.doi && <span> | doi:{ref.doi}</span>}
             </div>

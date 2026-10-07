@@ -677,7 +677,7 @@ function OperationLogSection() {
       <p className="settings-desc">
         {t("account.log.description")}
       </p>
-      <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
         <button className="btn-primary" onClick={handleExportMarkdown} disabled={log.length === 0}>
           {t("account.log.export")}
         </button>
@@ -689,12 +689,12 @@ function OperationLogSection() {
         </button>
       </div>
       {log.length === 0 ? (
-        <p style={{ color: "rgba(255,255,255,0.5)", fontSize: "0.85rem" }}>{t("account.log.empty")}</p>
+        <p style={{ color: "var(--text-3)", fontSize: "0.85rem" }}>{t("account.log.empty")}</p>
       ) : (
         <div style={{ maxHeight: 300, overflowY: "auto", fontSize: "0.8rem" }}>
           {log.slice().reverse().map((entry, i) => (
             <div key={i} style={{ padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
-              <span style={{ color: "rgba(255,255,255,0.5)", marginRight: 8 }}>
+              <span style={{ color: "var(--text-3)", marginRight: 8 }}>
                 {new Date(entry.timestamp).toLocaleString(lang)}
               </span>
               <span style={{ color: "color-mix(in srgb, var(--info) 90%, transparent)", marginRight: 8 }}>[{operationLabel(entry.type)}]</span>

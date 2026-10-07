@@ -47,6 +47,7 @@
 .workspace-page h1,
 .workspace-header h1 { margin: 0; }
 .workspace-layout { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 22px; align-items: start; }
+.workspace-layout > * { min-width: 0; }
 .workspace-file-list {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -67,6 +68,7 @@
 .workspace-file-list li { padding: 9px 10px; border-radius: 9px; font-size: 13.5px; cursor: pointer; list-style: none; }
 .workspace-file-list li:hover { background: var(--surface-2); }
 .workspace-detail {
+  overflow-wrap: anywhere;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
@@ -83,6 +85,25 @@
   padding: 14px 16px;
 }
 
+/* ── Team ── */
+.team-tabs {
+  max-width: 100%;
+  overflow-x: auto;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.team-tab { border-radius: 9px; white-space: nowrap; font-size: 13px; }
+.team-tab.active { background: var(--surface); box-shadow: var(--shadow-sm), inset 0 0 0 1px var(--line); }
+
 @media (max-width: 900px) {
-  .workspace-layout { grid-template-columns: 1fr; }
+  .workspace-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 720px) {
+  .settings-key-form { flex-wrap: wrap; align-items: stretch; }
+  .settings-key-form > * { flex: 1 1 100%; min-width: 0; }
+  .settings-select { width: 100%; max-width: 100%; min-width: 0; }
 }

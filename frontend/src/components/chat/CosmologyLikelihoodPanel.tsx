@@ -137,7 +137,7 @@ function DatasetList({ datasets }: { datasets: DatasetEntry[] }) {
               border: "1px solid var(--color-border)",
               borderRadius: 6,
               padding: "7px 8px",
-              background: "rgba(255,255,255,0.45)",
+              background: "color-mix(in srgb, var(--surface) 45%, transparent)",
             }}
           >
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
