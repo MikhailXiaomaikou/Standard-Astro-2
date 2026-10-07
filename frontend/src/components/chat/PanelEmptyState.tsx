@@ -50,8 +50,8 @@ function toneForStatus(status: string): Tone {
   const key = status.toUpperCase();
   if (key === "FAILED" || key === "ERROR") {
     return {
-      bg: "rgba(239, 68, 68, 0.08)",
-      border: "#ef4444",
+      bg: "color-mix(in srgb, var(--danger) 8%, transparent)",
+      border: "color-mix(in srgb, var(--danger) 45%, transparent)",
       fg: "#7f1d1d",
       icon: "⚠",
       defaultTitle: "Tool failed",
@@ -60,7 +60,7 @@ function toneForStatus(status: string): Tone {
   }
   if (key === "UNAVAILABLE" || key === "MAINTENANCE") {
     return {
-      bg: "rgba(127, 127, 127, 0.08)",
+      bg: "color-mix(in srgb, var(--text) 8%, transparent)",
       border: "var(--color-border)",
       fg: "var(--color-text-secondary)",
       icon: "🛠",
@@ -71,8 +71,8 @@ function toneForStatus(status: string): Tone {
   }
   if (key === "EMPTY") {
     return {
-      bg: "rgba(255, 183, 0, 0.10)",
-      border: "#d99a00",
+      bg: "color-mix(in srgb, var(--warn) 10%, transparent)",
+      border: "color-mix(in srgb, var(--warn) 45%, transparent)",
       fg: "#8a5b00",
       icon: "∅",
       defaultTitle: "No data returned",
@@ -82,8 +82,8 @@ function toneForStatus(status: string): Tone {
   }
   if (key === "PARTIAL") {
     return {
-      bg: "rgba(255, 183, 0, 0.08)",
-      border: "#d99a00",
+      bg: "color-mix(in srgb, var(--warn) 8%, transparent)",
+      border: "color-mix(in srgb, var(--warn) 45%, transparent)",
       fg: "#8a5b00",
       icon: "◐",
       defaultTitle: "Partial result",
@@ -93,8 +93,8 @@ function toneForStatus(status: string): Tone {
   }
   if (key === "BLOCKED") {
     return {
-      bg: "rgba(239, 68, 68, 0.06)",
-      border: "#ef4444",
+      bg: "color-mix(in srgb, var(--danger) 6%, transparent)",
+      border: "color-mix(in srgb, var(--danger) 45%, transparent)",
       fg: "#7f1d1d",
       icon: "✕",
       defaultTitle: "Result blocked",
@@ -103,7 +103,7 @@ function toneForStatus(status: string): Tone {
     };
   }
   return {
-    bg: "rgba(127, 127, 127, 0.08)",
+    bg: "color-mix(in srgb, var(--text) 8%, transparent)",
     border: "var(--color-border)",
     fg: "var(--color-text-secondary)",
     icon: "ℹ",

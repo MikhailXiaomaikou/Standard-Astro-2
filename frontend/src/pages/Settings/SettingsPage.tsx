@@ -168,8 +168,8 @@ export default function SettingsPage() {
         <div
           role="note"
           style={{
-            background: "rgba(34, 197, 94, 0.08)",
-            border: "1px solid rgba(34, 197, 94, 0.35)",
+            background: "color-mix(in srgb, var(--ok) 8%, transparent)",
+            border: "1px solid color-mix(in srgb, var(--ok) 35%, transparent)",
             borderLeft: "3px solid var(--color-green, #22c55e)",
             padding: "0.55rem 0.8rem",
             borderRadius: 6,
@@ -697,7 +697,7 @@ function OperationLogSection() {
               <span style={{ color: "rgba(255,255,255,0.5)", marginRight: 8 }}>
                 {new Date(entry.timestamp).toLocaleString(lang)}
               </span>
-              <span style={{ color: "rgba(56,189,248,0.9)", marginRight: 8 }}>[{operationLabel(entry.type)}]</span>
+              <span style={{ color: "color-mix(in srgb, var(--info) 90%, transparent)", marginRight: 8 }}>[{operationLabel(entry.type)}]</span>
               <span>{entry.detail}</span>
             </div>
           ))}

@@ -41,8 +41,8 @@
 }
 
 .claim-safety-note {
-  background: rgba(21, 119, 91, .08);
-  border-left: 3px solid #15775b;
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  border-left: 3px solid var(--ok);
   display: grid;
   gap: .25rem;
   max-width: 380px;
@@ -119,8 +119,8 @@
 
 .claim-history-list button:hover,
 .claim-history-list button.active {
-  background: rgba(36, 91, 140, .07);
-  border-color: rgba(36, 91, 140, .28);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 .claim-history-list span {
@@ -146,14 +146,14 @@
   white-space: nowrap;
 }
 
-.claim-status { background: rgba(47, 70, 91, .1); }
-.status-running, .status-queued { background: rgba(183, 115, 25, .14); color: #80500e; }
-.status-completed { background: rgba(21, 119, 91, .13); color: #0f654c; }
-.status-failed_retryable, .status-failed_final { background: rgba(167, 48, 48, .13); color: #952a2a; }
-.verdict-supported { background: rgba(21, 119, 91, .13); color: #0f654c; }
-.verdict-withheld { background: rgba(183, 115, 25, .14); color: #80500e; }
-.verdict-capability_gap { background: rgba(49, 91, 151, .13); color: #285888; }
-.verdict-pending { background: rgba(47, 70, 91, .1); }
+.claim-status { background: color-mix(in srgb, var(--text) 10%, transparent); }
+.status-running, .status-queued { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.status-completed { background: color-mix(in srgb, var(--ok) 13%, transparent); color: var(--ok); }
+.status-failed_retryable, .status-failed_final { background: color-mix(in srgb, var(--danger) 13%, transparent); color: var(--danger); }
+.verdict-supported { background: color-mix(in srgb, var(--ok) 13%, transparent); color: var(--ok); }
+.verdict-withheld { background: color-mix(in srgb, var(--warn) 14%, transparent); color: var(--warn); }
+.verdict-capability_gap { background: color-mix(in srgb, var(--info) 13%, transparent); color: var(--info); }
+.verdict-pending { background: color-mix(in srgb, var(--text) 10%, transparent); }
 
 .claim-warning,
 .claim-error,
@@ -163,12 +163,12 @@
   padding: .75rem .9rem;
 }
 
-.claim-warning { background: rgba(183, 115, 25, .08); border-left: 3px solid #b77319; }
-.claim-error { background: rgba(167, 48, 48, .09); border-left: 3px solid #a73030; display: grid; gap: .2rem; }
+.claim-warning { background: color-mix(in srgb, var(--warn) 8%, transparent); border-left: 3px solid var(--warn); }
+.claim-error { background: color-mix(in srgb, var(--danger) 9%, transparent); border-left: 3px solid var(--danger); display: grid; gap: .2rem; }
 .claim-verification { display: grid; gap: .2rem; }
-.claim-verification.valid { background: rgba(21, 119, 91, .09); border-left: 3px solid #15775b; }
-.claim-verification.invalid { background: rgba(167, 48, 48, .09); border-left: 3px solid #a73030; }
-.claim-inline-error { color: #a73030; }
+.claim-verification.valid { background: color-mix(in srgb, var(--ok) 9%, transparent); border-left: 3px solid var(--ok); }
+.claim-verification.invalid { background: color-mix(in srgb, var(--danger) 9%, transparent); border-left: 3px solid var(--danger); }
+.claim-inline-error { color: var(--danger); }
 
 .claim-meta {
   display: grid;
@@ -184,10 +184,10 @@
 .claim-detail h3 { font-size: 1rem; margin: 0 0 .75rem; }
 
 .claim-results { display: grid; gap: .55rem; }
-.claim-result { border-left: 3px solid #89929c; padding: .5rem .7rem; }
-.claim-result.verdict-supported { border-left-color: #15775b; }
-.claim-result.verdict-withheld { border-left-color: #b77319; }
-.claim-result.verdict-capability_gap { border-left-color: #315b97; }
+.claim-result { border-left: 3px solid var(--text-3); padding: .5rem .7rem; }
+.claim-result.verdict-supported { border-left-color: var(--ok); }
+.claim-result.verdict-withheld { border-left-color: var(--warn); }
+.claim-result.verdict-capability_gap { border-left-color: var(--info); }
 .claim-result > div { display: flex; gap: .6rem; }
 .claim-result p { margin: .35rem 0; }
 .claim-result small { color: var(--color-text-secondary, #68717c); }
@@ -203,9 +203,9 @@
 }
 .claim-parse-coverage strong { color: inherit; }
 .claim-parse-coverage.coverage-unparsed_residual {
-  background: rgba(183, 115, 25, .08);
-  border-left: 2px solid #b77319;
-  color: #80500e;
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  border-left: 2px solid var(--warn);
+  color: var(--warn);
   padding: .35rem .5rem;
 }
 

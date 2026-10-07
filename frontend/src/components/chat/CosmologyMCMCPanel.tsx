@@ -122,20 +122,20 @@ const TIER_STYLE: Record<ChainTier, { label: string; color: string; bg: string; 
   publication: {
     label: "publication-ready",
     color: "var(--color-green)",
-    bg: "rgba(34, 197, 94, 0.08)",
+    bg: "color-mix(in srgb, var(--ok) 8%, transparent)",
     border: "var(--color-green)",
   },
   exploratory: {
     label: "exploratory",
-    color: "#a06500",
-    bg: "rgba(255, 183, 0, 0.12)",
-    border: "#d99a00",
+    color: "var(--warn)",
+    bg: "color-mix(in srgb, var(--warn) 12%, transparent)",
+    border: "color-mix(in srgb, var(--warn) 45%, transparent)",
   },
   blocked: {
     label: "blocked — do not cite",
-    color: "#7f1d1d",
-    bg: "rgba(239, 68, 68, 0.10)",
-    border: "#ef4444",
+    color: "var(--danger)",
+    bg: "color-mix(in srgb, var(--danger) 10%, transparent)",
+    border: "color-mix(in srgb, var(--danger) 45%, transparent)",
   },
 };
 
@@ -191,8 +191,8 @@ export default function CosmologyMCMCPanel({ result }: { result: Record<string, 
         <div
           style={{
             padding: "6px 8px",
-            borderLeft: "3px solid #d99a00",
-            background: "rgba(255, 183, 0, 0.10)",
+            borderLeft: "3px solid var(--warn)",
+            background: "color-mix(in srgb, var(--warn) 10%, transparent)",
             color: "var(--color-text-primary)",
             marginBottom: 8,
           }}
@@ -207,8 +207,8 @@ export default function CosmologyMCMCPanel({ result }: { result: Record<string, 
         <div
           style={{
             padding: "6px 8px",
-            borderLeft: "3px solid #ef4444",
-            background: "rgba(239, 68, 68, 0.08)",
+            borderLeft: "3px solid var(--danger)",
+            background: "color-mix(in srgb, var(--danger) 8%, transparent)",
             color: "var(--color-text-primary)",
             marginBottom: 8,
           }}
@@ -225,8 +225,8 @@ export default function CosmologyMCMCPanel({ result }: { result: Record<string, 
         <div
           style={{
             padding: "6px 8px",
-            borderLeft: "3px solid #2fbf71",
-            background: "rgba(34, 197, 94, 0.08)",
+            borderLeft: "3px solid var(--ok)",
+            background: "color-mix(in srgb, var(--ok) 8%, transparent)",
             color: "var(--color-text-primary)",
             marginBottom: 8,
           }}

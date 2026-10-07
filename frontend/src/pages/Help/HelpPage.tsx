@@ -308,7 +308,7 @@ function QuickStartTab({ lang }: { lang: Lang }) {
               height: 32,
               borderRadius: "50%",
               background: "var(--color-accent)",
-              color: "#fff",
+              color: "var(--text-on-accent)",
               fontWeight: 700,
               fontSize: "0.85rem",
               flexShrink: 0,

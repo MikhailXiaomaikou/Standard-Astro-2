@@ -76,11 +76,12 @@ export const landingTranslations: Record<string, Record<Lang, string>> = {
     es: "Una frase que expresa un valor medido: posterior, ajuste, significancia o tensión.",
   },
   "home.chain.claim_records": {
-    en: "Each number in a reply is checked against claimable tool output from the same turn.",
-    zh: "回复中的每个数字都会与同一轮次中可引用的工具输出核对。",
-    fr: "Chaque nombre d’une réponse est comparé aux sorties d’outil citables du même tour.",
-    es: "Cada número de una respuesta se contrasta con salidas citables de herramientas del mismo turno.",
+    en: "Numeric claims in a reply are matched against tool output from the same turn; an unmatched number sends the reply back for rewriting or blocks it.",
+    zh: "回复中的数值主张会与同一轮次的工具输出逐一比对；无法匹配的数字会让回复被要求重写或直接被拦截。",
+    fr: "Les affirmations chiffrées d’une réponse sont comparées aux sorties d’outil du même tour ; un nombre sans correspondance renvoie la réponse en réécriture ou la bloque.",
+    es: "Las afirmaciones numéricas de una respuesta se cotejan con la salida de herramientas del mismo turno; un número sin correspondencia devuelve la respuesta para reescribirla o la bloquea.",
   },
+
   "home.chain.claim_refuses": {
     en: "Numbers that come only from abstracts, earlier chats, pasted transcripts or user assumptions.",
     zh: "仅来自摘要、以往对话、粘贴的记录或用户假设的数字。",

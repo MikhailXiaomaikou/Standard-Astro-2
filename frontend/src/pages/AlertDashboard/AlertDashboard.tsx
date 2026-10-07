@@ -179,7 +179,7 @@ function DetailPanel({ alert, onClose }: { alert: TransientAlert; onClose: () =>
                   ra: alert.ra,
                   dec: alert.dec,
                   name: alert.source_id,
-                  color: "#ef4444",
+                  color: "var(--danger)",
                   popup: `${alert.classification ?? "Unclassified"} | ${alert.source}`,
                 },
               ]}

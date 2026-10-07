@@ -53,16 +53,16 @@ export class ErrorBoundary extends Component<Props, State> {
           role="alert"
           style={{
             padding: 16,
-            border: "1px solid #ddd",
+            border: "1px solid var(--line-strong)",
             borderRadius: 8,
-            background: "#fff8f8",
+            background: "var(--danger-soft)",
             margin: 12,
           }}
         >
           <div style={{ fontWeight: 600, marginBottom: 6 }}>
             Failed to load {this.props.label ?? "this section"}.
           </div>
-          <div style={{ fontSize: 13, color: "#555", marginBottom: 10 }}>
+          <div style={{ fontSize: 13, color: "var(--text-2)", marginBottom: 10 }}>
             {error.message}
           </div>
           <button className="btn-secondary btn-small" onClick={this.retry}>

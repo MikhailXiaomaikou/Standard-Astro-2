@@ -89,15 +89,15 @@ function gaussianRecordLabel(entry: DatasetEntry): string {
 function statusTone(status: string | undefined): { label: string; color: string; bg: string; border: string } {
   const key = String(status || "unknown").toLowerCase();
   if (key === "ready") {
-    return { label: "ready", color: "#1b7f42", bg: "rgba(34, 197, 94, 0.10)", border: "#2fbf71" };
+    return { label: "ready", color: "var(--ok)", bg: "color-mix(in srgb, var(--ok) 10%, transparent)", border: "color-mix(in srgb, var(--ok) 45%, transparent)" };
   }
   if (key === "external_likelihood" || key === "external_cobaya" || key === "external_cosmosis") {
-    return { label: "external likelihood", color: "#8a5b00", bg: "rgba(255, 183, 0, 0.13)", border: "#d99a00" };
+    return { label: "external likelihood", color: "var(--warn)", bg: "color-mix(in srgb, var(--warn) 13%, transparent)", border: "color-mix(in srgb, var(--warn) 45%, transparent)" };
   }
   if (key === "compressed_gaussian") {
-    return { label: "compressed gaussian", color: "#155e75", bg: "rgba(14, 165, 233, 0.10)", border: "#0ea5e9" };
+    return { label: "compressed gaussian", color: "var(--info)", bg: "color-mix(in srgb, var(--info) 10%, transparent)", border: "color-mix(in srgb, var(--info) 45%, transparent)" };
   }
-  return { label: key.replace(/_/g, " "), color: "#7b2d26", bg: "rgba(123, 45, 38, 0.10)", border: "#b66a61" };
+  return { label: key.replace(/_/g, " "), color: "var(--accent)", bg: "color-mix(in srgb, var(--accent) 10%, transparent)", border: "color-mix(in srgb, var(--danger) 45%, transparent)" };
 }
 
 function Badge({ children, status }: { children: string; status?: string }) {
@@ -219,8 +219,8 @@ export default function CosmologyLikelihoodPanel({ result }: { result: Record<st
         <div
           style={{
             padding: "6px 8px",
-            borderLeft: "3px solid #d99a00",
-            background: "rgba(255, 183, 0, 0.10)",
+            borderLeft: "3px solid var(--warn)",
+            background: "color-mix(in srgb, var(--warn) 10%, transparent)",
             color: "var(--color-text-primary)",
             marginBottom: 8,
           }}
@@ -231,7 +231,7 @@ export default function CosmologyLikelihoodPanel({ result }: { result: Record<st
       )}
 
       {warnings.map((warning) => (
-        <div key={warning} style={{ color: "#8a5b00", marginBottom: 4 }}>⚠ {warning}</div>
+        <div key={warning} style={{ color: "var(--warn)", marginBottom: 4 }}>⚠ {warning}</div>
       ))}
 
       {isDataProduct ? (
@@ -311,7 +311,7 @@ export default function CosmologyLikelihoodPanel({ result }: { result: Record<st
                       </div>
                     ) : null}
                     {notRun.length ? (
-                      <div style={{ color: "#8a5b00", fontSize: "0.72rem", marginTop: 2 }}>
+                      <div style={{ color: "var(--warn)", fontSize: "0.72rem", marginTop: 2 }}>
                         not numerically included: {notRun.map((entry) => entry.key || entry.display_name || "dataset").join(", ")}
                       </div>
                     ) : null}

@@ -76,7 +76,7 @@ export function ShareModal({
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 16 }}>
-              <div style={{ padding: 14, borderRadius: 12, background: "rgba(15,23,42,0.04)" }}>
+              <div style={{ padding: 14, borderRadius: 12, background: "color-mix(in srgb, var(--text) 4%, transparent)" }}>
                 <h4 style={{ marginTop: 0 }}>Create Share Link</h4>
                 <div style={{ display: "grid", gap: 10 }}>
                   <label>
@@ -136,7 +136,7 @@ export function ShareModal({
                 </div>
               </div>
 
-              <div style={{ padding: 14, borderRadius: 12, background: "rgba(15,23,42,0.04)" }}>
+              <div style={{ padding: 14, borderRadius: 12, background: "color-mix(in srgb, var(--text) 4%, transparent)" }}>
                 <h4 style={{ marginTop: 0 }}>Version Snapshots</h4>
                 <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
                   <input
@@ -355,8 +355,8 @@ export function PaperDraftModal({
                 marginBottom: 16,
                 padding: "0.6rem 0.8rem",
                 borderRadius: 6,
-                border: "1px solid rgba(46,106,78,0.28)",
-                background: "rgba(46,106,78,0.08)",
+                border: "1px solid color-mix(in srgb, var(--ok) 28%, transparent)",
+                background: "color-mix(in srgb, var(--ok) 8%, transparent)",
                 fontSize: "0.85rem",
               }}>
                 Published read-only draft:{" "}
@@ -371,9 +371,9 @@ export function PaperDraftModal({
                 marginBottom: 16,
                 padding: "0.7rem 0.85rem",
                 borderRadius: 6,
-                border: "1px solid rgba(185,28,28,0.32)",
-                background: "rgba(254,226,226,0.7)",
-                color: "#991b1b",
+                border: "1px solid color-mix(in srgb, var(--danger) 32%, transparent)",
+                background: "var(--danger-soft)",
+                color: "var(--danger)",
                 fontSize: "0.85rem",
                 fontWeight: 700,
               }}>
@@ -389,7 +389,7 @@ export function PaperDraftModal({
             )}
 
             {paperValidation && (
-              <div style={{ marginBottom: 18, padding: 14, borderRadius: 10, background: "rgba(15,23,42,0.05)" }}>
+              <div style={{ marginBottom: 18, padding: 14, borderRadius: 10, background: "color-mix(in srgb, var(--text) 5%, transparent)" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", marginBottom: 10 }}>
                   <strong>
                     Validation: {paperValidation.overall_status} ({Math.round(paperValidation.score * 100)}%)
@@ -411,7 +411,7 @@ export function PaperDraftModal({
                 </div>
                 <div style={{ display: "grid", gap: 10 }}>
                   {paperValidation.checks.map((check) => (
-                    <div key={check.name} style={{ border: "1px solid rgba(15,23,42,0.08)", borderRadius: 8, padding: 10, background: "#fff" }}>
+                    <div key={check.name} style={{ border: "1px solid color-mix(in srgb, var(--text) 8%, transparent)", borderRadius: 8, padding: 10, background: "var(--surface)" }}>
                       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center" }}>
                         <strong>{check.name.replace(/_/g, " ")}</strong>
                         <span style={{

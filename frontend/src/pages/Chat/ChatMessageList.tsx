@@ -76,25 +76,25 @@ export function ChatMessageList({
                         opacity: 0.85,
                       }}>
                         {msg._thinking.map((step, i) => (
-                          <li key={i} style={{ padding: "3px 0", borderLeft: "2px solid #ccc", paddingLeft: 8, marginBottom: 2 }}>
+                          <li key={i} style={{ padding: "3px 0", borderLeft: "2px solid var(--line-strong)", paddingLeft: 8, marginBottom: 2 }}>
                             {step.kind === "agent_text" && (
                               <span>💭 {step.text}</span>
                             )}
                             {step.kind === "status" && (
                               <span>
-                                ⏳ <span style={{ color: "#4b5563" }}>{step.text}</span>
+                                ⏳ <span style={{ color: "var(--text-2)" }}>{step.text}</span>
                               </span>
                             )}
                             {step.kind === "tool_call" && (
                               <span>
                                 🔧 <strong>{step.tool}</strong>
                                 {step.iteration && step.maxIterations ? (
-                                  <code style={{ marginLeft: 6, fontSize: "0.85em", color: "#666" }}>
+                                  <code style={{ marginLeft: 6, fontSize: "0.85em", color: "var(--text-3)" }}>
                                     {step.iteration}/{step.maxIterations}
                                   </code>
                                 ) : null}
                                 {step.input && typeof step.input === "object" ? (
-                                  <code style={{ marginLeft: 6, fontSize: "0.9em", color: "#666" }}>
+                                  <code style={{ marginLeft: 6, fontSize: "0.9em", color: "var(--text-3)" }}>
                                     {JSON.stringify(step.input).slice(0, 140)}
                                   </code>
                                 ) : null}
@@ -103,11 +103,11 @@ export function ChatMessageList({
                             {step.kind === "tool_progress" && (
                               <span>
                                 ↻ <strong>{step.tool}</strong>
-                                <span style={{ marginLeft: 6, color: "#4b5563" }}>
+                                <span style={{ marginLeft: 6, color: "var(--text-2)" }}>
                                   {step.text}
                                 </span>
                                 {step.stage ? (
-                                  <code style={{ marginLeft: 6, fontSize: "0.85em", color: "#666" }}>
+                                  <code style={{ marginLeft: 6, fontSize: "0.85em", color: "var(--text-3)" }}>
                                     {step.stage}
                                   </code>
                                 ) : null}
@@ -119,33 +119,33 @@ export function ChatMessageList({
                                 {(() => {
                                   const r = step.result as { error?: string } | null;
                                   return r && typeof r === "object" && "error" in r && r.error
-                                    ? <em style={{ color: "#b00020", marginLeft: 6 }}>{String(r.error).slice(0, 120)}</em>
-                                    : <span style={{ marginLeft: 6, color: "#2e7d32" }}>{t("chat.ui.done")}</span>;
+                                    ? <em style={{ color: "var(--danger)", marginLeft: 6 }}>{String(r.error).slice(0, 120)}</em>
+                                    : <span style={{ marginLeft: 6, color: "var(--ok)" }}>{t("chat.ui.done")}</span>;
                                 })()}
                               </span>
                             )}
                             {step.kind === "workflow_budget" && (
                               <span>
                                 <strong>{t("chat.ui.budget")}</strong>
-                                <span style={{ marginLeft: 6, color: "#4b5563" }}>{step.text}</span>
+                                <span style={{ marginLeft: 6, color: "var(--text-2)" }}>{step.text}</span>
                               </span>
                             )}
                             {step.kind === "workflow_checkpoint" && (
                               <span>
                                 <strong>{t("chat.ui.checkpoint")}</strong>
-                                <span style={{ marginLeft: 6, color: "#4b5563" }}>{step.text}</span>
+                                <span style={{ marginLeft: 6, color: "var(--text-2)" }}>{step.text}</span>
                                 {step.cacheRefs && step.cacheRefs.length > 0 ? (
-                                  <code style={{ marginLeft: 6, fontSize: "0.85em", color: "#666" }}>
+                                  <code style={{ marginLeft: 6, fontSize: "0.85em", color: "var(--text-3)" }}>
                                     {step.cacheRefs.join(", ")}
                                   </code>
                                 ) : null}
                               </span>
                             )}
                             {step.kind === "tools_disabled" && step.disabled && step.disabled.length > 0 && (
-                              <span style={{ color: "#b8860b" }}>
+                              <span style={{ color: "var(--warn)" }}>
                                 🚫 <strong>{t("chat.ui.disabled_tools")}</strong>{" "}
                                 <code>{step.disabled.join(", ")}</code>
-                                <em style={{ marginLeft: 6, fontSize: "0.85em", color: "#8a6a00" }}>
+                                <em style={{ marginLeft: 6, fontSize: "0.85em", color: "var(--warn)" }}>
                                   {t("chat.ui.disabled_reason")}
                                 </em>
                               </span>
@@ -170,10 +170,10 @@ export function ChatMessageList({
                           style={{
                             margin: "0.45rem 0",
                             padding: "0.55rem 0.7rem",
-                            border: "1px solid #f4d7a1",
+                            border: "1px solid color-mix(in srgb, var(--warn) 45%, transparent)",
                             borderRadius: 6,
-                            background: "#fff8ea",
-                            color: "#6b4b12",
+                            background: "var(--warn-soft)",
+                            color: "var(--warn)",
                             fontSize: "0.85rem",
                           }}
                         >
@@ -279,7 +279,7 @@ export function ChatMessageList({
                     // disclosure so the clean step card leads, audit trail stays.
                     return isResearchTurn(msg.actions) ? (
                       <details className="chat-raw-actions">
-                        <summary style={{ cursor: "pointer", color: "#6b7280", fontSize: 12, margin: "4px 0" }}>
+                        <summary style={{ cursor: "pointer", color: "var(--text-3)", fontSize: 12, margin: "4px 0" }}>
                           {t("chat.ui.raw_cards").replace("{count}", String(msg.actions!.length))}
                         </summary>
                         {cards}

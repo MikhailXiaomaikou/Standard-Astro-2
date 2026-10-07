@@ -79,7 +79,7 @@
 .btn-primary:hover {
   background: var(--color-accent-hover);
   transform: translateY(-1px);
-  box-shadow: 0 2px 8px rgba(10, 132, 255, 0.3);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 .btn-primary:active {
@@ -112,7 +112,7 @@
 }
 
 .btn-secondary:hover {
-  background: rgba(10, 132, 255, 0.2);
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
 .btn-secondary:active {
@@ -161,7 +161,7 @@
 
 .search-input:focus {
   background: var(--color-separator);
-  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.3);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 /* ══════════════════════════════════════
@@ -333,12 +333,12 @@
 }
 
 .badge-sdss {
-  background: rgba(191, 90, 242, 0.15);
+  background: color-mix(in srgb, var(--violet) 15%, transparent);
   color: var(--color-purple);
 }
 
 .badge-gaia {
-  background: rgba(100, 210, 255, 0.15);
+  background: color-mix(in srgb, var(--info) 15%, transparent);
   color: var(--color-cyan);
 }
 
@@ -374,10 +374,10 @@
 .error-banner {
   padding: 0.85rem 1.25rem;
   margin-bottom: 1.25rem;
-  background: rgba(255, 69, 58, 0.1);
-  border: 1px solid rgba(255, 69, 58, 0.2);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 20%, transparent);
   border-radius: var(--radius-md);
-  color: #FF6961;
+  color: var(--danger);
   font-size: 0.88rem;
   animation: slideDown 0.25s var(--ease-out);
 }
@@ -390,8 +390,8 @@
 .success-banner {
   padding: 0.85rem 1.25rem;
   margin-bottom: 1.25rem;
-  background: rgba(48, 209, 88, 0.1);
-  border: 1px solid rgba(48, 209, 88, 0.2);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ok) 20%, transparent);
   border-radius: var(--radius-md);
   color: var(--color-green);
   font-size: 0.9rem;
@@ -420,8 +420,8 @@
 }
 
 .source-chip-error {
-  border-color: rgba(255, 159, 10, 0.3);
-  background: rgba(255, 159, 10, 0.06);
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+  background: color-mix(in srgb, var(--warn) 6%, transparent);
 }
 
 .source-chip-error .source-chip-label {
@@ -450,8 +450,8 @@
   justify-content: space-between;
   gap: 1rem;
   padding: 0.65rem 1rem;
-  background: rgba(255, 159, 10, 0.08);
-  border: 1px solid rgba(255, 159, 10, 0.2);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 20%, transparent);
   border-radius: var(--radius-md);
   font-size: 0.85rem;
   color: var(--color-text-secondary);
@@ -467,7 +467,7 @@
 
 .source-error-source {
   font-weight: 700;
-  color: #FF9F0A;
+  color: var(--warn);
   font-size: 0.75rem;
   letter-spacing: 0.04em;
   flex-shrink: 0;
@@ -475,7 +475,7 @@
 
 .source-error-type {
   font-weight: 600;
-  color: #FF6961;
+  color: var(--danger);
   flex-shrink: 0;
 }
 
@@ -643,7 +643,7 @@
 
 .auth-input:focus {
   background: var(--color-separator);
-  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.3);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 .auth-submit {
@@ -728,7 +728,7 @@
    ══════════════════════════════════════ */
 
 .badge-simbad {
-  background: rgba(255, 159, 10, 0.15);
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
   color: var(--color-orange);
 }
 
@@ -783,17 +783,17 @@
    ══════════════════════════════════════ */
 
 .badge-vizier {
-  background: rgba(48, 209, 88, 0.15);
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
   color: var(--color-green);
 }
 
 .badge-mast {
-  background: rgba(100, 210, 255, 0.15);
+  background: color-mix(in srgb, var(--info) 15%, transparent);
   color: var(--color-cyan);
 }
 
 .badge-ned {
-  background: rgba(255, 69, 58, 0.15);
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
   color: var(--color-red);
 }
 
@@ -928,15 +928,15 @@
    ══════════════════════════════════════ */
 
 .badge-chandra {
-  background: rgba(180, 60, 60, 0.25);
-  color: #ff6b6b;
-  border: 1px solid rgba(180, 60, 60, 0.3);
+  background: color-mix(in srgb, var(--danger) 25%, transparent);
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
 }
 
 .badge-allwise {
-  background: rgba(180, 120, 40, 0.25);
-  color: #f0b040;
-  border: 1px solid rgba(180, 120, 40, 0.3);
+  background: color-mix(in srgb, var(--warn) 25%, transparent);
+  color: var(--warn);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
 }
 
 /* ══════════════════════════════════════
@@ -958,8 +958,8 @@
 
 .team-upgrade-banner {
   padding: 1rem 1.25rem;
-  background: rgba(191, 90, 242, 0.08);
-  border: 1px solid rgba(191, 90, 242, 0.2);
+  background: color-mix(in srgb, var(--violet) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--violet) 20%, transparent);
   border-radius: var(--radius-md);
   color: var(--color-text-secondary);
   font-size: 0.85rem;
@@ -1029,7 +1029,7 @@
 
 .team-input:focus {
   background: var(--color-separator);
-  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.3);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
   border-color: var(--color-accent);
 }
 
@@ -1101,12 +1101,12 @@
 }
 
 .role-member {
-  background: rgba(10, 132, 255, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--color-accent);
 }
 
 .role-admin {
-  background: rgba(191, 90, 242, 0.15);
+  background: color-mix(in srgb, var(--violet) 15%, transparent);
   color: var(--color-purple);
 }
 
@@ -1120,7 +1120,7 @@
   padding: 0.3rem 0.6rem;
   border: none;
   border-radius: 6px;
-  background: rgba(255, 69, 58, 0.1);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
   color: var(--color-red);
   font-size: 0.75rem;
   font-weight: 500;
@@ -1130,7 +1130,7 @@
 }
 
 .btn-danger-sm:hover {
-  background: rgba(255, 69, 58, 0.2);
+  background: color-mix(in srgb, var(--danger) 20%, transparent);
 }
 
 .btn-sm {
@@ -1154,7 +1154,7 @@
 }
 
 .role-pending {
-  background: rgba(255, 159, 10, 0.15);
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
   color: var(--color-orange);
 }
 
@@ -1179,7 +1179,7 @@
   font-size: 0.65rem;
   font-weight: 600;
   text-transform: uppercase;
-  background: rgba(10, 132, 255, 0.12);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--color-accent);
 }
 
@@ -1265,12 +1265,12 @@
 }
 
 .perm-view {
-  background: rgba(10, 132, 255, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--color-accent);
 }
 
 .perm-edit {
-  background: rgba(48, 209, 88, 0.15);
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
   color: var(--color-green);
 }
 
@@ -1381,7 +1381,7 @@
   font-size: 0.65rem;
   font-weight: 600;
   text-transform: uppercase;
-  background: rgba(10, 132, 255, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--color-accent);
 }
 
@@ -1689,7 +1689,7 @@
 }
 .chat-save-saved {
   color: var(--color-green);
-  background: rgba(48, 209, 88, 0.1);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
 }
 .chat-save-saving {
   color: var(--color-accent);
@@ -1697,7 +1697,7 @@
 }
 .chat-save-unsaved {
   color: var(--color-orange);
-  background: rgba(255, 159, 10, 0.1);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
 }
 
 /* Mobile: collapse sidebar by default, overlay on small screens */
@@ -1883,7 +1883,7 @@
 
 .chat-template-card:hover {
   border-color: var(--color-accent);
-  background: rgba(10, 132, 255, 0.06);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
   transform: translateY(-1px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 }
@@ -1908,17 +1908,17 @@
 }
 
 .chat-template-badge.badge-beginner {
-  background: rgba(48, 209, 88, 0.15);
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
   color: var(--color-green, #30d158);
 }
 
 .chat-template-badge.badge-intermediate {
-  background: rgba(255, 204, 0, 0.15);
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
   color: var(--color-yellow, #ffd60a);
 }
 
 .chat-template-badge.badge-advanced {
-  background: rgba(255, 69, 58, 0.15);
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
   color: var(--color-red, #ff453a);
 }
 
@@ -2173,17 +2173,17 @@
    glance. */
 .chat-action-card.tool-failed {
   border-left: 3px solid var(--color-red) !important;
-  background: rgba(255, 69, 58, 0.05);
+  background: color-mix(in srgb, var(--danger) 5%, transparent);
 }
 
 .chat-action-card.tool-unavailable {
-  border-left: 3px solid #2a5d7b !important;
-  background: rgba(42, 93, 123, 0.06);
+  border-left: 3px solid var(--info) !important;
+  background: color-mix(in srgb, var(--info) 6%, transparent);
 }
 
 .chat-action-card.tool-empty {
-  border-left: 3px solid #a06500 !important;
-  background: rgba(160, 101, 0, 0.06);
+  border-left: 3px solid var(--warn) !important;
+  background: color-mix(in srgb, var(--warn) 6%, transparent);
 }
 
 /* G4: SYNTHETIC output — loudest visual treatment, because a synthetic
@@ -2192,7 +2192,7 @@
 .chat-action-card.tool-synthetic {
   border: 2px solid var(--color-red) !important;
   border-left: 4px solid var(--color-red) !important;
-  background: rgba(255, 69, 58, 0.08);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
   position: relative;
 }
 
@@ -2200,7 +2200,7 @@
   content: "⚠ SYNTHETIC DATA — NOT FROM OBSERVATIONS";
   display: block;
   background: var(--color-red);
-  color: white;
+  color: var(--surface);
   font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -2212,7 +2212,7 @@
 
 .auto-badge {
   font-size: 0.6rem;
-  background: rgba(48, 209, 88, 0.15);
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
   color: var(--color-green);
   padding: 1px 5px;
   border-radius: 3px;
@@ -2223,28 +2223,28 @@
 }
 
 .auto-badge.failed {
-  background: rgba(255, 69, 58, 0.15);
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
   color: var(--color-red);
 }
 
 .auto-badge.unavailable {
-  background: rgba(42, 93, 123, 0.14);
+  background: color-mix(in srgb, var(--info) 14%, transparent);
   color: var(--accent-2, #2a5d7b);
 }
 
 .auto-badge.empty {
-  background: rgba(160, 101, 0, 0.15);
-  color: #a06500;
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+  color: var(--warn);
 }
 
 .auto-result {
-  border-top-color: rgba(48, 209, 88, 0.2);
+  border-top-color: color-mix(in srgb, var(--ok) 20%, transparent);
 }
 
 .tool-unavailable-message {
-  border: 1px solid rgba(42, 93, 123, 0.25);
+  border: 1px solid color-mix(in srgb, var(--info) 25%, transparent);
   border-radius: 6px;
-  background: rgba(42, 93, 123, 0.05);
+  background: color-mix(in srgb, var(--info) 5%, transparent);
   color: var(--color-text-secondary);
   font-size: 0.78rem;
   line-height: 1.45;
@@ -2306,7 +2306,7 @@
 }
 
 .field-bibcode-count {
-  border-color: rgba(42, 93, 123, 0.28);
+  border-color: color-mix(in srgb, var(--info) 28%, transparent);
   color: var(--accent-2, #2a5d7b);
 }
 
@@ -2356,7 +2356,7 @@
 }
 
 .data-source-authority-warn .data-source-authority-dot {
-  background: #c58b00;
+  background: var(--warn);
 }
 
 .data-source-authority-registry .data-source-authority-dot {
@@ -2424,9 +2424,9 @@
 /* F3.2: Honest abstention bubble — pale blue, ✓ icon, welcoming tone.
    This is the UI celebration of the model's honesty. */
 .chat-abstention-card {
-  border: 1px solid rgba(42, 93, 123, 0.3);
+  border: 1px solid color-mix(in srgb, var(--info) 30%, transparent);
   border-left: 3px solid var(--accent-2, #2a5d7b);
-  background: rgba(42, 93, 123, 0.05);
+  background: color-mix(in srgb, var(--info) 5%, transparent);
   border-radius: var(--radius-md);
   padding: 1rem 1.1rem;
   margin: 0.4rem 0;
@@ -2482,12 +2482,12 @@
 
 /* F3.3: ⚠ preamble strip for prose replies where some tools failed. */
 .chat-reply-failure-preamble {
-  border-left: 3px solid #a06500;
-  background: rgba(160, 101, 0, 0.06);
+  border-left: 3px solid var(--warn);
+  background: color-mix(in srgb, var(--warn) 6%, transparent);
   padding: 0.5rem 0.7rem;
   margin-bottom: 0.5rem;
   font-size: 0.82rem;
-  color: #6b4500;
+  color: color-mix(in srgb, var(--warn) 70%, var(--text));
   border-radius: var(--radius-sm);
 }
 
@@ -2553,8 +2553,8 @@
 .code-synthetic-output-note {
   font-size: 0.72rem;
   color: var(--color-red);
-  background: rgba(255, 69, 58, 0.08);
-  border-left: 2px solid rgba(255, 69, 58, 0.5);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-left: 2px solid color-mix(in srgb, var(--danger) 50%, transparent);
   border-radius: 2px;
   padding: 5px 8px;
   margin: 0.35rem 0 0.25rem;
@@ -2909,7 +2909,7 @@
 }
 .chat-input-area.drag-over {
   border-top-color: var(--color-accent);
-  background: rgba(10, 132, 255, 0.04);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 
 .chat-input-wrapper {
@@ -2985,7 +2985,7 @@
   font-size: 0.65rem;
   font-weight: 600;
   text-transform: uppercase;
-  background: rgba(10, 132, 255, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--color-accent);
 }
 
@@ -3030,8 +3030,8 @@
   align-items: center;
   gap: 0.75rem;
   padding: 0.55rem 0.85rem;
-  background: rgba(48, 209, 88, 0.06);
-  border: 1px solid rgba(48, 209, 88, 0.15);
+  background: color-mix(in srgb, var(--ok) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ok) 15%, transparent);
   border-radius: var(--radius-sm);
 }
 
@@ -3144,7 +3144,7 @@
 }
 
 .fit-toggle input {
-  accent-color: #FF453A;
+  accent-color: var(--danger);
 }
 
 .plot-container {
@@ -3202,11 +3202,11 @@
 }
 
 .row-selected {
-  background: rgba(10, 132, 255, 0.08) !important;
+  background: color-mix(in srgb, var(--accent) 8%, transparent) !important;
 }
 
 .row-selected:hover {
-  background: rgba(10, 132, 255, 0.12) !important;
+  background: color-mix(in srgb, var(--accent) 12%, transparent) !important;
 }
 
 /* ══════════════════════════════════════
@@ -3282,7 +3282,7 @@
 
 .plot-range-input:focus {
   background: var(--color-hover-strong);
-  box-shadow: 0 0 0 2px rgba(10, 132, 255, 0.3);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 /* ══════════════════════════════════════
@@ -3397,7 +3397,7 @@
   font-weight: 600;
   padding: 0.15rem 0.5rem;
   border-radius: var(--radius-pill);
-  background: rgba(10, 132, 255, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--color-accent);
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -3429,7 +3429,7 @@
 }
 
 .node-params-required {
-  color: #ff453a;
+  color: var(--danger);
   margin-left: 0.2rem;
 }
 
@@ -3955,199 +3955,23 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .observations-tab.active { color: var(--color-text); border-bottom-color: var(--color-accent); font-weight: 600; }
 .observations-tab:hover { color: var(--color-text); }
 
-/* ══════════════════════════════════════
-   Mobile Nav (Hamburger)
-   ══════════════════════════════════════ */
-
-.nav-hamburger {
-  display: none;
-  flex-direction: column;
-  gap: 4px;
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 8px;
-}
-.nav-hamburger span {
-  display: block;
-  width: 20px;
-  height: 2px;
-  background: var(--color-text);
-  transition: transform 0.2s;
-}
-
-@media (max-width: 768px) {
-  .nav-hamburger { display: flex; }
-}
-
 /* ══════════════════════════════════════════════════════════════════════
    Journal Edition — masthead + footer
    Two-row masthead matching the demo: brand + 8 nav tabs on row 1,
    issue meta + language chips + theme/user controls on row 2.
    ══════════════════════════════════════════════════════════════════════ */
 
-.journal-masthead {
-  background: var(--color-bg);
-  border-top: 4px double var(--color-text);
-  border-bottom: 1px solid var(--color-separator);
-  position: sticky; top: 0; z-index: 100;
-  font-family: var(--font-serif);
-}
-
 /* Row 1: brand + nav */
-.journal-masthead-row {
-  max-width: 1400px; margin: 0 auto;
-  padding: 18px 40px 14px;
-  display: flex; align-items: flex-end; justify-content: space-between;
-  gap: 20px;
-}
-.journal-masthead-brand { display: flex; flex-direction: column; }
-.journal-masthead-title {
-  font-family: var(--font-serif);
-  font-weight: 600; font-size: 30px;
-  font-style: italic; font-variant: small-caps;
-  letter-spacing: 0.02em;
-  color: var(--color-text) !important;
-  text-decoration: none;
-  line-height: 1;
-}
-.journal-masthead-sub {
-  color: var(--color-text-secondary);
-  font-size: 13px; font-style: italic;
-  letter-spacing: 0.03em;
-  margin-top: 4px;
-}
-.journal-masthead-nav {
-  display: flex; gap: 2px; flex-wrap: wrap;
-  font-size: 15px;
-}
-.journal-masthead-nav a {
-  padding: 6px 14px;
-  color: var(--color-text);
-  text-decoration: none;
-  font-variant: small-caps;
-  letter-spacing: 0.08em;
-  border-bottom: 2px solid transparent;
-  font-weight: 500;
-}
-.journal-masthead-nav a:hover {
-  border-bottom-color: var(--color-text-tertiary);
-}
-.journal-masthead-nav a.active {
-  color: var(--color-accent);
-  border-bottom-color: var(--color-accent);
-}
 
 /* Row 2: issue meta */
-.journal-issue-meta {
-  max-width: 1400px; margin: 0 auto;
-  padding: 9px 40px;
-  display: flex; justify-content: space-between; align-items: center;
-  gap: 16px; flex-wrap: wrap;
-  font-size: 13px;
-  border-top: 1px solid var(--journal-rule-2);
-}
-.journal-issue-line {
-  color: var(--color-text-tertiary);
-  font-style: italic;
-  letter-spacing: 0.02em;
-}
-.journal-issue-right {
-  display: flex; align-items: center; gap: 14px;
-}
 
 /* Language chip switcher */
-.lang-switch {
-  display: flex; gap: 2px;
-  border: 1px solid var(--color-separator);
-  background: var(--color-surface);
-  padding: 2px;
-}
-.lang-btn {
-  padding: 3px 10px;
-  font-size: 11.5px;
-  color: var(--color-text-secondary);
-  font-style: normal;
-  font-variant: small-caps;
-  letter-spacing: 0.06em;
-  cursor: pointer;
-  border: none;
-  background: transparent;
-  font-family: var(--font-serif);
-}
-.lang-btn:hover { color: var(--color-text); background: var(--color-hover); }
-.lang-btn.active {
-  color: var(--color-bg);
-  background: var(--color-accent);
-}
-body[data-lang="zh"] .lang-btn { font-size: 12px; font-variant: normal; letter-spacing: 0; }
 
 /* Icon button (theme toggle) */
-.journal-icon-btn {
-  width: 28px; height: 28px;
-  border: 1px solid var(--color-separator);
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  display: inline-flex; align-items: center; justify-content: center;
-}
-.journal-icon-btn:hover { color: var(--color-text); border-color: var(--color-text-tertiary); }
 
 /* User pill */
-.journal-user { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
-.journal-avatar {
-  width: 24px; height: 24px; border-radius: 50%;
-  display: inline-flex; align-items: center; justify-content: center;
-  object-fit: cover;
-  background: var(--color-accent); color: var(--color-bg);
-  font-weight: 500; font-size: 11px; font-family: var(--font-sans);
-}
-.journal-avatar-placeholder { font-style: normal; }
-.journal-user-name { font-style: italic; color: var(--color-text-secondary); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.journal-user-logout {
-  padding: 2px 8px;
-  background: transparent;
-  border: 1px solid var(--color-separator);
-  color: var(--color-text-secondary);
-  font-family: var(--font-serif); font-size: 11.5px;
-  font-variant: small-caps; letter-spacing: 0.06em;
-  cursor: pointer;
-}
-.journal-user-logout:hover { border-color: var(--color-accent); color: var(--color-accent); }
-.journal-auth-link {
-  padding: 3px 12px;
-  border: 1px solid var(--color-text);
-  color: var(--color-text) !important;
-  font-variant: small-caps; letter-spacing: 0.08em;
-  font-size: 11.5px;
-  text-decoration: none;
-}
-.journal-auth-link:hover { background: var(--color-text); color: var(--color-bg) !important; }
 
 /* Hamburger */
-.journal-masthead .nav-hamburger { display: none; }
-
-@media (max-width: 900px) {
-  .journal-masthead-row { padding: 14px 16px; align-items: center; }
-  .journal-masthead-nav {
-    display: none; position: absolute; top: 100%; left: 0; right: 0;
-    flex-direction: column; background: var(--color-bg);
-    border-bottom: 1px solid var(--color-separator);
-    padding: 6px 16px;
-  }
-  .journal-masthead-nav.open { display: flex; }
-  .journal-masthead-nav a { padding: 8px 10px; }
-  .journal-masthead .nav-hamburger {
-    display: inline-flex; flex-direction: column; gap: 3px;
-    background: transparent; border: none; cursor: pointer;
-    padding: 8px; margin-left: auto;
-  }
-  .journal-masthead .nav-hamburger span {
-    display: block; width: 22px; height: 2px; background: var(--color-text);
-  }
-  .journal-issue-meta { padding: 6px 16px; }
-  .journal-user-name { display: none; }
-}
 
 .main-content {
   max-width: 1340px;
@@ -4156,56 +3980,6 @@ body[data-lang="zh"] .lang-btn { font-size: 12px; font-variant: normal; letter-s
 }
 
 /* ── Journal footer ── */
-.journal-footer {
-  margin-top: 3rem;
-  border-top: 4px double var(--color-text);
-  background: var(--color-bg);
-  padding: 1.75rem 0 0.75rem;
-  font-family: var(--font-serif);
-}
-.journal-footer-row {
-  max-width: 1340px;
-  margin: 0 auto;
-  padding: 0 2rem 1.25rem;
-  display: flex; justify-content: space-between;
-  align-items: flex-start; gap: 2rem;
-  border-bottom: 1px solid var(--color-separator);
-  flex-wrap: wrap;
-}
-.journal-footer-title {
-  font-weight: 600; font-size: 1.35rem;
-  font-style: italic; font-variant: small-caps;
-  letter-spacing: 0.03em; color: var(--color-text);
-}
-.journal-footer-sub {
-  font-size: 0.85rem; font-style: italic;
-  color: var(--color-text-secondary);
-  margin-top: 0.3rem;
-}
-.journal-footer-cols {
-  display: grid; grid-template-columns: repeat(3, auto); gap: 2.5rem;
-}
-.journal-footer-cols > div {
-  display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem;
-}
-.journal-footer-cols strong {
-  font-weight: 500; font-variant: small-caps;
-  letter-spacing: 0.1em; color: var(--color-text);
-  margin-bottom: 0.3rem;
-}
-.journal-footer-cols a {
-  color: var(--color-text-secondary);
-  text-decoration: none;
-}
-.journal-footer-cols a:hover { color: var(--color-accent); }
-.journal-footer-base {
-  max-width: 1340px;
-  margin: 0 auto;
-  padding: 0.65rem 2rem;
-  display: flex; justify-content: space-between;
-  font-size: 0.75rem; color: var(--color-text-tertiary);
-  font-style: italic; gap: 1rem; flex-wrap: wrap;
-}
 
 /* Soften the old dark-mode-specific primary button to the journal pill */
 .btn-primary {
@@ -4213,11 +3987,6 @@ body[data-lang="zh"] .lang-btn { font-size: 12px; font-variant: normal; letter-s
 }
 
 /* Tier badge looks better as journal italic note */
-
-@media (max-width: 720px) {
-  .journal-footer-row { flex-direction: column; }
-  .journal-footer-cols { grid-template-columns: repeat(2, auto); gap: 1.5rem; }
-}
 
 /* ── Route crash fallback (RouteErrorBoundary) ── */
 .route-crash {

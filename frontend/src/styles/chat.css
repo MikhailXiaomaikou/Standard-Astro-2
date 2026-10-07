@@ -331,7 +331,7 @@
   overflow: hidden;
   box-shadow: var(--shadow-xs);
 }
-.chat-action-card.auto-executed { border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); background: var(--surface); }
+.chat-action-card.auto-executed { border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
 .chat-action-header {
   display: flex;
   align-items: center;
@@ -497,8 +497,6 @@
   z-index: 1000;
   animation: pop-in 200ms var(--ease-out);
 }
-.chat-thinking,
-.chat-loading-dots { font-family: var(--font-sans); font-style: normal; color: var(--text-3); font-size: 13.5px; }
 .chat-loading-dot { background: var(--accent); }
 
 @media (max-width: 1000px) {

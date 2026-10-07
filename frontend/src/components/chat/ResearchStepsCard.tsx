@@ -147,14 +147,14 @@ export default function ResearchStepsCard({ actions }: { actions: ChatAction[] }
     <div
       className="research-steps-card"
       style={{
-        border: "1px solid rgba(15,23,42,0.10)",
+        border: "1px solid color-mix(in srgb, var(--text) 10%, transparent)",
         borderRadius: 10,
-        background: "#fbfaf5",
+        background: "var(--surface-2)",
         padding: "10px 12px",
         margin: "8px 0",
       }}
     >
-      <div style={{ fontWeight: 600, fontSize: 13, color: "#1a1a1a", marginBottom: 6 }}>
+      <div style={{ fontWeight: 600, fontSize: 13, color: "var(--text)", marginBottom: 6 }}>
         🔬 Research method — {steps.length} step{steps.length === 1 ? "" : "s"}
       </div>
       <ol style={{ margin: 0, paddingLeft: 0, listStyle: "none" }}>
@@ -163,11 +163,11 @@ export default function ResearchStepsCard({ actions }: { actions: ChatAction[] }
             key={i}
             style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "3px 0", borderTop: i ? "1px solid rgba(15,23,42,0.05)" : "none" }}
           >
-            <span style={{ color: "#6b7280", fontVariantNumeric: "tabular-nums", minWidth: 18 }}>{i + 1}.</span>
+            <span style={{ color: "var(--text-3)", fontVariantNumeric: "tabular-nums", minWidth: 18 }}>{i + 1}.</span>
             <span style={{ color: TONE_COLOR[s.tone], fontWeight: 700, minWidth: 14 }}>{TONE_GLYPH[s.tone]}</span>
             <span style={{ flex: 1 }}>
-              <span style={{ fontWeight: 500, color: "#1a1a1a" }}>{s.title}</span>
-              {s.detail && <span style={{ color: "#475569" }}> — {s.detail}</span>}
+              <span style={{ fontWeight: 500, color: "var(--text)" }}>{s.title}</span>
+              {s.detail && <span style={{ color: "var(--text-2)" }}> — {s.detail}</span>}
             </span>
           </li>
         ))}

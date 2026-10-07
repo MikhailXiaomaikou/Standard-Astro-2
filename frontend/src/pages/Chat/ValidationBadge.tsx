@@ -32,13 +32,13 @@ export function overallValidationState(summary: ValidationSummary): OverallState
 }
 
 const BADGE_STYLE: Record<OverallState, { icon: string; color: string; border: string; background: string }> = {
-  passed: { icon: "✓", color: "#1b5e20", border: "#a5d6a7", background: "#f1f8f1" },
-  regenerated: { icon: "⚠", color: "#8a6a00", border: "#e0c36a", background: "#fff8e6" },
-  limited: { icon: "⚠", color: "#8a6a00", border: "#e0c36a", background: "#fff8e6" },
-  blocked: { icon: "⛔", color: "#b00020", border: "#f2b8bf", background: "#fdf2f4" },
-  refusal: { icon: "⊘", color: "#8b1a1a", border: "#efb3b3", background: "#fdf2f2" },
-  abstention: { icon: "?", color: "#765600", border: "#e0c36a", background: "#fff8e6" },
-  not_validated: { icon: "◌", color: "#5f6368", border: "#d0d3d8", background: "#f6f7f8" },
+  passed: { icon: "✓", color: "var(--ok)", border: "color-mix(in srgb, var(--ok) 45%, transparent)", background: "var(--ok-soft)" },
+  regenerated: { icon: "⚠", color: "var(--warn)", border: "color-mix(in srgb, var(--warn) 45%, transparent)", background: "var(--warn-soft)" },
+  limited: { icon: "⚠", color: "var(--warn)", border: "color-mix(in srgb, var(--warn) 45%, transparent)", background: "var(--warn-soft)" },
+  blocked: { icon: "⛔", color: "var(--danger)", border: "color-mix(in srgb, var(--danger) 45%, transparent)", background: "var(--danger-soft)" },
+  refusal: { icon: "⊘", color: "var(--danger)", border: "color-mix(in srgb, var(--danger) 45%, transparent)", background: "var(--danger-soft)" },
+  abstention: { icon: "?", color: "var(--warn)", border: "color-mix(in srgb, var(--warn) 45%, transparent)", background: "var(--warn-soft)" },
+  not_validated: { icon: "◌", color: "var(--text-2)", border: "var(--line-strong)", background: "var(--surface-2)" },
 };
 
 function GateStateLine({ label, state }: { label: string; state?: string }) {
@@ -172,9 +172,9 @@ export function ValidationBadge({
             display: "inline-block",
             padding: "1px 8px",
             borderRadius: 10,
-            border: "1px solid #e0c36a",
-            background: "#fff8e6",
-            color: "#8a6a00",
+            border: "1px solid color-mix(in srgb, var(--warn) 45%, transparent)",
+            background: "var(--warn-soft)",
+            color: "var(--warn)",
           }}
         >
           ✂ {t("chat.validation.truncated")}

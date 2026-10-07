@@ -1334,8 +1334,8 @@ export default function ChatPage() {
         {!aiBackendReady && serverBackendReady === false && (
           <div
             style={{
-              background: "rgba(255, 69, 58, 0.08)",
-              border: "1px solid rgba(255, 69, 58, 0.3)",
+              background: "color-mix(in srgb, var(--danger) 8%, transparent)",
+              border: "1px solid color-mix(in srgb, var(--danger) 30%, transparent)",
               borderLeft: "3px solid var(--color-red)",
               padding: "0.7rem 0.9rem",
               borderRadius: 6,
@@ -1358,7 +1358,7 @@ export default function ChatPage() {
               style={{
                 padding: "0.35rem 0.8rem",
                 background: "var(--color-red)",
-                color: "white",
+                color: "var(--surface)",
                 border: "none",
                 borderRadius: 4,
                 fontSize: "0.82rem",
@@ -1375,9 +1375,9 @@ export default function ChatPage() {
         {!hasKey && serverBackendReady === true && serverBackendList.length > 0 && (
           <div
             style={{
-              background: "rgba(42, 93, 123, 0.07)",
-              border: "1px solid rgba(42, 93, 123, 0.25)",
-              borderLeft: "3px solid #2a5d7b",
+              background: "color-mix(in srgb, var(--info) 7%, transparent)",
+              border: "1px solid color-mix(in srgb, var(--info) 25%, transparent)",
+              borderLeft: "3px solid var(--info)",
               padding: "0.5rem 0.8rem",
               borderRadius: 6,
               margin: "0.4rem 0",
