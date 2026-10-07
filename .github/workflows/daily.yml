@@ -221,6 +221,18 @@ jobs:
         run: |
           cd backend
           pip install --require-hashes -r requirements.lock
+      - name: Initialize integration database
+        run: |
+          cd backend
+          # Direct session/storage integration tests need a real migrated DB.
+          # Use the runner's existing temporary directory instead of relying
+          # on an ignored application-runtime directory in a clean checkout.
+          export DATABASE_URL="sqlite+aiosqlite:///$RUNNER_TEMP/daily-integration.sqlite3"
+          export LOCAL_STORAGE_DIR="$RUNNER_TEMP/daily-integration-artifacts"
+          echo "DATABASE_URL=$DATABASE_URL" >> "$GITHUB_ENV"
+          echo "LOCAL_STORAGE_DIR=$LOCAL_STORAGE_DIR" >> "$GITHUB_ENV"
+          python -m alembic upgrade head
+          python -m alembic check
       - name: Run integration tests
         run: |
           cd backend

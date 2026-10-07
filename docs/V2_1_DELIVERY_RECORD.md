@@ -109,3 +109,13 @@ dump after 600 seconds within one test. Test selection, assertions, scientific
 workload, connector timeouts and citation audit remain unchanged. A longer
 window is not a passing result: final-head CI, Daily, Weekly and the registered
 natural baseline must still be verified before merging the 2.1 behavior change.
+
+With the longer window, run `37647770669` completed all 44 tests in 616.02 seconds:
+39 passed and five session/collaboration tests failed with SQLite's
+`unable to open database file`. Gaia and BLS passed. The clean runner lacked
+the current default `.local/runtime` database directory; the older shared test
+bootstrap still created only `data/`. The workflow now prepares a separate
+SQLite database under `RUNNER_TEMP`, exports that exact URL to subsequent steps,
+and runs the production Alembic upgrade and drift check before pytest. This
+isolates test data and preserves every existing test assertion. Final-revision
+hosted acceptance and the natural baseline are required after this repair too.
