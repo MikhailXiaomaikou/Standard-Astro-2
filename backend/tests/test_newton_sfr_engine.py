@@ -177,6 +177,18 @@ def test_regenerated_csv_retains_exact_ids_and_recomputed_predictions(replay_res
     assert average_error == pytest.approx(0.17962061388109965, abs=1e-12)
 
 
+def test_report_distinguishes_power_law_prior_from_existing_physics_structure(replay_result):
+    # Original PhysicsNet already enforces central pair forces, exchange symmetry,
+    # and superposition. The compact candidate narrows its learned function family.
+    report = replay_result["markdown"]
+    limitations = " ".join(replay_result["newton_sfr"]["limitations"])
+    assert "早期PhysicsNet已有中心力、交换对称与成对叠加结构" in report
+    assert "新增强先验是幂律函数族" in report
+    assert "未受这些约束" not in report
+    assert "unrestricted MLP" not in limitations
+    assert "earlier flexible-MLP PhysicsNet already had" in limitations
+
+
 def test_scientific_input_guards_and_real_forward_call():
     output = _run_science('''
 import numpy as np

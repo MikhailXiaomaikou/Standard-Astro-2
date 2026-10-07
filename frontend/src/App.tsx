@@ -170,8 +170,8 @@ function NavBar() {
       {/* Row 1 — brand + nav (8 items in "all" mode, 4 visible in "cosmology" mode) */}
       <div className="journal-masthead-row">
         <div className="journal-masthead-brand">
-          <NavLink to="/" className="journal-masthead-title" aria-label="Standard Astro 2.0 home">
-            Standard · Astro <span style={{ fontSize: ".52em", verticalAlign: "super", letterSpacing: ".04em" }}>2.0</span>
+          <NavLink to="/" className="journal-masthead-title" aria-label="Standard Astro 2.1 home">
+            Standard · Astro <span style={{ fontSize: ".52em", verticalAlign: "super", letterSpacing: ".04em" }}>2.1</span>
           </NavLink>
           <div className="journal-masthead-sub">{t("brand.sub")}</div>
         </div>
@@ -206,7 +206,7 @@ function NavBar() {
 
       {/* Row 2 — issue meta + language chips + theme + user controls */}
       <div className="journal-issue-meta">
-        <span className="journal-issue-line">Standard Astro 2.0 · Alpha 2</span>
+        <span className="journal-issue-line">Standard Astro 2.1</span>
         <div className="journal-issue-right">
           <LangSwitch />
           <button
@@ -377,7 +377,7 @@ function JournalFooter() {
     <footer className="journal-footer">
       <div className="journal-footer-row">
         <div>
-          <div className="journal-footer-title">Standard · Astro 2.0</div>
+          <div className="journal-footer-title">Standard · Astro 2.1</div>
           <div className="journal-footer-sub">{t("footer.sub")}</div>
         </div>
         <div className="journal-footer-cols">
@@ -400,7 +400,7 @@ function JournalFooter() {
         </div>
       </div>
       <div className="journal-footer-base">
-        <span>© 2026 Standard Astro 2.0</span>
+        <span>© 2026 Standard Astro 2.1</span>
         <span>Planck18 · Gaia DR3 · PARSEC 3.9</span>
       </div>
     </footer>

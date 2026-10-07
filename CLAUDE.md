@@ -6,8 +6,10 @@ Shared instructions for Claude Code, Codex, Cursor, and other coding agents.
 ## Purpose and scope
 
 Build a useful, auditable research workbench for observational cosmology.
-Scope stays cosmology-only. Describe support from the active tools,
-registered data, and tested execution paths.
+Version 2.1 also includes the explicitly requested, fixed NewtonNet/SDSS SFR
+replay in `docs/NEWTON_SFR.md`. This narrow galaxy-study extension does not
+enable general new-catalogue inference or revive removed astronomy modules.
+Describe support from the active tools, registered data, and tested execution paths.
 
 - Follow the user's current goal. Make routine, reversible decisions within
   that scope and continue through implementation and verification.

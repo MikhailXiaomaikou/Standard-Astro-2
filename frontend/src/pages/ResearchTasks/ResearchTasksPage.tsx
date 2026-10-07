@@ -57,7 +57,7 @@ function TaskWorkbench({ ownerId }: { ownerId: string }) {
   if (feature === "loading") return <div className="task-state" role="status">{t("tasks.loading")}</div>;
   if (feature !== "enabled") return <div className="task-state"><h1>{t("tasks.title")}</h1><p role="status">{t(feature === "error" ? "tasks.unreachable" : "tasks.disabled")}</p><Link to="/chat">{t("nav.ai_assistant")}</Link></div>;
   return <div className="research-tasks-page">
-    <header className="tasks-heading"><div><p className="tasks-eyebrow">STANDARD ASTRO / 2.0</p><h1>{t("tasks.title")}</h1><p>{t("tasks.subtitle")}</p></div><button type="button" className="btn-primary" onClick={() => navigate("/tasks")}>{t("tasks.new")}</button></header>
+    <header className="tasks-heading"><div><p className="tasks-eyebrow">STANDARD ASTRO / 2.1</p><h1>{t("tasks.title")}</h1><p>{t("tasks.subtitle")}</p></div><button type="button" className="btn-primary" onClick={() => navigate("/tasks")}>{t("tasks.new")}</button></header>
     {error && <div className="tasks-error" role="alert">{error}<button type="button" onClick={() => setRevision((value) => value + 1)}>{t("tasks.refresh")}</button></div>}
     <div className="tasks-layout"><aside className="tasks-sidebar" aria-label={t("tasks.list")}>
       <div className="tasks-sidebar-heading"><h2>{t("tasks.list")}</h2><span>{total}</span></div>

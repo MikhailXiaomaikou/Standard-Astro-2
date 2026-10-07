@@ -33,7 +33,7 @@ LIMITATIONS = [
     "The tide is a projected stellar-mass point-source proxy, not the true three-dimensional or total-mass gravitational field.",
     "Catalogue SFR is an inferred label with aperture and shared photometric systematics, not ground truth.",
     "Observed spectroscopic neighbours are incomplete; the 55-arcsec cut does not restore survey completeness.",
-    "The frozen compact 14-parameter power-law network has extra inductive assumptions; it is not the original unrestricted MLP.",
+    "The frozen compact 14-parameter model restricts the learned force and inertia functions to a power-law family; the earlier flexible-MLP PhysicsNet already had central-force, exchange-symmetry and pair-superposition structure.",
     "Numerical gravity agreement does not establish SFR accuracy, causal influence, or independent astronomical confirmation.",
     "This replay verifies the saved graph, prepared inputs and frozen predictions; it does not reacquire or repeat selection of the full raw catalogue.",
 ]
@@ -343,7 +343,7 @@ C2 与 C3 的近等价验证了两条引力计算路径的数值一致性，并�
 - 原目录标签曾在此前研究中被查看；组件隔离只能避免本实验的邻接泄漏，不能消除历史信息暴露。
 - 潮汐量使用投影距离、恒星质量点源和光学半光径，不能当作真实三维、含暗物质的总引力场，也不模拟气体或恒星形成过程。
 - 当前光谱邻居不完整，55角秒限制不能恢复巡天完备性。目录 SFR 还含孔径修正、推断不确定性及与光度和质量共享的系统误差。
-- 原紧凑幂律网络显式加入了幂律、中心力、对称性与成对叠加假设，不是早期未受这些约束的 MLP。
+- 早期PhysicsNet已有中心力、交换对称与成对叠加结构，力幅值与惯性响应用较自由的 MLP 学习。原紧凑幂律网络保留这些物理结构，把可学习的力与惯性响应收窄为14参数模型；新增强先验是幂律函数族，而非首次加入中心力或对称性。
 - 本次核验准备好的输入、已保存完整边集和模型；未重新获取母目录或重新审核全部原始天区选择。因此不宣称因果效应、独立观测确认或发表就绪。
 
 观测来源：[SDSS DR12](https://www.sdss3.org/dr12/) 与 [MPA-JHU SFR 方法](https://wwwmpa.mpa-garching.mpg.de/SDSS/DR7/sfrs.html)。完整研究选择与原始参考文献保存在数据包的 `coupling/docs/FROZEN_PROTOCOL.md` 中。

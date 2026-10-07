@@ -57,10 +57,10 @@ async def completed(client, task_id, headers, timeout=120):
 
 
 async def verify(*, restart=False):
-    report = {"application": "Standard Astro 2.0", "base_url": BASE, "checks": [], "tasks": []}
+    report = {"application": "Standard Astro 2.1", "base_url": BASE, "checks": [], "tasks": []}
     async with httpx.AsyncClient(base_url=BASE, timeout=40, trust_env=False) as client:
         identity = await checked(client, "GET", "/openapi.json")
-        assert identity["info"]["title"] == "Standard Astro 2.0", "Refusing to test an unidentified application"
+        assert identity["info"]["title"] == "Standard Astro 2.1", "Refusing to test an unidentified application"
         report["version"] = identity["info"]["version"]
         suffix = uuid.uuid4().hex[:12]
         owner, other = await register(client, suffix), await register(client, suffix + "b")

@@ -61,7 +61,7 @@ FIXED_ENV = {
     "PUBLIC_APP_URL": "http://127.0.0.1:5220",
     "VITE_API_URL": "http://127.0.0.1:8020",
     "ASTRO_SETTINGS_FILE": str(RUNTIME / "settings.env"),
-    "STANDARD_ASTRO_RELEASE": "2.0-local",
+    "STANDARD_ASTRO_RELEASE": "2.1.0-local",
     "COBAYA_PACKAGES_PATH": str(ROOT / "backend" / "data" / "cobaya_packages"),
     "PYTHONUNBUFFERED": "1",
     "NETRC": os.devnull,
@@ -323,7 +323,7 @@ def stop(state: dict) -> None:
     occupied = [name for name in signalled if name in PORTS and not port_free(PORTS[name])]
     if occupied:
         raise IsolationError(f"Service ports are still occupied: {', '.join(occupied)}; no additional process was signalled")
-    print("Standard Astro 2.0 stopped; unrelated processes were not signalled")
+    print("Standard Astro 2.1 stopped; unrelated processes were not signalled")
 
 
 def start() -> None:
@@ -367,7 +367,7 @@ def start() -> None:
     except BaseException:
         stop(state)
         raise
-    print("Standard Astro 2.0: http://127.0.0.1:5220 (API: http://127.0.0.1:8020)")
+    print("Standard Astro 2.1: http://127.0.0.1:5220 (API: http://127.0.0.1:8020)")
     if not redis_path:
         print("Research tasks use the isolated database coordinator. Redis is not installed, so Celery background jobs are unavailable.")
     else:
