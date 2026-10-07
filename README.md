@@ -303,11 +303,13 @@ after installation.
   only the path that honestly keeps a rejected result has been verified (see
   [Scientific scope and limits](#scientific-scope-and-limits)).
 - A Union3 task also needs a research workspace that holds a Union3 source with
-  extracted claims, and a registered workflow. The research workspace and
-  Workflow Registry features (`RESEARCH_WORKSPACE_ENABLED`,
-  `WORKFLOW_REGISTRY_V2_ENABLED`) are off by default, so on a default
-  installation the Union3 form cannot list sources and no Union3 plan can be
-  saved. If they are enabled while execution stays off, a saved Union3 plan
+  extracted claims, and a registered workflow. The research workspace, arXiv
+  Reader and Workflow Registry features (`RESEARCH_WORKSPACE_ENABLED`,
+  `ARXIV_READER_ENABLED`, `WORKFLOW_REGISTRY_V2_ENABLED`) are off by default,
+  and sources are ingested and extracted by the Celery worker, which runs only
+  when Redis is installed. On a default installation the Union3 form therefore
+  cannot list sources and no Union3 plan can be saved. If a source has been
+  extracted and a Union3 plan is saved while execution stays off, the plan
   shows *"The plan is saved. Union3 execution is currently disabled for this
   installation."* and cannot start.
 - Before enabling execution, every existing Union3 requirement must be met:
@@ -385,8 +387,9 @@ flowchart TD
 
 The backend is modular and runs as one local application, not as separate
 remote microservices. The task coordinator manages plans, progress, retries and
-links between records. The science modules inherited from the baseline project
-perform the calculations and make the scientific judgements. Research tasks
+links between records. The science modules perform the calculations and make
+the scientific judgements: those inherited from the baseline project, plus the
+Newton–SFR replay engine added in 2.1. Research tasks
 call only fixed, registered tools and make no model calls. Ordinary AI chat
 streams its tool calls over its own channel. Research tasks report saved
 progress through a shared task channel, which both the chat card and the
