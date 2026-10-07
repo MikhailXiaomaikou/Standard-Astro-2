@@ -11,7 +11,7 @@ import { test, expect } from "@playwright/test";
 
 test("landing page renders with navigation", async ({ page }) => {
   await page.goto("/");
-  // Journal-masthead nav has 8 tabs (Home / AI Assistant / Browse / ADQL / ...).
+  // The sidebar nav lists the workbench destinations (Home / AI Assistant / ...).
   // We don't pin the exact labels here (they're i18n'd) — just that the nav
   // exists and contains 'Chat' / 'Assistant' or its translated form.
   await expect(page.locator("nav").first()).toBeVisible({ timeout: 10_000 });
@@ -212,7 +212,8 @@ test("Foundry candidate Demo stays visibly non-formal in English and Chinese", a
   await expect(page.getByText("Candidate · Non-formal").first()).toBeVisible();
   await expect(page.getByText(/cannot support a scientific conclusion/i).first()).toBeVisible();
 
-  await page.getByRole("button", { name: "中文" }).click();
+  await page.getByRole("button", { name: "Language" }).click();
+  await page.getByRole("menuitemradio", { name: /中文/ }).click();
   await expect(page.getByRole("heading", { name: "AI 科研工作流工厂" })).toBeVisible();
   await expect(page.getByText("候选 · 非正式").first()).toBeVisible();
   await expect(page.getByText(/不能支持科研结论/).first()).toBeVisible();

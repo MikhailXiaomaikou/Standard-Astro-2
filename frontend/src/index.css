@@ -1,152 +1,194 @@
 /* ══════════════════════════════════════════════════════════════════════
-   Standard Astro — Journal Edition design tokens
-   Journal palette injected over the existing CSS variable names, so
-   every component that reads `--color-bg`/`--color-text`/`--color-accent`
-   inherits the new look with zero per-component edits.
+   Standard Astro 2.1 — Observatory design tokens
+
+   Two themes share one vocabulary:
+   - "night" (data-theme="dark"): deep-space canvas, luminous accents;
+   - "daylight" (data-theme="light"): cool paper canvas, ink text.
+
+   New code reads the short semantic tokens (--bg, --surface, --text,
+   --accent, --ok, --warn, --danger, ...). The --color-* names and the
+   journal-era aliases (--paper, --ink, --rule) are kept as mappings onto
+   these tokens so every existing component inherits the new look.
    ══════════════════════════════════════════════════════════════════════ */
 
 :root,
 [data-theme="light"] {
-  /* ── Journal paper surfaces ── */
-  --color-bg:        #fbfaf5;  /* paper */
-  --color-surface:   #ffffff;
-  --color-surface-2: #f4f2ea;  /* paper-2 */
-  --color-separator: #d9d4c7;  /* rule */
+  color-scheme: light;
 
-  /* ── Ink + text ── */
-  --color-text:            #1a1a1a;
-  --color-text-secondary:  #555555;
-  --color-text-tertiary:   #8b8680;
+  /* ── Canvas and surfaces ── */
+  --bg:          #f4f6fb;
+  --bg-glow-1:   rgba(91, 75, 255, 0.07);
+  --bg-glow-2:   rgba(14, 165, 160, 0.06);
+  --surface:     #ffffff;
+  --surface-2:   #f0f2f8;
+  --surface-3:   #e6e9f2;
+  --surface-glass: rgba(255, 255, 255, 0.78);
+  --line:        rgba(16, 24, 48, 0.09);
+  --line-2:      rgba(16, 24, 48, 0.06);
+  --line-strong: rgba(16, 24, 48, 0.18);
 
-  /* ── Journal accent (burgundy) + secondary inks ── */
-  --color-accent:       #7b2d26;
-  --color-accent-hover: #5f211c;
-  --color-accent-2:     #2a5d7b;   /* deep blue — hyperlinks */
-  --color-accent-3:     #2e6a4e;   /* forest green — verified */
+  /* ── Text ── */
+  --text:   #0d1324;
+  --text-2: #4a5470;
+  --text-3: #7d869e;
+  --text-on-accent: #ffffff;
 
-  /* Keep status colors (used across the app) ── muted for journal feel */
-  --color-green:  #2e6a4e;
-  --color-red:    #b23a2e;
-  --color-orange: #a06500;
-  --color-purple: #6b4a7e;
-  --color-cyan:   #2a5d7b;
+  /* ── Brand ── */
+  --accent:       #5b4bff;
+  --accent-hover: #4836f0;
+  --accent-soft:  rgba(91, 75, 255, 0.10);
+  --accent-line:  rgba(91, 75, 255, 0.32);
+  --signal:       #0b9b96;
+  --signal-soft:  rgba(11, 155, 150, 0.10);
+  --spectrum: linear-gradient(100deg, #6d5dfc 0%, #3d8bfd 34%, #12b5a6 64%, #f5a524 100%);
 
-  /* ── Radii + shadows ── */
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
-  --radius-pill: 20px;
-  --shadow-sm: 0 1px 3px rgba(26, 26, 26, 0.06);
-  --shadow-md: 0 2px 10px rgba(26, 26, 26, 0.06), 0 1px 3px rgba(26, 26, 26, 0.04);
-  --shadow-lg: 0 6px 24px rgba(26, 26, 26, 0.08), 0 2px 6px rgba(26, 26, 26, 0.05);
+  /* ── Status (semantics are fixed; only the hues are themed) ── */
+  --ok:         #0f8f60;
+  --ok-soft:    rgba(15, 143, 96, 0.10);
+  --warn:       #a86200;
+  --warn-soft:  rgba(214, 140, 0, 0.12);
+  --danger:     #d23c3c;
+  --danger-soft: rgba(210, 60, 60, 0.09);
+  --info:       #2f68d8;
+  --info-soft:  rgba(47, 104, 216, 0.09);
+  --violet:     #7c4ddb;
 
-  --transition: all 0.18s ease;
+  /* ── Elevation ── */
+  --shadow-xs: 0 1px 2px rgba(13, 19, 36, 0.05);
+  --shadow-sm: 0 1px 2px rgba(13, 19, 36, 0.05), 0 2px 8px rgba(13, 19, 36, 0.04);
+  --shadow-md: 0 2px 6px rgba(13, 19, 36, 0.05), 0 10px 28px rgba(13, 19, 36, 0.07);
+  --shadow-lg: 0 6px 16px rgba(13, 19, 36, 0.06), 0 24px 56px rgba(13, 19, 36, 0.12);
+  --ring:      0 0 0 3px rgba(91, 75, 255, 0.28);
 
-  /* ── Utility hovers / overlays ── */
-  --color-hover:        rgba(26, 26, 26, 0.04);
-  --color-hover-strong: rgba(26, 26, 26, 0.08);
-  --color-active:       rgba(26, 26, 26, 0.06);
-  --color-subtle:       rgba(26, 26, 26, 0.02);
-  --color-muted:        rgba(26, 26, 26, 0.015);
-  --color-overlay:       rgba(251, 250, 245, 0.92);
-  --color-overlay-solid: rgba(251, 250, 245, 0.98);
-  --color-placeholder:     rgba(26, 26, 26, 0.32);
-  --color-scrollbar:       rgba(26, 26, 26, 0.14);
-  --color-scrollbar-hover: rgba(26, 26, 26, 0.28);
-  --color-accent-subtle:   rgba(123, 45, 38, 0.10);
-  --color-border:          #d9d4c7;
-
-  /* ── Fonts ── */
-  --font-serif: 'EB Garamond', 'Noto Serif SC', Georgia, 'Songti SC', serif;
-  --font-sans:  'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --font-mono:  'IBM Plex Mono', 'SF Mono', 'JetBrains Mono', monospace;
-
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --ease-out:    cubic-bezier(0.16, 1, 0.3, 1);
-
-  /* ── Journal-specific helpers (for redesigned pages) ── */
-  --journal-paper:    #fbfaf5;
-  --journal-paper-2:  #f4f2ea;
-  --journal-paper-3:  #eceadd;
-  --journal-rule:     #d9d4c7;
-  --journal-rule-2:   #e8e3d5;
-  --journal-accent:   #7b2d26;
-  --journal-accent-2: #2a5d7b;
-  --journal-accent-3: #2e6a4e;
-
-  /* ── Short-name aliases so the demo stylesheet copies 1:1 ── */
-  --paper:    var(--color-bg);
-  --paper-2:  var(--journal-paper-2);
-  --paper-3:  var(--journal-paper-3);
-  --rule:     var(--color-separator);
-  --rule-2:   var(--journal-rule-2);
-  --ink:      var(--color-text);
-  --ink-2:    var(--color-text-secondary);
-  --ink-3:    var(--color-text-tertiary);
-  --accent:   var(--color-accent);
-  --accent-2: var(--color-accent-2);
-  --accent-3: var(--color-accent-3);
-  --warn:     var(--color-orange);
+  --scrollbar:       rgba(13, 19, 36, 0.16);
+  --scrollbar-hover: rgba(13, 19, 36, 0.30);
 }
 
-/* Dark mode — keep as "reading lamp" dark journal (not Apple-dark anymore).
-   Inks invert, but burgundy accent stays for brand continuity. */
 [data-theme="dark"] {
-  --color-bg:        #1a1713;
-  --color-surface:   #22201b;
-  --color-surface-2: #2a2723;
-  --color-separator: #3a362f;
+  color-scheme: dark;
 
-  --color-text:            #ebe7dc;
-  --color-text-secondary:  rgba(235, 231, 220, 0.62);
-  --color-text-tertiary:   rgba(235, 231, 220, 0.38);
+  --bg:          #070910;
+  --bg-glow-1:   rgba(118, 104, 255, 0.13);
+  --bg-glow-2:   rgba(45, 212, 191, 0.07);
+  --surface:     #0e121d;
+  --surface-2:   #141927;
+  --surface-3:   #1b2133;
+  --surface-glass: rgba(14, 18, 29, 0.72);
+  --line:        rgba(160, 172, 220, 0.11);
+  --line-2:      rgba(160, 172, 220, 0.07);
+  --line-strong: rgba(160, 172, 220, 0.22);
 
-  --color-accent:       #d67a73;
-  --color-accent-hover: #e99a94;
-  --color-accent-2:     #7aa8c8;
-  --color-accent-3:     #7fb89b;
+  --text:   #e9ecf6;
+  --text-2: #a4acc4;
+  --text-3: #6e7792;
+  --text-on-accent: #0b0d18;
 
-  --color-green:  #7fb89b;
-  --color-red:    #d67a73;
-  --color-orange: #d6a768;
-  --color-purple: #b89ac5;
-  --color-cyan:   #7aa8c8;
+  --accent:       #958bff;
+  --accent-hover: #ada5ff;
+  --accent-soft:  rgba(149, 139, 255, 0.14);
+  --accent-line:  rgba(149, 139, 255, 0.40);
+  --signal:       #4fd8c9;
+  --signal-soft:  rgba(79, 216, 201, 0.12);
+  --spectrum: linear-gradient(100deg, #8d80ff 0%, #5aa2ff 34%, #3fd8c4 64%, #ffbf4d 100%);
 
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35), 0 1px 3px rgba(0, 0, 0, 0.25);
-  --shadow-lg: 0 8px 30px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --ok:         #42d69a;
+  --ok-soft:    rgba(66, 214, 154, 0.12);
+  --warn:       #f2b544;
+  --warn-soft:  rgba(242, 181, 68, 0.13);
+  --danger:     #ff6f6f;
+  --danger-soft: rgba(255, 111, 111, 0.12);
+  --info:       #74a8ff;
+  --info-soft:  rgba(116, 168, 255, 0.12);
+  --violet:     #c19bff;
 
-  --color-hover:        rgba(235, 231, 220, 0.06);
-  --color-hover-strong: rgba(235, 231, 220, 0.12);
-  --color-active:       rgba(235, 231, 220, 0.08);
-  --color-subtle:       rgba(235, 231, 220, 0.04);
-  --color-muted:        rgba(235, 231, 220, 0.03);
-  --color-overlay:       rgba(26, 23, 19, 0.85);
-  --color-overlay-solid: rgba(26, 23, 19, 0.97);
-  --color-placeholder:     rgba(235, 231, 220, 0.28);
-  --color-scrollbar:       rgba(235, 231, 220, 0.16);
-  --color-scrollbar-hover: rgba(235, 231, 220, 0.30);
-  --color-accent-subtle:   rgba(214, 122, 115, 0.14);
-  --color-border:          #3a362f;
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45), 0 2px 10px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.45), 0 12px 32px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5), 0 30px 70px rgba(0, 0, 0, 0.45);
+  --ring:      0 0 0 3px rgba(149, 139, 255, 0.35);
 
-  --journal-paper:   #1a1713;
-  --journal-paper-2: #22201b;
-  --journal-paper-3: #2a2723;
-  --journal-rule:    #3a362f;
-  --journal-rule-2:  #2e2a24;
+  --scrollbar:       rgba(200, 210, 255, 0.14);
+  --scrollbar-hover: rgba(200, 210, 255, 0.28);
+}
 
-  --paper:    var(--color-bg);
-  --paper-2:  var(--journal-paper-2);
-  --paper-3:  var(--journal-paper-3);
-  --rule:     var(--color-separator);
-  --rule-2:   var(--journal-rule-2);
-  --ink:      var(--color-text);
-  --ink-2:    var(--color-text-secondary);
-  --ink-3:    var(--color-text-tertiary);
-  --accent:   var(--color-accent);
-  --accent-2: var(--color-accent-2);
-  --accent-3: var(--color-accent-3);
-  --warn:     var(--color-orange);
+/* ── Theme-independent scales + legacy mappings ── */
+:root {
+  --font-sans:    'Geist', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Instrument Serif', 'Noto Serif SC', Georgia, serif;
+  --font-mono:    'Geist Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, monospace;
+  /* Legacy alias: older stylesheets set body copy in --font-serif. */
+  --font-serif:   var(--font-sans);
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --radius-pill: 999px;
+
+  --ease-out:    cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-fast: 120ms;
+  --dur:      200ms;
+  --dur-slow: 360ms;
+  --transition: color var(--dur) var(--ease-out), background-color var(--dur) var(--ease-out),
+    border-color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out),
+    transform var(--dur) var(--ease-out), opacity var(--dur) var(--ease-out);
+
+  --shell-rail: 248px;
+  --shell-rail-collapsed: 68px;
+  --shell-top: 60px;
+
+  /* --color-* (pre-2.1 component vocabulary) */
+  --color-bg:              var(--bg);
+  --color-surface:         var(--surface);
+  --color-surface-2:       var(--surface-2);
+  --color-separator:       var(--line);
+  --color-border:          var(--line);
+  --color-text:            var(--text);
+  --color-text-primary:    var(--text);
+  --color-text-secondary:  var(--text-2);
+  --color-text-tertiary:   var(--text-3);
+  --color-accent:          var(--accent);
+  --color-accent-hover:    var(--accent-hover);
+  --color-accent-2:        var(--info);
+  --color-accent-3:        var(--ok);
+  --color-accent-subtle:   var(--accent-soft);
+  --color-green:  var(--ok);
+  --color-red:    var(--danger);
+  --color-orange: var(--warn);
+  --color-purple: var(--violet);
+  --color-cyan:   var(--signal);
+  --color-hover:        color-mix(in srgb, var(--text) 5%, transparent);
+  --color-hover-strong: color-mix(in srgb, var(--text) 9%, transparent);
+  --color-active:       color-mix(in srgb, var(--text) 7%, transparent);
+  --color-subtle:       color-mix(in srgb, var(--text) 3%, transparent);
+  --color-muted:        color-mix(in srgb, var(--text) 2%, transparent);
+  --color-overlay:       color-mix(in srgb, var(--bg) 82%, transparent);
+  --color-overlay-solid: color-mix(in srgb, var(--bg) 96%, transparent);
+  --color-placeholder:   var(--text-3);
+  --color-scrollbar:       var(--scrollbar);
+  --color-scrollbar-hover: var(--scrollbar-hover);
+
+  /* Journal-era aliases still read by page stylesheets */
+  --paper:    var(--bg);
+  --paper-2:  var(--surface-2);
+  --paper-3:  var(--surface-3);
+  --rule:     var(--line);
+  --rule-2:   var(--line-2);
+  --ink:      var(--text);
+  --ink-2:    var(--text-2);
+  --ink-3:    var(--text-3);
+  --accent-2: var(--info);
+  --accent-3: var(--ok);
+  --journal-paper:   var(--bg);
+  --journal-paper-2: var(--surface-2);
+  --journal-paper-3: var(--surface-3);
+  --journal-rule:    var(--line);
+  --journal-rule-2:  var(--line-2);
+  --journal-accent:   var(--accent);
+  --journal-accent-2: var(--info);
+  --journal-accent-3: var(--ok);
 }
 
 *,
@@ -157,69 +199,92 @@
   padding: 0;
 }
 
-html, body {
-  background: var(--color-bg);
-  color: var(--color-text);
+html {
+  background: var(--bg);
+  color: var(--text);
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
-  font-family: var(--font-serif);
-  font-size: 17px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 15px;
   line-height: 1.6;
+  font-feature-settings: "ss01", "cv11";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
 }
 
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-sans);
+  color: var(--text);
+  text-wrap: balance;
+}
 h1 {
-  font-family: var(--font-serif);
-  font-size: 2.1rem;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  line-height: 1.2;
-  margin-bottom: 1.2rem;
+  font-size: clamp(1.9rem, 1.4rem + 1.6vw, 2.6rem);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+  margin-bottom: 1rem;
 }
 h2 {
-  font-family: var(--font-serif);
-  font-weight: 500;
-  font-size: 1.5rem;
-  letter-spacing: -0.005em;
+  font-weight: 600;
+  font-size: 1.35rem;
+  letter-spacing: -0.02em;
   line-height: 1.25;
-  margin-bottom: 0.8rem;
+  margin-bottom: 0.75rem;
 }
 h3, h4, h5, h6 {
-  font-family: var(--font-serif);
-  font-weight: 500;
-  letter-spacing: -0.002em;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
+
+a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+a:hover { color: var(--accent-hover); }
 
 code, pre, kbd, samp {
   font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-size: 0.9em;
 }
 
-/* Global transition baseline */
+::selection { background: var(--accent-soft); color: var(--text); }
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 a, button, input, select, textarea {
   transition: var(--transition);
 }
 
-/* Scrollbar styling */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--color-scrollbar);
-  border-radius: 4px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--color-scrollbar-hover);
-}
+input, select, textarea, button { font-family: inherit; }
 
-/* ── Language rendering adjustments ── */
+/* Scrollbars */
+* { scrollbar-color: var(--scrollbar) transparent; scrollbar-width: thin; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar);
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-hover); background-clip: padding-box; border: 3px solid transparent; }
+
+/* Chinese typesetting: keep the sans stack, slightly looser leading. */
 html[lang="zh"] body,
 body[data-lang="zh"] {
-  font-family: 'EB Garamond', 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', Georgia, serif;
+  line-height: 1.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

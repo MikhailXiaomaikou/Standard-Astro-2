@@ -64,6 +64,7 @@ import { useUserTools } from "./useUserTools";
 import { useChatExports } from "./useChatExports";
 import { usePaperDraft } from "./usePaperDraft";
 import { useCollaboration } from "./useCollaboration";
+import { Icon } from "../../components/shell/Icon";
 
 // W6 (PART W): "Validate assumptions first" is the new first item in NextStepsPanel.
 // The B3/B4 regression surfaced a missing entry point for proactively verifying the
@@ -1391,7 +1392,7 @@ export default function ChatPage() {
         )}
         {aiBackendReady && messages.length === 0 && !loading && (
           <div className="chat-empty">
-            <div className="chat-empty-icon">&#x2728;</div>
+            <div className="chat-empty-icon" aria-hidden="true"><Icon name="sparkle" size={22} /></div>
             <h3>{t("chat.ui.welcome")}</h3>
             <div className="chat-templates-grid">
               {[
@@ -1492,9 +1493,8 @@ export default function ChatPage() {
             disabled={loading || !user}
             title={user ? t("chat.attach_file") : t("chat.attach_sign_in")}
             aria-label={t("chat.attach_file")}
-            style={{ marginRight: 4 }}
           >
-            &#x1F4CE;
+            <Icon name="paperclip" size={18} />
           </button>
           <textarea
             ref={inputRef}
@@ -1509,13 +1509,12 @@ export default function ChatPage() {
           />
           {loading ? (
             <button
-              className="btn-secondary"
+              className="btn-secondary chat-stop-btn"
               onClick={handleStop}
-              style={{ background: "#b00020", color: "#fff", marginRight: 4 }}
               title={t("chat.ui.stop_reply")}
               aria-label={t("chat.ui.stop")}
             >
-              ■ {t("chat.ui.stop")}
+              <Icon name="stop" size={14} /> {t("chat.ui.stop")}
             </button>
           ) : null}
           <button
@@ -1537,7 +1536,7 @@ export default function ChatPage() {
             }
             aria-label={t("chat.ui.send")}
           >
-            &#x2191;
+            <Icon name="arrowUp" size={18} />
           </button>
         </div>
         <span className="chat-input-hint">

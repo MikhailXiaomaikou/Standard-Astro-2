@@ -18,6 +18,7 @@ import { chatTranslations } from "./chat";
 import { taskChannelTranslations } from "./taskChannel";
 import { newtonSfrTranslations } from "./newtonSfr";
 import { shellTranslations } from "./shell";
+import { landingTranslations } from "./landing";
 
 export type Lang = "en" | "zh" | "fr" | "es";
 
@@ -27,6 +28,7 @@ const translations: Record<string, Record<Lang, string>> = {
   ...taskChannelTranslations,
   ...newtonSfrTranslations,
   ...shellTranslations,
+  ...landingTranslations,
   "tasks.stop_confirmed": { en: "The task has stopped.", zh: "已确认任务停止。", fr: "La tâche est arrêtée.", es: "La tarea se ha detenido." },
   "tasks.stop_unconfirmed": { en: "Stopping was requested; the calculation has not yet confirmed that it stopped.", zh: "已请求停止，但尚未确认计算已经结束。", fr: "Arrêt demandé, mais non encore confirmé.", es: "Parada solicitada, aún sin confirmar." },
   "tasks.current_plan": { en: "Current plan", zh: "当前计划版本", fr: "Plan actuel", es: "Plan actual" },

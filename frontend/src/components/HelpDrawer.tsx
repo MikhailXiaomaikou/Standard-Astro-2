@@ -1,6 +1,7 @@
 import { useState } from "react";
 import HelpPage from "../pages/Help/HelpPage";
 import { useI18n } from "../i18n";
+import { Icon } from "./shell/Icon";
 
 export default function HelpDrawer() {
   const { t } = useI18n();
@@ -9,12 +10,13 @@ export default function HelpDrawer() {
   return (
     <>
       <button
-        className="help-drawer-trigger"
+        type="button"
+        className="shell-icon-btn help-drawer-trigger"
         onClick={() => setOpen(true)}
         aria-label={t("help.button_label")}
         title={t("help.drawer_title")}
       >
-        ?
+        <Icon name="help" />
       </button>
       {open && (
         <div className="help-drawer-backdrop" onClick={() => setOpen(false)}>
