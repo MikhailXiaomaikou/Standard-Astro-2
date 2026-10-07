@@ -83,3 +83,29 @@ The exact-HEAD natural-language baseline can run through the existing logged-in
 local Codex CLI; its model calls must not fall back to a paid API. That baseline
 is separate from the deterministic and frozen-science checks above and is
 recorded under `.local/standard-astro-v02-natural/` when performed.
+
+## Follow-up: hosted acceptance and the Daily execution window
+
+At source revision `1d113da`, Linux replay passed and the exact-revision natural
+baseline completed all 24 registered samples. Weekly passed 990 core tests and
+37 released-likelihood parity tests, both with zero skips; its separate benchmark
+run passed 23 executed cases and explicitly skipped two feature-gated cases.
+These results remain scoped to that revision; the PR records final acceptance.
+
+Daily run `37641883613` failed two Gaia queries before its integration job hit
+the 20-minute execution limit. A partial retry failed during GitHub startup,
+before allocating a runner. Fresh run `37644574039` passed both Gaia queries and
+all first 17 tests, with no reported assertion failures, but also reached the
+20-minute job limit before the other 27 tests and citation audit completed.
+Its Gaia search occupied about 651 seconds; after the last completed test,
+another 434 seconds elapsed before cancellation. The next test in collection
+order was BLS transit search; that ordering alone is not a remote stack trace.
+Weekly had independently passed the same BLS function and grid with a larger
+input in 338.685 seconds, so a multi-minute compute interval is plausible.
+
+The minimal orchestration repair raises only the integration job's bounded
+execution window from 20 to 40 minutes and adds slow-test durations and a stack
+dump after 600 seconds within one test. Test selection, assertions, scientific
+workload, connector timeouts and citation audit remain unchanged. A longer
+window is not a passing result: final-head CI, Daily, Weekly and the registered
+natural baseline must still be verified before merging the 2.1 behavior change.
