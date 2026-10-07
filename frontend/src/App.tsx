@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useState, useEffect, type ErrorInfo, type ReactNode } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import { BrowserRouter, Routes, Route, NavLink, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { I18nProvider, useI18n, ALL_LANGS, LANG_NAMES, type Lang } from "./i18n";
@@ -8,46 +8,11 @@ import CommandPalette from "./components/CommandPalette";
 import OnboardingOverlay from "./components/OnboardingOverlay";
 import HelpDrawer from "./components/HelpDrawer";
 import LandingPage from "./pages/Landing/LandingPage";
+import RouteErrorBoundary from "./components/RouteErrorBoundary";
 import { BOT_CONSOLE_ENABLED } from "./routes";
 import "./App.css";
 // Journal edition overrides — MUST come after App.css so it wins the cascade.
 import "./styles/journal.css";
-
-class ErrorBoundary extends Component<
-  { children: ReactNode },
-  { error: Error | null }
-> {
-  state: { error: Error | null } = { error: null };
-
-  static getDerivedStateFromError(error: Error) {
-    return { error };
-  }
-
-  componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("React ErrorBoundary caught:", error, info.componentStack);
-  }
-
-  render() {
-    if (this.state.error) {
-      return (
-        <div style={{ padding: "2rem", color: "var(--color-text)" }}>
-          <h2>Something went wrong</h2>
-          <pre style={{ color: "var(--color-red)", whiteSpace: "pre-wrap", marginTop: "1rem" }}>
-            {this.state.error.message}
-          </pre>
-          <button
-            onClick={() => this.setState({ error: null })}
-            className="btn-primary"
-            style={{ marginTop: "1rem" }}
-          >
-            Try again
-          </button>
-        </div>
-      );
-    }
-    return this.props.children;
-  }
-}
 
 // M3 (2026-05-18): DataBrowser / PipelineCanvas / ADQLPage / WorkspacePage
 // deleted as dead code. Their workflows are now driven through Chat + AI
@@ -419,7 +384,7 @@ function App() {
         <CommandPalette />
         <OnboardingOverlay />
         <main id="main-content" className="main-content">
-          <ErrorBoundary>
+          <RouteErrorBoundary>
             <Suspense fallback={<div className="fits-loading">Loading...</div>}>
               <Routes>
                 <Route path="/" element={<LandingPage />} />
@@ -453,7 +418,7 @@ function App() {
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Suspense>
-          </ErrorBoundary>
+          </RouteErrorBoundary>
         </main>
         <JournalFooter />
       </AuthProvider>

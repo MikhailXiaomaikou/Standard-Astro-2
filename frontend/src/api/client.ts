@@ -16,6 +16,23 @@ function resolveApiBaseUrl(): string {
 
 export const API_BASE_URL = resolveApiBaseUrl();
 
+/**
+ * A version-skewed backend or an intermediary proxy can answer 200 with JSON
+ * that lacks the fields a page depends on. Endpoints whose pages read nested
+ * fields during render reject such payloads here, so callers take their
+ * existing error path instead of unmounting the page on a TypeError.
+ */
+export class UnexpectedResponseError extends Error {
+  constructor(endpoint: string) {
+    super(t("error.unexpected_response").replace("{endpoint}", endpoint));
+    this.name = "UnexpectedResponseError";
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 300000,
@@ -930,8 +947,9 @@ export async function sendFriendRequest(email: string): Promise<FriendItem> {
 }
 
 export async function getFriends(): Promise<FriendItem[]> {
-  const { data } = await api.get<FriendItem[]>("/api/team/friends");
-  return data;
+  const { data } = await api.get<unknown>("/api/team/friends");
+  if (!Array.isArray(data)) throw new UnexpectedResponseError("/api/team/friends");
+  return data as FriendItem[];
 }
 
 export async function acceptFriend(friendshipId: string): Promise<FriendItem> {
@@ -1281,8 +1299,11 @@ export async function getAIBackendStatus(provider?: string | null, modelProfile?
   const params: Record<string, string> = {};
   if (provider) params.api_provider = provider;
   if (modelProfile) params.model_profile = modelProfile;
-  const { data } = await api.get("/api/chat/ai_backend_status", { params });
-  return data;
+  const { data } = await api.get<unknown>("/api/chat/ai_backend_status", { params });
+  if (!isRecord(data) || !Array.isArray(data.configured_backends) || typeof data.needs_setup !== "boolean") {
+    throw new UnexpectedResponseError("/api/chat/ai_backend_status");
+  }
+  return data as unknown as AIBackendStatus;
 }
 
 export async function renameChatSession(
@@ -1433,8 +1454,16 @@ export async function diffSessionSnapshots(sessionId: string, a: string, b: stri
 }
 
 export async function getSharedSession(token: string): Promise<SharedSessionPayload> {
-  const { data } = await api.get<SharedSessionPayload>(`/api/shared/${token}`);
-  return data;
+  const { data } = await api.get<unknown>(`/api/shared/${token}`);
+  if (
+    !isRecord(data)
+    || !isRecord(data.share)
+    || !isRecord(data.session)
+    || !Array.isArray(data.session.messages)
+  ) {
+    throw new UnexpectedResponseError("/api/shared");
+  }
+  return data as unknown as SharedSessionPayload;
 }
 
 export async function forkSharedSession(token: string): Promise<{ id: string; forked_from: string }> {
@@ -1678,8 +1707,12 @@ export async function listClaimAudits(): Promise<{
   items: ClaimAuditSummary[];
   total: number;
 }> {
-  const { data } = await api.get("/api/research/claim-audits");
-  return data;
+  const { data } = await api.get<unknown>("/api/research/claim-audits");
+  if (!isRecord(data) || !Array.isArray(data.items)) {
+    throw new UnexpectedResponseError("/api/research/claim-audits");
+  }
+  const items = data.items as ClaimAuditSummary[];
+  return { items, total: typeof data.total === "number" ? data.total : items.length };
 }
 
 export async function getClaimAudit(auditId: string): Promise<ClaimAuditSummary> {
@@ -3474,8 +3507,11 @@ export async function getAlerts(params?: { days?: number; classification?: strin
 
 export async function getAlertStats(): Promise<AlertStats> {
   try {
-    const { data } = await api.get<AlertStats>("/api/alerts/stats");
-    return data;
+    const { data } = await api.get<unknown>("/api/alerts/stats");
+    if (!isRecord(data) || !isRecord(data.by_classification) || !isRecord(data.by_source)) {
+      throw new UnexpectedResponseError("/api/alerts/stats");
+    }
+    return data as unknown as AlertStats;
   } catch (err: unknown) {
     return await normalizeAlertApiError(err, "Failed to fetch alert stats");
   }

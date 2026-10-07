@@ -6,6 +6,12 @@ interface Props {
   fallback?: (error: Error, retry: () => void) => ReactNode;
   /** Optional label surfaced in the default fallback for debugging. */
   label?: string;
+  /**
+   * Clears a caught error when this value changes (e.g. the route path), so
+   * navigating away from a crashed view renders the new view instead of
+   * keeping the stale fallback.
+   */
+  resetKey?: unknown;
 }
 
 interface State {
@@ -23,6 +29,12 @@ export class ErrorBoundary extends Component<Props, State> {
 
   static getDerivedStateFromError(error: Error): State {
     return { error };
+  }
+
+  componentDidUpdate(prevProps: Props) {
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
+    }
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {

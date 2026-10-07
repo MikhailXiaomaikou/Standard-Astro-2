@@ -1,0 +1,85 @@
+/**
+ * Route-crash resilience.
+ *
+ * A 200 response without the fields a page reads during render used to
+ * unmount Chat, Team, Observations, Shared session and Claim audit with a
+ * TypeError, and the route boundary then kept showing its fallback even
+ * after the user navigated elsewhere. These tests pin both halves: malformed
+ * payloads are rejected at the API boundary (so callers take their existing
+ * error path), and the route boundary resets on navigation.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import api, {
+  UnexpectedResponseError,
+  getAIBackendStatus,
+  getAlertStats,
+  getFriends,
+  getSharedSession,
+  listClaimAudits,
+} from "../api/client";
+import RouteErrorBoundary from "../components/RouteErrorBoundary";
+
+function respondWith(data: unknown) {
+  return vi.spyOn(api, "get").mockResolvedValue({ data } as never);
+}
+
+describe("API boundary rejects payloads that would crash a page", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    ["ai backend status", () => getAIBackendStatus()],
+    ["friends", () => getFriends()],
+    ["shared session", () => getSharedSession("token")],
+    ["claim audits", () => listClaimAudits()],
+    ["alert stats", () => getAlertStats()],
+  ])("%s: an empty object becomes UnexpectedResponseError", async (_name, call) => {
+    respondWith({});
+    await expect(call()).rejects.toBeInstanceOf(UnexpectedResponseError);
+  });
+
+  it("passes well-formed payloads through unchanged", async () => {
+    respondWith({ configured_backends: ["anthropic"], needs_setup: false });
+    await expect(getAIBackendStatus()).resolves.toMatchObject({ configured_backends: ["anthropic"], needs_setup: false });
+
+    respondWith([]);
+    await expect(getFriends()).resolves.toEqual([]);
+
+    respondWith({ items: [], total: 0 });
+    await expect(listClaimAudits()).resolves.toEqual({ items: [], total: 0 });
+
+    respondWith({ total: 0, by_classification: {}, by_source: {}, latest_ingestion: null });
+    await expect(getAlertStats()).resolves.toMatchObject({ total: 0 });
+
+    respondWith({ share: { access_level: "view", expires_at: null }, session: { id: "s", title: "T", messages: [] } });
+    await expect(getSharedSession("token")).resolves.toMatchObject({ session: { messages: [] } });
+  });
+});
+
+function Boom(): never {
+  throw new Error("render exploded");
+}
+
+describe("RouteErrorBoundary", () => {
+  it("shows a recoverable fallback and resets when the route changes", () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(
+      <MemoryRouter initialEntries={["/broken"]}>
+        <Link to="/fine">elsewhere</Link>
+        <RouteErrorBoundary>
+          <Routes>
+            <Route path="/broken" element={<Boom />} />
+            <Route path="/fine" element={<p>fine view</p>} />
+          </Routes>
+        </RouteErrorBoundary>
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("render exploded");
+    fireEvent.click(screen.getByText("elsewhere"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("fine view")).toBeInTheDocument();
+    consoleError.mockRestore();
+  });
+});
