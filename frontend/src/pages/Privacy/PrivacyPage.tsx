@@ -3,30 +3,42 @@ import { useEffect, useState } from "react";
 import { getRuntimeConfig, type RuntimeConfig } from "../../api/client";
 
 type Notice = NonNullable<RuntimeConfig["privacy_notice"]>;
+// "incomplete": the backend answered without operator identity (allowed only
+// outside production). "unavailable": the configuration could not be read,
+// so nothing is known about the operator. Both fail closed.
+type NoticeState =
+  | { status: "loading" }
+  | { status: "ready"; notice: Notice }
+  | { status: "incomplete" }
+  | { status: "unavailable" };
+
+function filled(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
 
 export default function PrivacyPage() {
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [state, setState] = useState<NoticeState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     void getRuntimeConfig()
       .then((config) => {
-        if (!cancelled) {
-          const candidate = config.privacy_notice;
-          const complete = Boolean(
-            candidate
-            && candidate.operator_name.trim()
-            && candidate.contact.trim()
-            && candidate.jurisdiction.trim()
-          );
-          setNotice(complete ? candidate || null : null);
-          setFailed(!complete);
-        }
+        if (cancelled) return;
+        const candidate = config.privacy_notice;
+        const complete = Boolean(
+          candidate
+          && filled(candidate.operator_name)
+          && filled(candidate.contact)
+          && filled(candidate.jurisdiction),
+        );
+        setState(complete && candidate ? { status: "ready", notice: candidate } : { status: "incomplete" });
       })
-      .catch(() => { if (!cancelled) setFailed(true); });
+      .catch(() => { if (!cancelled) setState({ status: "unavailable" }); });
     return () => { cancelled = true; };
-  }, []);
+  }, [attempt]);
+
+  const notice = state.status === "ready" ? state.notice : null;
 
   return (
     <div className="settings-page" style={{ maxWidth: 900, margin: "0 auto" }}>
@@ -40,12 +52,31 @@ export default function PrivacyPage() {
             <dt>Jurisdiction / 适用法域</dt><dd>{notice.jurisdiction}</dd>
           </dl>
         </section>
-      ) : failed ? (
+      ) : state.status === "incomplete" ? (
         <p className="error-banner" role="alert">
           This instance did not publish its required operator details. Do not submit personal or unpublished research data.
           本实例未能公开必需的运营方信息，请勿提交个人数据或未公开研究资料。
         </p>
-      ) : <p>Loading operator details…</p>}
+      ) : state.status === "unavailable" ? (
+        <div className="error-banner" role="alert">
+          <p>
+            Operator details could not be loaded because the server did not respond. Until they load, do not submit
+            personal or unpublished research data.
+            无法加载运营方信息（服务器未响应）。在信息加载之前，请勿提交个人数据或未公开研究资料。
+          </p>
+          <button
+            type="button"
+            className="btn-secondary btn-small"
+            style={{ marginTop: 10 }}
+            onClick={() => {
+              setState({ status: "loading" });
+              setAttempt((value) => value + 1);
+            }}
+          >
+            Try again / 重试
+          </button>
+        </div>
+      ) : <p>Loading operator details… / 正在加载运营方信息…</p>}
 
       <section className="settings-section">
         <h2>What is processed / 处理哪些数据</h2>
