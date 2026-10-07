@@ -33,6 +33,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export function expectArray<T>(data: unknown, endpoint: string): T[] {
+  if (!Array.isArray(data)) throw new UnexpectedResponseError(endpoint);
+  return data as T[];
+}
+
+/** Validates the `{ items: [...] }` list envelope used by most list endpoints. */
+export function expectItems<T extends { items: unknown[] }>(data: unknown, endpoint: string): T {
+  if (!isRecord(data) || !Array.isArray(data.items)) throw new UnexpectedResponseError(endpoint);
+  return data as unknown as T;
+}
+
+/** Accepts either a bare array or the `{ items, total? }` envelope. */
+function arrayOrItems<T>(data: unknown, endpoint: string): { items: T[]; total: number } {
+  if (Array.isArray(data)) return { items: data as T[], total: data.length };
+  const { items, total } = expectItems<{ items: T[]; total?: unknown }>(data, endpoint);
+  return { items, total: typeof total === "number" ? total : items.length };
+}
+
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 300000,
@@ -1315,8 +1333,8 @@ export async function renameChatSession(
 }
 
 export async function listChatSessions(): Promise<ChatSessionSummary[]> {
-  const { data } = await api.get<ChatSessionSummary[]>("/api/chat/sessions");
-  return data;
+  const { data } = await api.get<unknown>("/api/chat/sessions");
+  return expectArray<ChatSessionSummary>(data, "/api/chat/sessions");
 }
 
 export async function loadChatSession(sessionId: string): Promise<{
@@ -1507,8 +1525,17 @@ export interface ResearchHistoryItem {
 }
 
 export async function getResearchProfile(): Promise<ResearchProfile> {
-  const { data } = await api.get<ResearchProfile>("/api/research/profile");
-  return data;
+  const { data } = await api.get<unknown>("/api/research/profile");
+  const listFields = [
+    "frequently_queried_objects",
+    "preferred_databases",
+    "preferred_analysis_methods",
+    "research_interests",
+  ] as const;
+  if (!isRecord(data) || listFields.some((field) => !Array.isArray(data[field]))) {
+    throw new UnexpectedResponseError("/api/research/profile");
+  }
+  return data as unknown as ResearchProfile;
 }
 
 export async function updateResearchProfile(payload: Partial<Pick<ResearchProfile, "memory_enabled" | "research_interests" | "expertise_level" | "preferred_plotting_style">>): Promise<{ saved: boolean }> {
@@ -1524,10 +1551,10 @@ export async function refreshResearchProfile(sessionId?: string): Promise<{ refr
 }
 
 export async function listResearchHistory(query?: string): Promise<ResearchHistoryItem[]> {
-  const { data } = await api.get<ResearchHistoryItem[]>("/api/research/history", {
+  const { data } = await api.get<unknown>("/api/research/history", {
     params: query ? { q: query } : undefined,
   });
-  return data;
+  return expectArray<ResearchHistoryItem>(data, "/api/research/history");
 }
 
 export async function deleteResearchMemory(): Promise<{ deleted: boolean }> {
@@ -1555,10 +1582,10 @@ export interface ResearchJobSummary {
 }
 
 export async function listResearchJobs(status?: string): Promise<{ items: ResearchJobSummary[]; total: number }> {
-  const { data } = await api.get<{ items: ResearchJobSummary[]; total: number }>("/api/jobs", {
+  const { data } = await api.get<unknown>("/api/jobs", {
     params: status ? { status } : undefined,
   });
-  return data;
+  return expectItems<{ items: ResearchJobSummary[]; total: number }>(data, "/api/jobs");
 }
 
 export async function cancelResearchJob(jobId: string): Promise<Record<string, unknown>> {
@@ -1927,8 +1954,8 @@ export async function createResearchWorkspace(payload: {
 export async function listResearchWorkspaces(): Promise<{
   items: ResearchWorkspaceSummary[];
 }> {
-  const { data } = await api.get("/api/research/workspaces");
-  return data;
+  const { data } = await api.get<unknown>("/api/research/workspaces");
+  return expectItems<{ items: ResearchWorkspaceSummary[] }>(data, "/api/research/workspaces");
 }
 
 export async function getResearchWorkspace(
@@ -1969,10 +1996,10 @@ export async function createSourceDocument(
 export async function listSourceDocuments(
   workspaceId: string,
 ): Promise<{ items: SourceDocumentSummary[] }> {
-  const { data } = await api.get(
+  const { data } = await api.get<unknown>(
     `/api/research/workspaces/${encodeURIComponent(workspaceId)}/sources`,
   );
-  return data;
+  return expectItems<{ items: SourceDocumentSummary[] }>(data, "/api/research/workspaces/:id/sources");
 }
 
 export async function getSourceDocumentContent(
@@ -2035,10 +2062,10 @@ export async function createWorkspaceClaimAudit(
 export async function listWorkspaceClaimAudits(
   workspaceId: string,
 ): Promise<{ items: ClaimAuditSummary[]; total?: number }> {
-  const { data } = await api.get(
+  const { data } = await api.get<unknown>(
     `/api/research/workspaces/${encodeURIComponent(workspaceId)}/claim-audits`,
   );
-  return data;
+  return expectItems<{ items: ClaimAuditSummary[]; total?: number }>(data, "/api/research/workspaces/:id/claim-audits");
 }
 
 // ── Workflow Foundry and formal registry API ──
@@ -2078,11 +2105,8 @@ export async function listRegisteredWorkflows(): Promise<{
   items: RegisteredWorkflowSummary[];
   total: number;
 }> {
-  const { data } = await api.get<
-    RegisteredWorkflowSummary[] | { items: RegisteredWorkflowSummary[]; total?: number }
-  >("/api/research/workflows");
-  const items = Array.isArray(data) ? data : data.items;
-  return { items, total: Array.isArray(data) ? data.length : (data.total ?? items.length) };
+  const { data } = await api.get<unknown>("/api/research/workflows");
+  return arrayOrItems<RegisteredWorkflowSummary>(data, "/api/research/workflows");
 }
 
 export type CapabilityRequestStatus =
@@ -2135,11 +2159,8 @@ export async function listCapabilityRequests(): Promise<{
   items: CapabilityRequestSummary[];
   total: number;
 }> {
-  const { data } = await api.get<
-    CapabilityRequestSummary[] | { items: CapabilityRequestSummary[]; total?: number }
-  >("/api/research/capability-requests");
-  const items = Array.isArray(data) ? data : data.items;
-  return { items, total: Array.isArray(data) ? data.length : (data.total ?? items.length) };
+  const { data } = await api.get<unknown>("/api/research/capability-requests");
+  return arrayOrItems<CapabilityRequestSummary>(data, "/api/research/capability-requests");
 }
 
 export async function getCapabilityRequest(
@@ -2278,22 +2299,16 @@ export async function getFoundryCandidate(
 export async function listFoundryDemoRuns(
   candidateId: string,
 ): Promise<{ items: FoundryDemoRun[]; total: number }> {
-  const { data } = await api.get<
-    FoundryDemoRun[] | { items: FoundryDemoRun[]; total?: number }
-  >(`/api/research/foundry-candidates/${encodeURIComponent(candidateId)}/demo-runs`);
-  const items = Array.isArray(data) ? data : data.items;
-  return { items, total: Array.isArray(data) ? data.length : (data.total ?? items.length) };
+  const { data } = await api.get<unknown>(`/api/research/foundry-candidates/${encodeURIComponent(candidateId)}/demo-runs`);
+  return arrayOrItems<FoundryDemoRun>(data, "/api/research/foundry-candidates/:id/demo-runs");
 }
 
 export async function listAdminFoundryRequests(): Promise<{
   items: CapabilityRequestSummary[];
   total: number;
 }> {
-  const { data } = await api.get<
-    CapabilityRequestSummary[] | { items: CapabilityRequestSummary[]; total?: number }
-  >("/api/admin/foundry/requests");
-  const items = Array.isArray(data) ? data : data.items;
-  return { items, total: Array.isArray(data) ? data.length : (data.total ?? items.length) };
+  const { data } = await api.get<unknown>("/api/admin/foundry/requests");
+  return arrayOrItems<CapabilityRequestSummary>(data, "/api/admin/foundry/requests");
 }
 
 export interface FoundryRegistryEntrySummary {
@@ -2632,8 +2647,9 @@ export async function createWorkerEnrollment(): Promise<WorkerEnrollment> {
 }
 
 export async function listWorkerNodes(): Promise<{ nodes: WorkerNodeSummary[] }> {
-  const { data } = await api.get<{ nodes: WorkerNodeSummary[] }>("/api/compute/v1/nodes");
-  return data;
+  const { data } = await api.get<unknown>("/api/compute/v1/nodes");
+  if (!isRecord(data) || !Array.isArray(data.nodes)) throw new UnexpectedResponseError("/api/compute/v1/nodes");
+  return data as { nodes: WorkerNodeSummary[] };
 }
 
 export async function revokeWorkerNode(nodeId: string): Promise<void> {
@@ -2660,10 +2676,8 @@ export interface ClaimAuditReviewSummary extends ClaimAuditReviewCreatePayload {
 export async function listScientificReviewQueue(): Promise<{
   items: ClaimAuditSummary[];
 }> {
-  const { data } = await api.get<{ items: ClaimAuditSummary[] }>(
-    "/api/research/review-queue",
-  );
-  return data;
+  const { data } = await api.get<unknown>("/api/research/review-queue");
+  return expectItems<{ items: ClaimAuditSummary[] }>(data, "/api/research/review-queue");
 }
 
 export async function submitClaimAuditReview(
@@ -2702,8 +2716,8 @@ export async function generatePaperDraft(
 }
 
 export async function listPaperDrafts(): Promise<PaperDraftResponse[]> {
-  const { data } = await api.get<PaperDraftResponse[]>("/api/paper");
-  return data;
+  const { data } = await api.get<unknown>("/api/paper");
+  return expectArray<PaperDraftResponse>(data, "/api/paper");
 }
 
 export async function getPaperDraft(paperId: string): Promise<PaperDraftResponse> {
@@ -2712,8 +2726,9 @@ export async function getPaperDraft(paperId: string): Promise<PaperDraftResponse
 }
 
 export async function getPublicPaperDraft(token: string): Promise<PaperDraftResponse> {
-  const { data } = await api.get<PaperDraftResponse>(`/api/paper/public/${token}`);
-  return data;
+  const { data } = await api.get<unknown>(`/api/paper/public/${token}`);
+  if (!isRecord(data) || !isRecord(data.paper_json)) throw new UnexpectedResponseError("/api/paper/public/:token");
+  return data as unknown as PaperDraftResponse;
 }
 
 export async function updatePaperDraft(
@@ -3657,8 +3672,9 @@ export interface AutomationBotProvider {
 }
 
 export async function getAutomationBotProviders(): Promise<{ providers: AutomationBotProvider[] }> {
-  const { data } = await api.get<{ providers: AutomationBotProvider[] }>("/api/automation/bot/providers");
-  return data;
+  const { data } = await api.get<unknown>("/api/automation/bot/providers");
+  if (!isRecord(data) || !Array.isArray(data.providers)) throw new UnexpectedResponseError("/api/automation/bot/providers");
+  return data as { providers: AutomationBotProvider[] };
 }
 
 export type AutomationResearchUnavailableReason =
@@ -3712,17 +3728,19 @@ export async function chatWithAutomationBot(
 }
 
 export async function getAutomationResearchStatus(): Promise<AutomationResearchStatus> {
-  const { data } = await api.get<AutomationResearchStatus>(
-    "/api/automation/research/status",
-  );
-  return data;
+  const { data } = await api.get<unknown>("/api/automation/research/status");
+  if (!isRecord(data) || typeof data.status !== "string" || typeof data.status_label !== "string") {
+    throw new UnexpectedResponseError("/api/automation/research/status");
+  }
+  return data as unknown as AutomationResearchStatus;
 }
 
 export async function getAutomationResearchReport(): Promise<AutomationResearchReport> {
-  const { data } = await api.get<AutomationResearchReport>(
-    "/api/automation/research/report",
-  );
-  return data;
+  const { data } = await api.get<unknown>("/api/automation/research/report");
+  if (!isRecord(data) || typeof data.markdown !== "string" || typeof data.report_name !== "string") {
+    throw new UnexpectedResponseError("/api/automation/research/report");
+  }
+  return data as unknown as AutomationResearchReport;
 }
 
 export async function triggerAutomationResearch(): Promise<AutomationResearchTriggerResponse> {

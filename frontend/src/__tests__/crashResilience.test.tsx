@@ -2,9 +2,10 @@
  * Route-crash resilience.
  *
  * A 200 response without the fields a page reads during render used to
- * unmount Chat, Team, Observations, Shared session and Claim audit with a
- * TypeError, and the route boundary then kept showing its fallback even
- * after the user navigated elsewhere. These tests pin both halves: malformed
+ * unmount Chat, Team, Observations, Shared session, Claim audit, Papers, Bot,
+ * Research, Tasks and the account research tab with a TypeError, and the
+ * route boundary then kept showing its fallback even after the user
+ * navigated elsewhere. These tests pin both halves: malformed
  * payloads are rejected at the API boundary (so callers take their existing
  * error path), and the route boundary resets on navigation.
  */
@@ -15,10 +16,23 @@ import api, {
   UnexpectedResponseError,
   getAIBackendStatus,
   getAlertStats,
+  getAutomationBotProviders,
+  getAutomationResearchReport,
+  getAutomationResearchStatus,
   getFriends,
+  getPublicPaperDraft,
+  getResearchProfile,
   getSharedSession,
+  listCapabilityRequests,
+  listChatSessions,
   listClaimAudits,
+  listPaperDrafts,
+  listResearchHistory,
+  listResearchJobs,
+  listResearchWorkspaces,
+  listSourceDocuments,
 } from "../api/client";
+import { getTaskEvents, listTasks } from "../api/researchTasks";
 import RouteErrorBoundary from "../components/RouteErrorBoundary";
 
 function respondWith(data: unknown) {
@@ -34,6 +48,20 @@ describe("API boundary rejects payloads that would crash a page", () => {
     ["shared session", () => getSharedSession("token")],
     ["claim audits", () => listClaimAudits()],
     ["alert stats", () => getAlertStats()],
+    ["chat sessions", () => listChatSessions()],
+    ["paper drafts", () => listPaperDrafts()],
+    ["public paper", () => getPublicPaperDraft("token")],
+    ["research profile", () => getResearchProfile()],
+    ["research history", () => listResearchHistory()],
+    ["research jobs", () => listResearchJobs()],
+    ["workspaces", () => listResearchWorkspaces()],
+    ["workspace sources", () => listSourceDocuments("w")],
+    ["capability requests", () => listCapabilityRequests()],
+    ["bot providers", () => getAutomationBotProviders()],
+    ["bot research status", () => getAutomationResearchStatus()],
+    ["bot research report", () => getAutomationResearchReport()],
+    ["research tasks", () => listTasks()],
+    ["task events", () => getTaskEvents("t")],
   ])("%s: an empty object becomes UnexpectedResponseError", async (_name, call) => {
     respondWith({});
     await expect(call()).rejects.toBeInstanceOf(UnexpectedResponseError);
@@ -54,6 +82,15 @@ describe("API boundary rejects payloads that would crash a page", () => {
 
     respondWith({ share: { access_level: "view", expires_at: null }, session: { id: "s", title: "T", messages: [] } });
     await expect(getSharedSession("token")).resolves.toMatchObject({ session: { messages: [] } });
+
+    respondWith({ items: [], total: 0 });
+    await expect(listTasks()).resolves.toEqual({ items: [], total: 0 });
+
+    // Capability requests accept both the bare-array and envelope forms.
+    respondWith([]);
+    await expect(listCapabilityRequests()).resolves.toEqual({ items: [], total: 0 });
+    respondWith({ items: [] });
+    await expect(listCapabilityRequests()).resolves.toEqual({ items: [], total: 0 });
   });
 });
 
