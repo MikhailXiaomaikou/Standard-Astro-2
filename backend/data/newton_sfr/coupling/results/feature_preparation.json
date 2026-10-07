@@ -1,0 +1,154 @@
+{
+  "status": "features_complete_without_sfr",
+  "n_targets": 2003,
+  "n_directed_primary_pairs": 2224,
+  "feature_groups": {
+    "B": [
+      "Mr"
+    ],
+    "C0": [
+      "Mr",
+      "log_mass",
+      "z",
+      "log_radius",
+      "fiber_fraction_r"
+    ],
+    "C1": [
+      "Mr",
+      "log_mass",
+      "z",
+      "log_radius",
+      "fiber_fraction_r",
+      "ln1p_n_neighbors",
+      "log_min_rp",
+      "log_sum_massratio",
+      "mean_log_rp",
+      "mean_dv_over500",
+      "angular_A2"
+    ],
+    "C2": [
+      "Mr",
+      "log_mass",
+      "z",
+      "log_radius",
+      "fiber_fraction_r",
+      "ln1p_n_neighbors",
+      "log_min_rp",
+      "log_sum_massratio",
+      "mean_log_rp",
+      "mean_dv_over500",
+      "angular_A2",
+      "log_tide_analytic"
+    ],
+    "C3": [
+      "Mr",
+      "log_mass",
+      "z",
+      "log_radius",
+      "fiber_fraction_r",
+      "ln1p_n_neighbors",
+      "log_min_rp",
+      "log_sum_massratio",
+      "mean_log_rp",
+      "mean_dv_over500",
+      "angular_A2",
+      "log_tide_newtonnet"
+    ]
+  },
+  "feature_counts": {
+    "B": 1,
+    "C0": 5,
+    "C1": 11,
+    "C2": 12,
+    "C3": 12
+  },
+  "split_counts": {
+    "train": 1416,
+    "validation": 295,
+    "test": 292
+  },
+  "component_counts": {
+    "test": 223,
+    "train": 1059,
+    "validation": 231
+  },
+  "features_sha256": "935dc2a1584bbb277486bed7c29b9f4d6775d0532d85ba90f8623f2d5d6e361c",
+  "preparation_source_sha256": "745a5385af17bfd48c5c702c1bce4dedb791a3086022596dd142fa7369af0c70",
+  "bridge_source_sha256": "b907443c861ec87ce9d8dbb8377baa4132a7b7f9e90519fd14964658a4df9c92",
+  "bridge_verification_sha256": "9b60da73334c30959668e98ba16bb954ad824e4563a156d7fa1c92eb02410b0b",
+  "original_newton_metadata": {
+    "original_frozen_sha256": {
+      "compact_model.py": "e8183488c1d29c0d9247d0524371cd33033d11d4eddccb6d925a0c91db29de9f",
+      "experiments/compact/compact.pt": "45387c3f94bd470bc9b1ce81dff15c3699f9a5c2f09dffe5d59901b582b396b6"
+    },
+    "frozen_parameters": {
+      "gravity_log_coefficient": -5.929895170019246e-15,
+      "gravity_mass_product_exponent": 1.0000000000000007,
+      "gravity_r_exponent": -2.0000000000000018,
+      "spring_positive_log_coefficient": -1.0556235937764558e-14,
+      "spring_positive_mass_product_exponent": -7.847921843455281e-16,
+      "spring_positive_k_exponent": 1.0000000000000016,
+      "spring_positive_r_exponent": 1.0000000000000038,
+      "spring_positive_L_exponent": -1.902141415643449e-15,
+      "spring_negative_log_coefficient": -1.1286290675570528e-14,
+      "spring_negative_mass_product_exponent": -9.238789473823967e-16,
+      "spring_negative_k_exponent": 1.0000000000000016,
+      "spring_negative_r_exponent": -7.753002931257033e-16,
+      "spring_negative_L_exponent": 1.000000000000003,
+      "inertia_mass_exponent": -1.0
+    },
+    "physical_G_kpc_km2_s2_Msun": 4.300917270036279e-06,
+    "G_reference": "CODATA 2022",
+    "G_relative_standard_uncertainty": 2.2474266964325848e-05,
+    "constants_documentation": "https://docs.astropy.org/en/stable/constants/",
+    "training_domain": {
+      "each_mass_dimensionless": [
+        0.25,
+        4.0
+      ],
+      "separation_dimensionless": [
+        0.4,
+        8.0
+      ]
+    },
+    "default_units": {
+      "mass_solar": 10000000000.0,
+      "length_kpc": 25.0,
+      "time_seconds": 1.8598589708178064e+16
+    },
+    "declared_bridge_check_domain": {
+      "neighbor_to_target_mass_ratio": [
+        0.01,
+        100.0
+      ],
+      "target_mass_dimensionless": [
+        0.25,
+        4.0
+      ],
+      "separation_dimensionless": [
+        0.1,
+        100.0
+      ]
+    },
+    "spring": "disabled with K=0; L=1 is an inactive placeholder",
+    "source_of_acceleration": "original CompactPhysicsNet.forward (net_force * inertia)",
+    "source_of_tidal_derivative": "torch.autograd of that forward pass, not substituted Newtonian exponents",
+    "interpretation": "projected stellar-mass point-source proxy; not a true or total-mass gravitational field",
+    "SFR_used": false
+  },
+  "all_pairs_in_original_training_domain": true,
+  "relative_Q_max_abs_difference": 1.0880185641326534e-14,
+  "log_Q_max_abs_difference_dex": 5.329070518200751e-15,
+  "log_Q_quantiles": [
+    -6.356896616521498,
+    -5.753030124004448,
+    -4.628673827904629,
+    -4.077496023871443,
+    -3.555118120158382,
+    -2.3758619090505797,
+    -1.393153425265525
+  ],
+  "feature_Q_is_norm_of_summed_tensor": true,
+  "SFR_not_loaded": true,
+  "no_neighbors_not_labeled_isolated": true
+}

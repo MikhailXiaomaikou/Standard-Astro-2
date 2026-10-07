@@ -1,7 +1,7 @@
 import api from "./client";
 
 export type TaskStatus = "draft" | "pending" | "queued" | "running" | "completed" | "failed" | "cancel_requested" | "cancelled";
-export type TaskWorkflow = "h0_anchor_comparison" | "desi_dr2_bao_lcdm" | "union3_registered";
+export type TaskWorkflow = "h0_anchor_comparison" | "desi_dr2_bao_lcdm" | "union3_registered" | "newton_sfr_replay";
 export interface AnchorInputs {
   baseline_cosmology: string;
   target_cosmology: string;
@@ -17,7 +17,10 @@ export interface Union3Inputs {
   candidate_id: string;
   workflow_key: string;
 }
-export type TaskInputs = AnchorInputs | BaoInputs | Union3Inputs;
+export interface NewtonSfrInputs {
+  study: "sdss_newton_sfr_20261004";
+}
+export type TaskInputs = AnchorInputs | BaoInputs | Union3Inputs | NewtonSfrInputs;
 export interface TaskScientificSummary {
   status: string;
   source_kind: "audit" | "tool_result" | "none";

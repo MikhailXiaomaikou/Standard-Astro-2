@@ -1,0 +1,22 @@
+.newton-sfr-panel { min-width: 0; font-size: 13px; line-height: 1.7; color: var(--color-text-secondary); }
+.newton-sfr-panel h3, .newton-sfr-panel h4 { color: var(--color-text-primary); font-size: 14px; margin: 22px 0 12px; }
+.newton-sfr-boundary { border-left: 3px solid #ad8a43; padding: 10px 14px; background: rgba(173, 138, 67, .08); }
+.newton-sfr-help { font-size: 12px; }
+.newton-sfr-table-scroll { max-width: 100%; overflow-x: auto; }
+.newton-sfr-panel table { border-collapse: collapse; width: 100%; font-size: 12px; text-align: left; }
+.newton-sfr-panel caption { text-align: left; padding: 14px 0 10px; font-weight: 600; }
+.newton-sfr-panel th, .newton-sfr-panel td { border-bottom: 1px solid var(--color-border); padding: 10px 8px; }
+.newton-sfr-panel td:nth-last-child(-n+2) { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.newton-sfr-panel td small { display: block; font-size: 11px; }
+.newton-sfr-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.newton-sfr-counts > div { padding: 10px; background: rgba(95, 120, 102, .055); }
+.newton-sfr-panel dd { margin: 0; font-weight: 550; }
+.newton-sfr-counts dt { font-size: 11px; }
+.newton-sfr-checks > div { display: flex; justify-content: space-between; gap: 20px; padding: 6px 0; }
+.newton-sfr-checks dd { flex-shrink: 0; }
+.newton-sfr-panel details { margin: 14px 0; }
+.newton-sfr-panel summary { cursor: pointer; font-size: 12px; }
+.newton-sfr-panel pre { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; padding: 14px; background: rgba(95, 120, 102, .055); }
+.newton-sfr-panel .btn-secondary { margin: 8px 0; }
+.newton-sfr-report { border-top: 1px solid var(--color-border); margin-top: 20px; }
+@media (max-width: 600px) { .newton-sfr-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); } .newton-sfr-panel table { min-width: 440px; } }

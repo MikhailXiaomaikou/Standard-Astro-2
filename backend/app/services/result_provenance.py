@@ -537,6 +537,7 @@ _DATA_TOOLS = {
     "query_high_velocity_stars",
 }
 _COMPUTE_TOOLS = {
+    "replay_newton_sfr",
     "run_python", "generate_pipeline", "run_pipeline", "validate_analysis",
     "generate_paper_draft", "fit_isochrone", "estimate_photo_z",
     "analyze_spectrum", "analyze_spectrum_pro",

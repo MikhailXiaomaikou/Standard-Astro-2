@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResearchTask } from "../api/researchTasks";
 import ResearchTasksPage from "../pages/ResearchTasks/ResearchTasksPage";
 import TaskResultView from "../pages/ResearchTasks/TaskResultView";
+import { newtonSfrTranslations } from "../i18n/newtonSfr";
 
 const mock = vi.hoisted(() => ({ user: { id: "owner-1" } as { id: string } | null, enabled: true, translate: (key: string) => key,
   list: vi.fn(), get: vi.fn(), events: vi.fn(), result: vi.fn(), create: vi.fn(), command: vi.fn(), plan: vi.fn() }));
@@ -59,6 +60,58 @@ describe("persistent research workbench", () => {
     const first = mock.create.mock.calls[0][0], second = mock.create.mock.calls[1][0];
     expect(first.idempotency_key).toBe(second.idempotency_key);
     expect(second).toMatchObject({ workflow: "desi_dr2_bao_lcdm", inputs: { dataset: "desi_dr2_bao", model: "lcdm", n_samples: 4000 } });
+  });
+  it("creates a fixed Newton–SFR replay without carrying parameters from another workflow", async () => {
+    render(app("/tasks"));
+    fireEvent.change(await screen.findByLabelText("tasks.name"), { target: { value: "Frozen gravity comparison" } });
+    fireEvent.change(screen.getByLabelText("tasks.goal"), { target: { value: "Reproduce the saved SDSS experiment" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "tasks.seed" }), { target: { value: "123" } });
+    fireEvent.change(screen.getByLabelText("tasks.workflow"), { target: { value: "newton_sfr_replay" } });
+    expect(screen.getByText("tasks.newton.inputs_body")).toBeVisible();
+    expect(screen.getByText("tasks.newton.scope")).toBeVisible();
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("tasks.baseline")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("combobox")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+    await waitFor(() => expect(mock.create).toHaveBeenCalledWith(expect.objectContaining({ workflow: "newton_sfr_replay", inputs: { study: "sdss_newton_sfr_20261004" } })));
+    expect(mock.create.mock.calls[0][0]).not.toHaveProperty("workspace_id");
+  });
+  it("restores editable inputs after switching away from a frozen replay", async () => {
+    render(app("/tasks"));
+    const workflow = await screen.findByLabelText("tasks.workflow");
+    fireEvent.change(workflow, { target: { value: "newton_sfr_replay" } });
+    fireEvent.change(workflow, { target: { value: "h0_anchor_comparison" } });
+    expect(screen.getByLabelText("tasks.baseline")).toHaveValue("planck18");
+    expect(screen.queryByText("tasks.newton.inputs_body")).not.toBeInTheDocument();
+  });
+  it("keeps the frozen replay runnable without offering meaningless plan edits", async () => {
+    mock.get.mockResolvedValue(task({ workflow: "newton_sfr_replay", plans: [{ ...task().plans[0], inputs: { study: "sdss_newton_sfr_20261004" } }] }));
+    render(app());
+    expect(await screen.findByText("tasks.newton.fixed_plan")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "tasks.revise" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "tasks.start" }));
+    await waitFor(() => expect(mock.command).toHaveBeenCalledWith("task-a", "start", 2));
+  });
+  it("distinguishes successful numerical replay checks from an unperformed formal reproduction review", async () => {
+    mock.translate = (key) => newtonSfrTranslations[key]?.en ?? key;
+    const saved = task({ workflow: "newton_sfr_replay", status: "completed", text_release: "released", scientific_summary: {
+      status: "exploratory", source_kind: "tool_result", source_id: "replay-job", scientific_verdict: null, review_status: null,
+      machine_support_eligible: false, reproduction_ready: false, publication_ready: false, reasons: [],
+    } });
+    mock.get.mockResolvedValue(saved);
+    mock.result.mockResolvedValue({ task_id: "task-a", plan_version: 1, job_id: "replay-job", read_only: true,
+      new_turn_claim_trust: false, text_release: "released", publication_ready: false, scientific_status: "exploratory", result: {
+        newton_sfr: { primary_success: false, counts: {}, model_rows: [], verification: { all_frozen_hashes_match: true,
+          predictions_match_frozen: true, metrics_match_frozen: true, bootstrap_matches_frozen: true, no_graph_split_leakage: true } },
+      } });
+    render(app());
+    expect(await screen.findByText(/Formal reproduction review: not performed/)).toBeVisible();
+    expect(screen.getByText("This workflow checks the numerical replay of the frozen experiment. See the verification results below.")).toBeVisible();
+    expect(screen.getByText(/tasks.channel.publication: tasks.channel.no/)).toBeVisible();
+    expect(screen.queryByText(/tasks.channel.reproduction:/)).not.toBeInTheDocument();
+    expect(await screen.findAllByText("Verified")).toHaveLength(3);
+    expect(saved.scientific_summary?.reproduction_ready).toBe(false);
+    expect(saved.scientific_summary?.publication_ready).toBe(false);
   });
   it("allows clearing and re-entering the largest supported seed without submitting an empty value", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});

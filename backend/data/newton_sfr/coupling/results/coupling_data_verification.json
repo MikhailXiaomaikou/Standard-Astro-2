@@ -1,0 +1,1447 @@
+{
+  "status": "passed",
+  "completed_at_utc": "2026-10-04T21:31:12.945856+00:00",
+  "seed": 20261006,
+  "scope": "Outcome-blind independent audit; no SFR columns loaded; source catalogues read only.",
+  "limitations": [
+    "Neighbour completeness is relative to this observed spectroscopic tracer catalogue.",
+    "Pair-search completeness is independently brute-forced for fixed sampled hosts/nodes, not all O(N^2) pairs.",
+    "All saved edges, all components, all feature tensors and all sample selections are checked.",
+    "Numerical Newtonian equivalence does not measure real galaxy gravitational-field accuracy."
+  ],
+  "checks": {
+    "frozen_protocol_and_inputs_match": {
+      "passed": true
+    },
+    "complete_tracer_selection": {
+      "passed": true,
+      "expected_n": 199777,
+      "actual_n": 199777
+    },
+    "tracer_source_identity_and_values": {
+      "passed": true
+    },
+    "complete_eligible_host_selection": {
+      "passed": true,
+      "expected_n": 25155,
+      "actual_n": 25155
+    },
+    "all_saved_pair_geometry_and_mass_ratios": {
+      "passed": true,
+      "rp_relative_max": 4.3376746532588165e-16,
+      "theta_arcsec_absolute_max": 0.0,
+      "dv_absolute_max_kms": 0.0,
+      "massratio_relative_max": 2.8591057358922186e-16,
+      "unit_direction_absolute_max": 7.771561172376096e-16
+    },
+    "pair_selection_and_uniqueness": {
+      "passed": true
+    },
+    "brute_force_all_tracers_for_fixed_hosts": {
+      "passed": true,
+      "n_hosts": 90,
+      "tracers_per_host": 199777,
+      "seed": 20261006,
+      "rows": [
+        {
+          "objID": "1237645942905438473",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237648705127645407",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237649920578355386",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237649961385525388",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237650369407025361",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237651273493708821",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237651273493840291",
+          "expected_n": 2,
+          "actual_n": 2,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237651737384452342",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237652600106975429",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237652628565000279",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237652899137126537",
+          "expected_n": 4,
+          "actual_n": 4,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237652901284937801",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237654880742932729",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237654949988597813",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237654953739223104",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237655126625812653",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237655472357114186",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237655472894116053",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237655499746967610",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237655693016236348",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237656496188031099",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237656496724312079",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237656567585833276",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237657118411981008",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237657118412963983",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237657190905217208",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237657630604132524",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237657776081404082",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658205587243132",
+          "expected_n": 2,
+          "actual_n": 2,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658424089706675",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658424635490483",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658492273295526",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658611442188382",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658613592424614",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658800963387544",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658802568822868",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237659327089934561",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237659327099502845",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237660961860878484",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237661068181635177",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237661383847968941",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237661968499998865",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237661974942449682",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662199892344941",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662199893655732",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662306741059861",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662307267575963",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662335182700896",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662336260702269",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662503761739942",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662528994017307",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662662132170856",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662697568927806",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237663479262347453",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237663529187213367",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237663542605709857",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237663546899235136",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237663789575766296",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237664093437624500",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237664337706614928",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237664622248002183",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665128011792608",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665128538833063",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665328771563577",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665328774840392",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665427559874614",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665428646002757",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665535468699895",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665536542179811",
+          "expected_n": 2,
+          "actual_n": 2,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665567155356120",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237666406848397483",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237666407921746054",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667107422667370",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667255090217055",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667323790098488",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667324331032619",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667782287229110",
+          "expected_n": 2,
+          "actual_n": 2,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667911671939112",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667915955372151",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237668270831960264",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237668270840218045",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237668293371428939",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237668293910069267",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237668299289985201",
+          "expected_n": 2,
+          "actual_n": 2,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237668496851533930",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237668625164927128",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237671930670481666",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237674649386746027",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237674655827755216",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237678617425870877",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        }
+      ]
+    },
+    "graph_unique_nondegenerate_numeric_order": {
+      "passed": true
+    },
+    "all_graph_edges_within_declared_envelope": {
+      "passed": true,
+      "n_edges": 8731
+    },
+    "full_graph_component_minimum_numeric_id": {
+      "passed": true,
+      "n_nodes": 199777,
+      "n_components": 191547,
+      "max_component_nodes": 15,
+      "tracer_tracer_edges_with_neither_endpoint_host": 6729
+    },
+    "exact_frozen_hash_split": {
+      "passed": true,
+      "salt": "NEWTON-SFR-COUPLING:20261004:v1:",
+      "split_counts": {
+        "train": 1416,
+        "validation": 295,
+        "test": 292
+      }
+    },
+    "no_graph_pair_or_shared_neighbor_split_leakage": {
+      "passed": true,
+      "graph_cross_split_edges": 0,
+      "pair_cross_split_edges": 0,
+      "shared_neighbor_nodes": 100,
+      "bad_shared_neighbor_components": 0
+    },
+    "brute_force_full_graph_for_fixed_nodes": {
+      "passed": true,
+      "n_nodes_checked": 54,
+      "all_nodes_per_scan": 199777,
+      "rows": [
+        {
+          "objID": "1237651537633083552",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237651752937062647",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237651753491431477",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237652629641429140",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237652899138502746",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237652900747542707",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237652947988775009",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237652948530364519",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237654030328070384",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237654880205406354",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237654953209758027",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237655493836406939",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237655499211800914",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237656243318685876",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237657190905217072",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658297921765607",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658298987315441",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658423017144448",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237658491747106998",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237659330852159686",
+          "expected_n": 5,
+          "actual_n": 5,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237659330852159701",
+          "expected_n": 6,
+          "actual_n": 6,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237659330852159742",
+          "expected_n": 5,
+          "actual_n": 5,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237660669278945508",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237660960793690328",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237661465983910091",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237661958835667324",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662198821814493",
+          "expected_n": 5,
+          "actual_n": 5,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662224078143739",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662263776837699",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237662642267554088",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237663530252763714",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237663782602997975",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237663783666712740",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237663789575897269",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237664106318004448",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665024905379941",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665178988773458",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665329845633101",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665372796223779",
+          "expected_n": 4,
+          "actual_n": 4,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665531723317784",
+          "expected_n": 5,
+          "actual_n": 5,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665531723383106",
+          "expected_n": 5,
+          "actual_n": 5,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665532797059500",
+          "expected_n": 4,
+          "actual_n": 4,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665549424525423",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665567691833815",
+          "expected_n": 5,
+          "actual_n": 5,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665567691833865",
+          "expected_n": 5,
+          "actual_n": 5,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237665567691899232",
+          "expected_n": 5,
+          "actual_n": 5,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667444048593084",
+          "expected_n": 5,
+          "actual_n": 5,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667444048658609",
+          "expected_n": 6,
+          "actual_n": 6,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667735044751503",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667781211324601",
+          "expected_n": 0,
+          "actual_n": 0,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237667915955568664",
+          "expected_n": 6,
+          "actual_n": 6,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237668331491819768",
+          "expected_n": 5,
+          "actual_n": 5,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237671764250460309",
+          "expected_n": 4,
+          "actual_n": 4,
+          "missing": [],
+          "extra": []
+        },
+        {
+          "objID": "1237671767468278091",
+          "expected_n": 1,
+          "actual_n": 1,
+          "missing": [],
+          "extra": []
+        }
+      ]
+    },
+    "all_one_arcsec_identity_edges_present": {
+      "passed": true,
+      "expected_n": 0
+    },
+    "distance_and_optical_radius_units": {
+      "passed": true,
+      "independently_integrated_DA_relative_max": 1.921273769882358e-13
+    },
+    "primary_pairs_and_feature_target_population": {
+      "passed": true
+    },
+    "independent_all_pair_analytic_tensors": {
+      "passed": true,
+      "relative_Frobenius_max": 1.7318164879657013e-15,
+      "formula": "(M_neighbor/M_target)*(R50/rp)^3*(3*n*n.T-I)"
+    },
+    "sum_matrices_before_norm_and_independent_Q": {
+      "passed": true,
+      "independent_Q_relative_max": 1.7283644196257728e-15,
+      "by_path": {
+        "analytic": {
+          "summed_tensor_max_abs_difference": 0.0,
+          "Q_relative_max": 2.2195078743914517e-16,
+          "log_Q_absolute_max": 8.881784197001252e-16
+        },
+        "newtonnet": {
+          "summed_tensor_max_abs_difference": 0.0,
+          "Q_relative_max": 2.215129763211714e-16,
+          "log_Q_absolute_max": 8.881784197001252e-16
+        }
+      }
+    },
+    "frozen_learned_and_analytic_Q_numerical_equivalence": {
+      "passed": true,
+      "absolute_relative_difference_quantiles": [
+        3.774758283725532e-15,
+        7.993605777301127e-15,
+        9.658940314238862e-15,
+        1.0880185641326534e-14
+      ],
+      "not_a_physical_accuracy_claim": true
+    },
+    "fixed_unit_inputs_inside_original_training_domain": {
+      "passed": true,
+      "mass_unit_solar": 10000000000.0,
+      "length_unit_kpc": 25.0,
+      "n_pairs": 2224
+    },
+    "original_forward_independent_SI_units": {
+      "passed": true,
+      "n_pairs": 37,
+      "acceleration_relative_max": 1.0799426542338799e-14,
+      "radial_tide_relative_max": 1.0513427348079699e-14
+    },
+    "symmetric_companions_zero_net_force_nonzero_tide": {
+      "passed": true,
+      "net_acceleration_km_s2": 0.0,
+      "nonzero_Q": 0.0010581795688823256,
+      "analytic_Q": 0.0010581795688823328
+    },
+    "norm_after_sum_counterexample": {
+      "passed": true,
+      "correct_Q": 0.0005290897844411628,
+      "sum_of_pair_norms": 0.0010581795688823256
+    },
+    "all_geometry_features_independent": {
+      "passed": true,
+      "absolute_max_by_feature": {
+        "n_neighbors": 0.0,
+        "ln1p_n_neighbors": 0.0,
+        "log_min_rp": 4.440892098500626e-16,
+        "log_sum_massratio": 1.6653345369377348e-16,
+        "mean_log_rp": 4.440892098500626e-16,
+        "mean_dv_over500": 0.0,
+        "angular_A2": 8.881784197001252e-16
+      }
+    },
+    "host_control_features_and_split_unchanged": {
+      "passed": true
+    },
+    "frozen_inputs_unchanged_by_audit": {
+      "passed": true
+    },
+    "no_SFR_columns_loaded": {
+      "passed": true
+    }
+  },
+  "check_count": 27,
+  "input_sha256": {
+    "docs/FROZEN_PROTOCOL.md": "b31a7345799d394ebf688751d0a35d8314ccd762f4d66e1aaf04c080a28e1c76",
+    "docs/PROTOCOL.md": "b31a7345799d394ebf688751d0a35d8314ccd762f4d66e1aaf04c080a28e1c76",
+    "src/prepare_neighbors.py": "a622f003f5eafa5b0adc23161404c928c3a33f7759c11f0960da3e28619a82d6",
+    "src/prepare_features.py": "745a5385af17bfd48c5c702c1bce4dedb791a3086022596dd142fa7369af0c70",
+    "src/newton_bridge.py": "b907443c861ec87ce9d8dbb8377baa4132a7b7f9e90519fd14964658a4df9c92",
+    "data/coupling_features.parquet": "935dc2a1584bbb277486bed7c29b9f4d6775d0532d85ba90f8623f2d5d6e361c",
+    "data/eligible_hosts.parquet": "2d4c31cd230900eb2f6603ae41a515a546efaeb90f90a77c5a2dfba54934edeb",
+    "data/neighbor_tracers.parquet": "3c08c7f930ac06811a03f071ee1daa6e9bcb9f1e8eaa8a29cb1c1b940159eb36",
+    "data/candidate_pairs.parquet": "3d44b1b22c6ad1f9e88c52fe72838d46f30e6d8fca71876b145a0ad589398dfc",
+    "data/group_graph_edges.parquet": "d154a4b86eec181c4b044297db4184296c035f818a960403513598c75b85e670",
+    "data/group_split.csv": "8ff4ec139f3ab902014d4e87df8609404c104abfd8b19f87841a25add81d6702",
+    "results/newton_bridge_verification.json": "9b60da73334c30959668e98ba16bb954ad824e4563a156d7fa1c92eb02410b0b",
+    "results/feature_preparation.json": "4b24a6e7cc2923e8f5b89103055fcb542c91b8c979f1dbab951ec31a93e335eb"
+  },
+  "pair_tensor_sha256": "ff5ac82c5ec9c364c86490c63785017b9905ac9f2b42c9bacb4ba9a593d3a9bd",
+  "verifier_sha256": "bc97430fdc3e4fb6b73b60622c9f505c83ad516cc0d92b5e0525adb1c88c490a",
+  "semantic_reads": [
+    {
+      "path": "newton-sfr-coupling/data/eligible_hosts.parquet",
+      "columns": [
+        "objID",
+        "specObjID",
+        "survey",
+        "ra",
+        "dec",
+        "z",
+        "plate",
+        "Mr",
+        "lgm_tot_p50",
+        "lgm_tot_p16",
+        "lgm_tot_p84",
+        "petroR50_r",
+        "petroR90_r",
+        "petroFlux_r",
+        "petroFluxIvar_r",
+        "fiber_fraction_r",
+        "gr0",
+        "petro_snr",
+        "radius_kpc",
+        "mass_solar",
+        "component_id",
+        "split",
+        "n_candidate_neighbors",
+        "n_primary_neighbors"
+      ]
+    },
+    {
+      "path": "newton-sfr-coupling/data/neighbor_tracers.parquet",
+      "columns": [
+        "specObjID",
+        "objID",
+        "plate",
+        "ra",
+        "dec",
+        "z",
+        "zErr",
+        "zWarning",
+        "sciencePrimary",
+        "survey",
+        "clean",
+        "mode",
+        "type",
+        "mpajhu_reliable",
+        "mpajhu_primtarget",
+        "mpajhu_z_warning",
+        "spectral_sn_median",
+        "lgm_tot_p16",
+        "lgm_tot_p50",
+        "lgm_tot_p84",
+        "petroFlux_r",
+        "petroFluxIvar_r",
+        "petroR50_r",
+        "petroR90_r",
+        "extinction_r",
+        "petro_snr",
+        "r0",
+        "mass_solar",
+        "component_id"
+      ]
+    },
+    {
+      "path": "newton-sfr-coupling/data/candidate_pairs.parquet",
+      "columns": [
+        "target_id",
+        "neighbor_id",
+        "target_row",
+        "neighbor_row",
+        "projected_sep_kpc",
+        "theta_arcsec",
+        "delta_v_kms",
+        "mass_ratio",
+        "mass_target_solar",
+        "mass_neighbor_solar",
+        "radius_target_kpc",
+        "east_unit",
+        "north_unit",
+        "z_target",
+        "z_neighbor",
+        "in_pair_science_range",
+        "primary_angular_cut",
+        "target_radius_over_separation",
+        "component_id",
+        "split"
+      ]
+    },
+    {
+      "path": "newton-sfr-coupling/data/group_graph_edges.parquet",
+      "columns": [
+        "node_a",
+        "node_b"
+      ]
+    },
+    {
+      "path": "newton-sfr-coupling/data/coupling_features.parquet",
+      "columns": [
+        "objID",
+        "specObjID",
+        "survey",
+        "ra",
+        "dec",
+        "z",
+        "plate",
+        "Mr",
+        "lgm_tot_p50",
+        "lgm_tot_p16",
+        "lgm_tot_p84",
+        "petroR50_r",
+        "petroR90_r",
+        "petroFlux_r",
+        "petroFluxIvar_r",
+        "fiber_fraction_r",
+        "gr0",
+        "petro_snr",
+        "radius_kpc",
+        "mass_solar",
+        "component_id",
+        "split",
+        "n_candidate_neighbors",
+        "n_primary_neighbors",
+        "tide_Q_analytic",
+        "log_tide_analytic",
+        "summed_tensor_analytic_00",
+        "summed_tensor_analytic_01",
+        "summed_tensor_analytic_02",
+        "summed_tensor_analytic_10",
+        "summed_tensor_analytic_11",
+        "summed_tensor_analytic_12",
+        "summed_tensor_analytic_20",
+        "summed_tensor_analytic_21",
+        "summed_tensor_analytic_22",
+        "tide_Q_newtonnet",
+        "log_tide_newtonnet",
+        "summed_tensor_newtonnet_00",
+        "summed_tensor_newtonnet_01",
+        "summed_tensor_newtonnet_02",
+        "summed_tensor_newtonnet_10",
+        "summed_tensor_newtonnet_11",
+        "summed_tensor_newtonnet_12",
+        "summed_tensor_newtonnet_20",
+        "summed_tensor_newtonnet_21",
+        "summed_tensor_newtonnet_22",
+        "n_neighbors",
+        "ln1p_n_neighbors",
+        "log_min_rp",
+        "log_sum_massratio",
+        "mean_log_rp",
+        "mean_dv_over500",
+        "angular_A2",
+        "min_theta_arcsec",
+        "max_radius_over_sep",
+        "log_mass",
+        "log_radius"
+      ]
+    },
+    {
+      "path": "newton-sfr-coupling/data/primary_pairs_with_tensors.parquet",
+      "columns": [
+        "target_id",
+        "neighbor_id",
+        "target_row",
+        "neighbor_row",
+        "projected_sep_kpc",
+        "theta_arcsec",
+        "delta_v_kms",
+        "mass_ratio",
+        "mass_target_solar",
+        "mass_neighbor_solar",
+        "radius_target_kpc",
+        "east_unit",
+        "north_unit",
+        "z_target",
+        "z_neighbor",
+        "in_pair_science_range",
+        "primary_angular_cut",
+        "target_radius_over_separation",
+        "component_id",
+        "split",
+        "tensor_analytic_00",
+        "tensor_analytic_01",
+        "tensor_analytic_02",
+        "tensor_analytic_10",
+        "tensor_analytic_11",
+        "tensor_analytic_12",
+        "tensor_analytic_20",
+        "tensor_analytic_21",
+        "tensor_analytic_22",
+        "tensor_newtonnet_00",
+        "tensor_newtonnet_01",
+        "tensor_newtonnet_02",
+        "tensor_newtonnet_10",
+        "tensor_newtonnet_11",
+        "tensor_newtonnet_12",
+        "tensor_newtonnet_20",
+        "tensor_newtonnet_21",
+        "tensor_newtonnet_22",
+        "acceleration_newtonnet_km_s2",
+        "radial_tide_newtonnet_km2_s2_per_kpc2",
+        "in_original_training_domain"
+      ]
+    },
+    {
+      "path": "sdss-sfr-project/data/raw/catalogue.csv.gz",
+      "columns": [
+        "objID",
+        "specObjID",
+        "survey",
+        "ra",
+        "dec",
+        "z",
+        "zWarning",
+        "sciencePrimary",
+        "mpajhu_reliable",
+        "mpajhu_z_warning",
+        "mpajhu_primtarget",
+        "clean",
+        "mode",
+        "type",
+        "lgm_tot_p16",
+        "lgm_tot_p50",
+        "lgm_tot_p84",
+        "petroFlux_r",
+        "petroFluxIvar_r",
+        "extinction_r",
+        "spectral_sn_median"
+      ]
+    },
+    {
+      "path": "sdss-sfr-project/data/processed/main_sample.parquet",
+      "columns": [
+        "objID",
+        "survey",
+        "z",
+        "Mr",
+        "lgm_tot_p16",
+        "lgm_tot_p50",
+        "lgm_tot_p84",
+        "petroR50_r",
+        "petroR90_r",
+        "petroFlux_r",
+        "petroFluxIvar_r",
+        "fiber_fraction_r"
+      ]
+    }
+  ],
+  "elapsed_seconds": 4.505772829055786
+}

@@ -37,7 +37,7 @@ export default function TaskDetail({ ownerId, taskId, compact = false }: { owner
   }
   async function savePlan(event: React.FormEvent) {
     event.preventDefault();
-    if (!task || busy || task.mode === "record_only") return;
+    if (!task || busy || task.mode === "record_only" || task.workflow === "newton_sfr_replay") return;
     setBusy(true); setCommandError("");
     try {
       const updated = await updateTaskPlan(task.id, task.version, planInputs);
@@ -62,7 +62,8 @@ export default function TaskDetail({ ownerId, taskId, compact = false }: { owner
       {task.scientific_summary && <div className="task-scientific-summary">
         {task.scientific_summary.scientific_verdict && <p>{t("tasks.channel.verdict")}: {label("tasks.science", task.scientific_summary.scientific_verdict.toLowerCase())}</p>}
         {task.scientific_summary.review_status && <p>{t("tasks.channel.review")}: {task.scientific_summary.review_status}</p>}
-        <p>{t("tasks.channel.reproduction")}: {t(task.scientific_summary.reproduction_ready ? "tasks.channel.yes" : "tasks.channel.no")} · {t("tasks.channel.publication")}: {t(task.scientific_summary.publication_ready ? "tasks.channel.yes" : "tasks.channel.no")}</p>
+        <p>{task.workflow === "newton_sfr_replay" ? t("tasks.newton.formal_review_unperformed") : <>{t("tasks.channel.reproduction")}: {t(task.scientific_summary.reproduction_ready ? "tasks.channel.yes" : "tasks.channel.no")}</>} · {t("tasks.channel.publication")}: {t(task.scientific_summary.publication_ready ? "tasks.channel.yes" : "tasks.channel.no")}</p>
+        {task.workflow === "newton_sfr_replay" && <p>{t("tasks.newton.formal_review_scope")}</p>}
         {task.scientific_summary.reasons.length > 0 && <ul>{task.scientific_summary.reasons.map((reason, index) => {
           const key = `tasks.reason.${reason}`;
           return <li key={`${index}:${reason}`}>{t(key) === key ? reason : t(key)}</li>;
@@ -75,11 +76,12 @@ export default function TaskDetail({ ownerId, taskId, compact = false }: { owner
           {task.can_start && <button type="button" className="btn-primary" disabled={busy} onClick={() => { void command("start"); }}>{t("tasks.start")}</button>}
           {task.can_cancel && <button type="button" className="btn-secondary" disabled={busy} onClick={() => { void command("cancel"); }}>{t("tasks.cancel")}</button>}
           {task.can_retry && <button type="button" className="btn-primary" disabled={busy} onClick={() => { void command("retry"); }}>{t("tasks.retry")}</button>}
-          {!RUNNING.has(task.status) && currentPlan && <button type="button" className="btn-secondary" disabled={busy} onClick={() => { setPlanInputs(currentPlan.inputs); setEditingPlan((value) => !value); }}>{t("tasks.revise")}</button>}
+          {!RUNNING.has(task.status) && currentPlan && task.workflow !== "newton_sfr_replay" && <button type="button" className="btn-secondary" disabled={busy} onClick={() => { setPlanInputs(currentPlan.inputs); setEditingPlan((value) => !value); }}>{t("tasks.revise")}</button>}
         </>}
         <Link className="task-chat-link" to={compact ? `/tasks/${encodeURIComponent(task.id)}` : `/chat?${new URLSearchParams({ task: task.id, ...(task.chat_session_id ? { session: task.chat_session_id } : {}) })}`}>{t(compact ? "tasks.channel.open" : "tasks.open_chat")} ↗</Link>
       </div>
       <TaskLinkedRecords key={`${task.id}:${task.version}`} task={task} />
+      {task.workflow === "newton_sfr_replay" && <p className="task-scope">{t("tasks.newton.fixed_plan")}</p>}
       {editingPlan && <form className="task-plan-editor" onSubmit={(event) => { void savePlan(event); }}><h3>{t("tasks.revise")}</h3><p>{t("tasks.revise_body")}</p><fieldset disabled={busy}>{"source_document_id" in planInputs && task.workspace_id ? <Union3SourcePicker workspaceId={task.workspace_id} workspaceLocked setWorkspaceId={() => {}} value={planInputs} onChange={setPlanInputs} /> : <TaskInputsForm value={planInputs} onChange={setPlanInputs} disabled={busy} />}</fieldset><button className="btn-primary" disabled={busy}>{t("tasks.save_plan")}</button></form>}
       {task.plans.length > 0 && <div className="task-version-select"><label>{t("tasks.view_plan")} <select aria-label={t("tasks.view_plan")} value={selectedVersion} onChange={(event) => setViewVersion(Number(event.target.value))}>{task.plans.map((plan) => <option key={plan.version} value={plan.version}>{t("tasks.plan")} {plan.version}{plan.version === task.current_plan_version ? ` · ${t("tasks.current")}` : ""}</option>)}</select></label></div>}
       {selectedVersion !== task.current_plan_version && <p className="task-scope">{t("tasks.historical_view")}</p>}

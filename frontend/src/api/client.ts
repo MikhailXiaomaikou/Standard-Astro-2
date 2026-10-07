@@ -51,12 +51,35 @@ api.interceptors.request.use((config) => {
 // frontend otherwise correct".  This interceptor turns that into a
 // transparent retry + user-visible "waking up" notice.
 const COLD_START_STATUSES = new Set([502, 503, 504]);
+const RESEARCH_AVAILABILITY_ENDPOINTS = new Set([
+  "/api/automation/research/status",
+  "/api/automation/research/report",
+  "/api/automation/research/trigger",
+]);
+const RESEARCH_AVAILABILITY_CODES = new Set([
+  "research_not_configured",
+  "research_runner_unavailable",
+  "research_unavailable",
+]);
+const BOT_CLI_ENDPOINTS = new Set(["/api/automation/bot/providers", "/api/automation/bot/chat"]);
+const BOT_CLI_ERROR_CODES = new Set([
+  "cli_disabled", "cli_not_installed", "cli_not_authenticated", "cli_probe_failed", "cli_request_failed",
+]);
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const config = error?.config;
     const status = error?.response?.status;
     if (!config || !COLD_START_STATUSES.has(status)) {
+      return Promise.reject(error);
+    }
+    // A reachable research endpoint can report a missing local program.
+    // Retrying cannot configure it and must not label the whole backend offline.
+    if (status === 503
+      && ((RESEARCH_AVAILABILITY_ENDPOINTS.has(config.url)
+        && RESEARCH_AVAILABILITY_CODES.has(error?.response?.data?.detail?.code))
+        || (BOT_CLI_ENDPOINTS.has(config.url)
+          && BOT_CLI_ERROR_CODES.has(error?.response?.data?.detail?.code)))) {
       return Promise.reject(error);
     }
     // Avoid infinite loops — only retry once per original request.
@@ -3578,7 +3601,34 @@ export interface AutomationBotMessage {
 export interface AutomationBotChatResponse {
   reply: string;
   model: string;
+  provider: AutomationBotProviderId;
 }
+
+export type AutomationBotProviderId = "codex" | "claude";
+
+export type AutomationBotUnavailableReason =
+  | "cli_disabled"
+  | "cli_not_installed"
+  | "cli_not_authenticated"
+  | "cli_probe_failed";
+
+export interface AutomationBotProvider {
+  id: AutomationBotProviderId;
+  name: string;
+  model: string;
+  available: boolean;
+  unavailable_reason: AutomationBotUnavailableReason | null;
+}
+
+export async function getAutomationBotProviders(): Promise<{ providers: AutomationBotProvider[] }> {
+  const { data } = await api.get<{ providers: AutomationBotProvider[] }>("/api/automation/bot/providers");
+  return data;
+}
+
+export type AutomationResearchUnavailableReason =
+  | "research_not_configured"
+  | "research_runner_unavailable"
+  | "research_unavailable";
 
 export interface AutomationResearchStatus {
   week_id: string;
@@ -3596,6 +3646,7 @@ export interface AutomationResearchStatus {
   report_name: string | null;
   notification_status: string | null;
   can_trigger: boolean;
+  trigger_unavailable_reason?: AutomationResearchUnavailableReason | null;
 }
 
 export interface AutomationResearchReport {
@@ -3615,10 +3666,11 @@ export interface AutomationResearchTriggerResponse {
 
 export async function chatWithAutomationBot(
   messages: AutomationBotMessage[],
+  provider: AutomationBotProviderId = "codex",
 ): Promise<AutomationBotChatResponse> {
   const { data } = await api.post<AutomationBotChatResponse>(
     "/api/automation/bot/chat",
-    { messages },
+    { messages, provider },
   );
   return data;
 }

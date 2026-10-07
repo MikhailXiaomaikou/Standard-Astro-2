@@ -57,10 +57,11 @@ FIXED_ENV = {
     "REDIS_URL": "redis://127.0.0.1:6392/0",
     "STORAGE_BACKEND": "local",
     "CORS_ORIGINS": "http://127.0.0.1:5220,http://localhost:5220",
+    "LOCAL_CONTROL_ORIGINS": "http://127.0.0.1:5220,http://localhost:5220",
     "PUBLIC_APP_URL": "http://127.0.0.1:5220",
     "VITE_API_URL": "http://127.0.0.1:8020",
     "ASTRO_SETTINGS_FILE": str(RUNTIME / "settings.env"),
-    "STANDARD_ASTRO_RELEASE": "2.0-local",
+    "STANDARD_ASTRO_RELEASE": "2.1.0-local",
     "COBAYA_PACKAGES_PATH": str(ROOT / "backend" / "data" / "cobaya_packages"),
     "PYTHONUNBUFFERED": "1",
     "NETRC": os.devnull,
@@ -69,6 +70,9 @@ SECRET_KEYS = {
     "JWT_SECRET", "FERNET_KEY", "ADMIN_SECRET", "DELETION_TOMBSTONE_KEY",
     "EVIDENCE_SIGNING_KEY",
 }
+CODEX_BUNDLED_PATHS = (
+    Path("/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"),
+)
 
 
 class IsolationError(RuntimeError):
@@ -163,6 +167,15 @@ def build_environment(redis_available: bool) -> dict[str, str]:
     env.update(FIXED_ENV)
     env.update({key: str(inside_runtime(value)) for key, value in PATH_ENV.items()})
     env.update(local_settings())
+    # Finder launches may not include the desktop app's bundled Codex on PATH.
+    # Resolve installed executables here; never inherit another project's CLI
+    # command override. The explicit project-local enablement flags still apply.
+    for key, command in (("OPENAI_CLI_COMMAND", "codex"), ("CLAUDE_CLI_COMMAND", "claude")):
+        executable = shutil.which(command, path=env.get("PATH", os.defpath))
+        if not executable and command == "codex":
+            executable = next((str(path) for path in CODEX_BUNDLED_PATHS if path.is_file() and os.access(path, os.X_OK)), None)
+        if executable:
+            env[key] = executable
     env["CONNECTOR_CACHE_BACKEND"] = "redis" if redis_available else "sqlite"
     secret_path = inside_runtime(RUNTIME / "secrets.json")
     if secret_path.exists():
@@ -310,7 +323,7 @@ def stop(state: dict) -> None:
     occupied = [name for name in signalled if name in PORTS and not port_free(PORTS[name])]
     if occupied:
         raise IsolationError(f"Service ports are still occupied: {', '.join(occupied)}; no additional process was signalled")
-    print("Standard Astro 2.0 stopped; unrelated processes were not signalled")
+    print("Standard Astro 2.1 stopped; unrelated processes were not signalled")
 
 
 def start() -> None:
@@ -354,7 +367,7 @@ def start() -> None:
     except BaseException:
         stop(state)
         raise
-    print("Standard Astro 2.0: http://127.0.0.1:5220 (API: http://127.0.0.1:8020)")
+    print("Standard Astro 2.1: http://127.0.0.1:5220 (API: http://127.0.0.1:8020)")
     if not redis_path:
         print("Research tasks use the isolated database coordinator. Redis is not installed, so Celery background jobs are unavailable.")
     else:

@@ -69,3 +69,5 @@ backend/*_diagnostics.png
 # Portable operational backup bundles (must be copied to protected off-host storage)
 /backups/
 /backend/backups/
+# Optional isolated CPU environment for the frozen NewtonNet/SFR replay.
+backend/newton-venv/

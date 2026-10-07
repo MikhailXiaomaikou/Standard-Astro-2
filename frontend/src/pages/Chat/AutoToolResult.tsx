@@ -7,6 +7,8 @@ import CosmologyLikelihoodPanel from "../../components/chat/CosmologyLikelihoodP
 import ResearchProgramPanel from "../../components/chat/ResearchProgramPanel";
 import DefaultToolResultPanel from "../../components/chat/DefaultToolResultPanel";
 import ScalarVerificationReceiptCard from "../../components/chat/ScalarVerificationReceiptCard";
+import NewtonSfrReplayPanel from "../../components/chat/NewtonSfrReplayPanel";
+import { useI18n } from "../../i18n";
 
 /* Fullscreen image/plot modal */
 function FullscreenModal({ src, onClose }: { src: string; onClose: () => void }) {
@@ -170,6 +172,10 @@ function compactStderrWarnings(text: string): { text: string; folded: boolean; o
 }
 
 export function AutoToolResult({ toolName, result }: { toolName: string; result: Record<string, unknown> }) {
+  const { t } = useI18n();
+  if (toolName === "replay_newton_sfr" && (result.text_release === "withheld" || result.text_release === "pending")) {
+    return <p>{t("tasks.channel.withheld")}</p>;
+  }
   const resultStatus = String(result.__tool_status__ || result.analysis_status || "").toUpperCase();
   if (resultStatus === "UNAVAILABLE") {
     const message = typeof result.user_facing_message === "string" && result.user_facing_message.trim()
@@ -197,6 +203,11 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
 
   if (result.error) {
     return <div style={{ color: "var(--color-red)", fontSize: "0.8rem" }}>Error: {String(result.error)}</div>;
+  }
+
+  if (toolName === "replay_newton_sfr") {
+    return result.success === true && result.newton_sfr && typeof result.newton_sfr === "object" && !Array.isArray(result.newton_sfr)
+      ? <NewtonSfrReplayPanel result={result} showReport /> : <p>{t("tasks.newton.unverified")}</p>;
   }
 
   // Search results

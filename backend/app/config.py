@@ -228,6 +228,9 @@ class Settings(BaseSettings):
     research_tasks_execution_enabled: bool = True
     research_tasks_intake_enabled: bool = True
     research_tasks_union3_enabled: bool = False
+    # Optional CPU runtime for the fixed NewtonNet/SFR replay. No user input
+    # can select an interpreter, model, dataset path, or executable.
+    newton_sfr_python: str = ""
     arxiv_reader_enabled: bool = False
     union3_reproduction_enabled: bool = False
     evidence_pack_v2_enabled: bool = False

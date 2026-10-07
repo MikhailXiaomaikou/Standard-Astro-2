@@ -1,0 +1,26 @@
+{
+  "B": {
+    "ridge_alpha": 0.1,
+    "ridge_validation_mae_dex": 0.2039772206984569
+  },
+  "C0": {
+    "ridge_alpha": 10.0,
+    "ridge_validation_mae_dex": 0.19105743701395944,
+    "mlp_validation_mae_dex": 0.18594354088248813
+  },
+  "C1": {
+    "ridge_alpha": 100.0,
+    "ridge_validation_mae_dex": 0.19437710581146977,
+    "mlp_validation_mae_dex": 0.19167049954534265
+  },
+  "C2": {
+    "ridge_alpha": 100.0,
+    "ridge_validation_mae_dex": 0.1948724360290602,
+    "mlp_validation_mae_dex": 0.19178740846148168
+  },
+  "C3": {
+    "ridge_alpha": 100.0,
+    "ridge_validation_mae_dex": 0.19487243602906024,
+    "mlp_validation_mae_dex": 0.19178740846148168
+  }
+}
