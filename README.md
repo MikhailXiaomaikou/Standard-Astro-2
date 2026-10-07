@@ -2,15 +2,15 @@
 
 A local research workbench for observational cosmology, plus one fixed galaxy
 study. You save a research task from chat or from the **Research tasks** page,
-then follow its plan, progress, original evidence and report. The task stays the
-same when you switch pages or reopen the app.
+then follow its plan, progress, raw evidence and report. Tasks are saved on the
+server, so you return to the same task when you switch pages or reopen the app.
 
 **Version 2.1 (`2.1.0`)** builds on the 2.0 persistent-task architecture. It adds
 a frozen replay of the **NewtonNet → SDSS star-formation-rate (SFR)** experiment.
 The replay recomputes the learned gravity, tidal indicators, predictions and
 uncertainty intervals from the saved inputs and weights. It does not retrain any
 model, and it does not present the old sample as a new observation. Upgrading
-keeps your existing accounts and tasks. See the [2.1 release notes](docs/V2_1_RELEASE.md).
+keeps your existing accounts and tasks. See [what changed in 2.1](docs/V2_1_RELEASE.md).
 
 - **Runs locally only.** 2.1 is a source release
   ([v2.1.0](https://github.com/MikhailXiaomaikou/Standard-Astro-2/releases/tag/v2.1.0)).
@@ -42,9 +42,9 @@ you create a task.
 | Workflow (UI label) | What it does | Scope |
 | --- | --- | --- |
 | **Registered H₀ anchor comparison** | Compares two published H₀ results from the registry and keeps their sources and method limits. | This is not a new H₀ measurement. |
-| **DESI DR2 BAO · ΛCDM study** | Uses the bundled, SHA-256-verified DESI DR2 BAO mean vector and full covariance. Steps: build the research plan, build the likelihood, run a single-cell research matrix (DR2 BAO × ΛCDM), collect evidence, check the report's claims, generate the report. The matrix uses the original research executor. Dataset, model and sample count (4,000) are fixed, and the random seed is saved with the plan. | Exploratory. See [limits](#scientific-scope-and-limits). |
-| **Union3 · registered source workflow** | Takes a registered source, an extracted claim and a compatible workflow from a research workspace. It hands them to the original science Worker and keeps the original claim audit, independent verification, human review and evidence pack. | Off by default. See [Union3](#union3-registered-source-workflow). |
-| **Newton–SFR · frozen experiment replay** (2.1) | Recomputes the tides for 2,224 directed target–neighbour pairs from the frozen weights and re-predicts the 292 held-out galaxies. Compares ordinary inputs, analytic gravity and NewtonNet gravity. Shows numerical checks, grouped uncertainty intervals and scientific limits. Exports a Markdown report (in Chinese), a prediction CSV and the full JSON. | Fixed study only. See the [Newton–SFR guide](docs/NEWTON_SFR.md). |
+| **DESI DR2 BAO · ΛCDM study** | Uses the bundled, SHA-256-verified DESI DR2 BAO mean vector and full covariance. Steps: build a restricted research plan, build the likelihood, run a single-cell research matrix (DR2 BAO × ΛCDM), collect evidence, check the task's fixed scope statement against that evidence, generate the report. The matrix uses the existing research executor inherited from the baseline project. Dataset, model and sample count (4,000) are fixed, and the random seed is saved with the plan. | Exploratory. See [limits](#scientific-scope-and-limits). |
+| **Union3 · registered source workflow** | Takes a registered source, an extracted claim and a compatible workflow from a research workspace. It hands them to the existing science Worker and keeps the existing claim audit, independent verification, human review and evidence pack. | Off by default. The trusted-image success path is still limited by the environment; so far only the honest rejection path has been verified. See [Union3](#union3-registered-source-workflow). |
+| **Newton–SFR · frozen experiment replay** (2.1) | Recomputes the tidal indicators for 2,224 directed target–neighbour pairs from the frozen weights and re-predicts the 292 held-out test galaxies. Compares ordinary inputs, analytic gravity and NewtonNet gravity. Shows numerical checks, grouped uncertainty intervals and scientific limits. Exports a Markdown report (in Chinese), a prediction CSV and the full JSON. | Exploratory, fixed study only: an internal test on an already studied catalogue, not a new external validation. See the [Newton–SFR guide](docs/NEWTON_SFR.md). |
 
 The H₀, DESI and Newton–SFR tasks make no model calls and need no API key or
 paid computation.
@@ -53,7 +53,7 @@ paid computation.
 
 | Item | Requirement |
 | --- | --- |
-| Operating system | macOS: double-click the `.command` launchers. Linux: run the same scripts from a terminal (see [Terminal commands](#terminal-commands)) and open the address yourself. Native Windows is not supported, because the launchers rely on Unix-only facilities. |
+| Operating system | macOS: double-click the `.command` launchers. Linux: the same scripts can be run from a terminal (see [Terminal commands](#terminal-commands)), and you open the address yourself. This path has not been tested end to end; CI on Linux covers the installer checks and the Newton–SFR replay, not the launcher. Native Windows is not supported, because the launchers rely on Unix-only facilities. |
 | Node.js | 22.12 or later in the 22.x line, or 24 or later, with `npm` on `PATH`. (The installer also accepts 20.19+, matching the lockfile's engine range.) |
 | Python | A `python3` to run the installer, plus **either** `uv` (it can download Python 3.11 and 3.12 into `.local/setup/python`) **or** system Python 3.11 and 3.12 on `PATH` as `python3.11` and `python3.12`. |
 | Network | Needed to install dependencies. The Newton–SFR replay itself runs offline. |
@@ -71,8 +71,9 @@ paid computation.
 2. **Start.** Double-click **Start.command**. When the services pass their
    readiness checks, macOS opens **http://127.0.0.1:5220** in your browser. On
    other systems the address is printed for you to open.
-3. **Sign in.** Choose **Create Account** to register a new local account, then
-   open **Research tasks** (研究任务). Accounts, chats and keys from an older,
+3. **Sign in.** Choose **Don't have an account? Sign up**, fill in the form and
+   choose **Create Account** to register a new local account. Then open
+   **Research tasks** (研究任务). Accounts, chats and keys from an older,
    separate Standard Astro installation are not imported.
 4. **Stop.** When you are done, double-click **Stop.command**. It stops only the
    processes it can verify as this project's services. Closing the browser or the
@@ -95,7 +96,10 @@ If the environments are already set up, you can go straight to Start.command.
 - Service logs are written to `.local/runtime/logs/<service>.log`. If a service
   exits or is not ready within 55 seconds, the launcher stops the services it
   just started and points you to the log.
-- The launcher windows keep the failure reason on screen.
+- The launcher windows keep the failure reason on screen. The `.command` files
+  and the installer (`scripts/setup-v2.py`) print their messages in Chinese; for
+  example, 按回车键关闭此窗口… means "Press Enter to close this window". Messages
+  from `scripts/dev-v2.py` (start, status, stop) are in English.
 - Run Stop.command before you reinstall dependencies.
 
 ### Terminal commands
@@ -113,18 +117,19 @@ backend/venv/bin/python scripts/dev-v2.py stop
 
 ## Use research tasks
 
-The interface is available in English, Chinese, French and Spanish. It follows
-your browser language until you choose another one. This README uses the
-English labels.
+The interface can be shown in English, Chinese, French or Spanish. It follows
+your browser language until you choose another one. The French and Spanish
+translations are incomplete: for example, the Account page and the Newton–SFR
+views stay in English. This README uses the English labels.
 
 ### Create and run a task
 
-- **From the Research tasks page:** choose **New research task**, pick a
-  **Research workflow**, enter a **Task name**, then **Save research plan** and
-  **Run this plan**.
-- **From chat:** after you type a research question, use **Create a task here**
-  (在聊天中创建任务) on the **Linked research task** card. Check the goal,
-  workflow and parameters, then save. The app first saves this account's
+- **From the Research tasks page:** choose **New research task**, enter a
+  **Task name** and a **Research question**, pick a **Research workflow**, then
+  **Save research plan** and **Run this plan**.
+- **From chat:** after you type a research question, use the **Create a task
+  here** (在聊天中创建任务) button in the chat view. Check the goal, workflow
+  and parameters, then save. The app first saves this account's
   conversation and then links the task to it. Alternatively, **Create a research
   plan from your latest message** opens the Research tasks page with the goal
   filled in.
@@ -159,8 +164,7 @@ For the Newton–SFR workflow, choose **Newton–SFR · frozen experiment replay
   readable.
 - **Planning.** Plans come from the parameters you confirm, the existing
   rule-based planner and registered tools. A model cannot write or change a
-  research workflow. Ordinary AI chat keeps its own streaming tool channel.
-  Supported research tasks show saved progress through a shared task channel.
+  research workflow.
 - **Release gate.** Report text and downloads appear only after the server
   verifies and releases the result.
 - **History.** The original workspaces, compute jobs, attempts, claim audits and
@@ -169,7 +173,7 @@ For the Newton–SFR workflow, choose **Newton–SFR · frozen experiment replay
   Past results are read-only. They never count as evidence for a numerical claim
   in a new chat turn.
 - **DESI matrix view.** New DESI tasks show the actual matrix and the status of
-  each calculation cell. Expand a cell to see its original diagnostics,
+  each calculation cell. Expand a cell to see its recorded diagnostics,
   parameter summaries and limits. Matrix summaries and embedded results are not
   independently signed scientific evidence, and they do not mean a result is
   publishable. Older plans that ran a chain directly still show their original
@@ -197,8 +201,8 @@ and Newton–SFR tasks do not.
   succeeds. The Research Bot's weekly research runner is not configured, so Bot
   chat does not run research jobs.
 
-The installer does not buy a model service and does not copy keys from another
-project. The launcher does not pass API keys from your shell to the app.
+The installer does not sign you up for a paid model service and does not copy
+API keys from another project. The launcher does not pass API keys from your shell to the app.
 
 ## Configuration and local data
 
@@ -206,10 +210,17 @@ project. The launcher does not pass API keys from your shell to the app.
 
 Local feature switches live in `.local/runtime/settings.env`.
 
-- Only lines of the form `NAME_ENABLED=<boolean>` are accepted. Any other line,
-  such as an API key or a database URL, stops the launcher.
+- Apart from blank lines and `#` comments, every line must have the form
+  `NAME_ENABLED=<value>`, where the value is `true` or `false` (`1`/`0`,
+  `yes`/`no` and `on`/`off` also work). Any other line, such as an API key or
+  a database URL, stops the launcher and Setup.
 - The launcher builds the app's environment itself. It does not read `.env`
-  files from this or another project, or settings from your shell.
+  files, and from your shell it passes on only basic system variables such as
+  `PATH`, `HOME`, the locale and CA-certificate paths. If your shell exports
+  `DATABASE_URL`, `REDIS_URL`, `STORAGE_BACKEND`, `ASTRO_SETTINGS_FILE`,
+  `COBAYA_PACKAGES_PATH` or a runtime path variable such as
+  `LOCAL_STORAGE_DIR` with a different value, the launcher refuses to start
+  until you unset it.
 - Restart the app after you edit the file.
 - A full Setup run adds `RESEARCH_TASKS_ENABLED=true` only when that key is not
   set yet. An existing value, including an explicit `false`, is kept. Other
@@ -220,7 +231,7 @@ Local feature switches live in `.local/runtime/settings.env`.
 | `RESEARCH_TASKS_ENABLED` | `false` in code; Setup sets `true` | Shows **Research tasks** and runs the task coordinator. |
 | `RESEARCH_TASKS_INTAKE_ENABLED` | `true` | Set to `false` to stop accepting new tasks while accepted tasks finish. |
 | `RESEARCH_TASKS_UNION3_ENABLED` | `false` | Allows Union3 tasks to run, once its other prerequisites are met. |
-| `OPENAI_CLI_ENABLED`, `CLAUDE_CLI_ENABLED` | off | Enables the local Codex or Claude Code bridge. |
+| `OPENAI_CLI_ENABLED`, `CLAUDE_CLI_ENABLED` | `false` | Enables the local Codex or Claude Code bridge. |
 
 ### Where files live
 
@@ -230,7 +241,7 @@ Local feature switches live in `.local/runtime/settings.env`.
 | Newton–SFR CPU environment | `backend/newton-venv/` |
 | Frozen galaxy inputs, weights and checksum manifest | `backend/data/newton_sfr/` |
 | Frontend dependencies | `frontend/node_modules/` |
-| Database, artifacts, logs and private keys | `.local/runtime/` |
+| Database, artifacts, logs and secret keys | `.local/runtime/` |
 | Local feature switches | `.local/runtime/settings.env` |
 | Installer cache and any Python that `uv` downloads | `.local/setup/` |
 | Project-local Redis executable and install receipt | `.local/bin/` |
@@ -238,7 +249,7 @@ Local feature switches live in `.local/runtime/settings.env`.
 
 `.local/` is created per machine and is not tracked by git. The database is
 SQLite (`.local/runtime/astro2.db`). On first start the launcher generates
-private keys in `.local/runtime/secrets.json` and reuses them afterwards.
+secret keys in `.local/runtime/secrets.json` and reuses them afterwards.
 
 - **Back up** `secrets.json` together with the database and keep it safe. Some
   stored fields are encrypted with these keys, so do not copy only the database
@@ -258,9 +269,9 @@ install it.
 
 - **Without Redis**, the API and web app run. Research tasks (H₀, DESI and
   Newton–SFR) still work: the coordinator runs inside the API process and uses
-  the database as its queue. Features that need Celery are unavailable, for
-  example large MCMC fits sent to the background, scheduled jobs and
-  pipeline-progress updates.
+  the database as its queue. Features that need Redis or Celery are
+  unavailable, for example large MCMC fits sent to the background, scheduled
+  jobs and live pipeline-progress updates.
 - **With Redis**, the launcher also starts Redis on `127.0.0.1:6392` (data in
   `.local/runtime/redis`), one Celery worker and the Celery beat scheduler.
 
@@ -274,8 +285,9 @@ python3 scripts/setup-redis-v2.py
   `.local/bin/` with an install receipt. If a matching install exists, it only
   verifies it.
 - It needs network access, `curl`, `make` and a C compiler. Its Python must
-  support tar extraction filters (Python 3.12+, or 3.11.4+). You can run it
-  with `backend/venv/bin/python` instead of `python3`.
+  support tar extraction filters: Python 3.12+, or a patch release that
+  backports them (3.11.4+, 3.10.12+, 3.9.17+ or 3.8.17+). You can run it with
+  `backend/venv/bin/python` instead of `python3`.
 - It does not install a system service.
 - The launcher prefers `.local/bin/redis-server`. Otherwise it uses a
   `redis-server` found on `PATH`, still as a private instance on port 6392. It
@@ -287,11 +299,21 @@ python3 scripts/setup-redis-v2.py
 Union3 execution is off by default. `RESEARCH_TASKS_UNION3_ENABLED` stays `false`
 after installation.
 
-- You can still save a Union3 plan. It shows *"The plan is saved. Union3
-  execution is currently disabled for this installation."* and cannot start.
-- Before enabling it, the original requirements must all be met: source hashes,
-  a registered workflow, the queue, a Worker identity with a trusted runtime
-  image, the scientific dependencies and the related feature switches.
+- The trusted-image success path is still limited by the environment. So far,
+  only the path that honestly keeps a rejected result has been verified (see
+  [Scientific scope and limits](#scientific-scope-and-limits)).
+- A Union3 task also needs a research workspace that holds a Union3 source with
+  extracted claims, and a registered workflow. The research workspace and
+  Workflow Registry features (`RESEARCH_WORKSPACE_ENABLED`,
+  `WORKFLOW_REGISTRY_V2_ENABLED`) are off by default, so on a default
+  installation the Union3 form cannot list sources and no Union3 plan can be
+  saved. If they are enabled while execution stays off, a saved Union3 plan
+  shows *"The plan is saved. Union3 execution is currently disabled for this
+  installation."* and cannot start.
+- Before enabling execution, every existing Union3 requirement must be met:
+  source hashes, a registered workflow, the queue, a Worker identity with a
+  trusted runtime image, the scientific dependencies and the related feature
+  switches.
 - The launcher does not start the trusted science Worker. Installing Redis or
   saving a task does not replace any of these requirements.
 - When it is enabled, the matching entry in the research workspace first saves
@@ -300,13 +322,16 @@ after installation.
 ## Scientific scope and limits
 
 - **A finished calculation is not a publishable result.** The DESI DR2 workflow
-  stays exploratory. BAO data alone cannot determine H₀. The original gates
+  stays exploratory. BAO data alone cannot determine H₀. The existing gates
   still apply in full, including independent chains, convergence, effective
   sample size, priors, systematics and model adequacy. A passing claim check
   does not turn an exploratory calculation into a formal conclusion.
 - **Newton–SFR replays a frozen study only.**
-  - It uses the fixed 2,003 targets, replays the original grouped test and
-    accepts no new galaxy catalogue.
+  - It uses the fixed sample of 2,003 target galaxies (including the 292
+    held-out test galaxies), replays the study's grouped test and accepts no
+    new galaxy catalogue.
+  - The tidal indicator is a proxy built from stellar masses and projected
+    separations, not the true total gravitational field.
   - The compact gravity network was trained on ideal position trajectories.
     The SFR values are catalogue estimates from real SDSS data. The two kinds of
     error must not be mixed.
@@ -319,7 +344,10 @@ after installation.
   environment gate then rejected the untrusted Worker image and kept the result
   **Withheld**. This showed that the limits are recorded and enforced. It did
   not produce a trusted research release, a human review or a qualifying
-  evidence pack. 2.1 did not repeat this run. The server can let you read a
+  evidence pack. 2.1 did not repeat this run, and the trusted-image success
+  path is still limited by the environment. See the
+  [2.0 Alpha 2 acceptance report](docs/V2_COMPLETION_ACCEPTANCE_2026-09-10.md)
+  (Chinese) for the evidence. The server can let you read a
   withheld report; that does not endorse its scientific claims or make it
   eligible for publication.
 - **Statuses stay separate.** Execution status, scientific verdict, review
@@ -357,9 +385,12 @@ flowchart TD
 
 The backend is modular and runs as one local application, not as separate
 remote microservices. The task coordinator manages plans, progress, retries and
-links between records. The original science modules perform the calculations
-and make the scientific judgements. Research tasks call only fixed, registered
-tools and make no model calls.
+links between records. The science modules inherited from the baseline project
+perform the calculations and make the scientific judgements. Research tasks
+call only fixed, registered tools and make no model calls. Ordinary AI chat
+streams its tool calls over its own channel. Research tasks report saved
+progress through a shared task channel, which both the chat card and the
+Research tasks page read.
 
 ## Upgrade from 2.0
 
@@ -368,14 +399,22 @@ tools and make no model calls.
 3. Run Setup.command. It adds the Newton–SFR environment that 2.1 needs.
 4. Start the app with Start.command.
 
-Accounts, tasks, storage keys and local ports stay compatible with a 2.0
+Accounts, tasks, stored data and local ports stay compatible with a 2.0
 installation of this project. Keep `.local/runtime/secrets.json`.
 
 - An unversioned 2.0 Alpha 1 SQLite database is upgraded automatically when the
   API starts. A backup named `<database>.before-task-v2-<hex>.bak` is written
   next to it first.
-- A database managed by Alembic must be upgraded with `alembic upgrade head`
-  before you start the app.
+- If startup stops and `.local/runtime/logs/api.log` shows "Versioned database
+  requires alembic upgrade head before startup", the database is managed by
+  Alembic. Stop the app, then run from `backend/`:
+
+  ```bash
+  DATABASE_URL="sqlite+aiosqlite:///$(cd .. && pwd)/.local/runtime/astro2.db" ./venv/bin/alembic upgrade head
+  ```
+
+  Without `DATABASE_URL`, Alembic would migrate `backend/astro.db` instead of
+  the app's database.
 - To link historical records or roll back, follow the
   [migration notes](docs/V2_TASK_MIGRATION_NOTES.md) (Chinese). Keep both old
   and new records with their matching executors. Never overwrite newer research
@@ -420,8 +459,9 @@ backend/newton-venv/bin/python -B backend/app/services/newton_sfr/runner.py > /t
 
 - **Release record.** v2.1.0 was released on 7 October 2026 from merge commit
   `34e0989` through [PR #2](https://github.com/MikhailXiaomaikou/Standard-Astro-2/pull/2).
-  The final CI, Daily and Weekly results for that source are recorded in the PR
-  and the [release notes](https://github.com/MikhailXiaomaikou/Standard-Astro-2/releases/tag/v2.1.0).
+  The final CI run and the Daily and Weekly Scientific Validation runs for that
+  source are recorded in the PR and on the
+  [GitHub release page](https://github.com/MikhailXiaomaikou/Standard-Astro-2/releases/tag/v2.1.0).
   [docs/V2_1_DELIVERY_RECORD.md](docs/V2_1_DELIVERY_RECORD.md) is an earlier
   checkpoint.
 - **2.0 records are history.** The [2.0 Alpha 2 acceptance report](docs/V2_COMPLETION_ACCEPTANCE_2026-09-10.md)
@@ -447,8 +487,9 @@ Documents written in Chinese are marked.
 **Current (2.1)**
 
 - [Newton–SFR guide: use, environment, direct replay and scientific limits](docs/NEWTON_SFR.md)
-- [2.1 release notes](docs/V2_1_RELEASE.md)
+- [What changed in 2.1](docs/V2_1_RELEASE.md)
 - [2.1 delivery record (earlier checkpoint)](docs/V2_1_DELIVERY_RECORD.md)
+- [Newton–SFR integration record (pre-release checkpoint)](docs/NEWTON_SFR_INTEGRATION_RECORD.md)
 - [Local Codex and Claude Code bridge](docs/V2_BOT_LOCAL_CLI_2026-10-02.md)
 - [Task migration and rollback](docs/V2_TASK_MIGRATION_NOTES.md) (Chinese)
 - [Task architecture](docs/V2_ARCHITECTURE.md) (Chinese; written for 2.0 and does not yet cover Newton–SFR)
@@ -464,7 +505,6 @@ Documents written in Chinese are marked.
 - [2.0 runtime and chat boundary notes](docs/V2_RUNTIME_PORT_NOTES.md)
 - [2.0 task coordinator implementation notes](docs/V2_TASK_CORE_NOTES.md)
 - [2.0 cosmology data checks and validation boundaries](docs/V2_SCIENCE_ASSET_NOTES.md)
-- [Newton–SFR integration record](docs/NEWTON_SFR_INTEGRATION_RECORD.md)
 - [Initial GitHub setup, 2026-10-02](docs/V2_GITHUB_SYNC.md) (Chinese; its branch names and Actions status predate 2.1)
 - [Baseline project README](docs/SOURCE_README.md): background on the inherited
   modules only. Its deployment instructions and capability statements do not
