@@ -231,5 +231,4 @@ export const landingTranslations: Record<string, Record<Lang, string>> = {
     es: "Se mantiene en pantalla para diagnóstico, con la etiqueta «no citar».",
   },
 
-  "home.cards.eyebrow": { en: "Start here", zh: "从这里开始", fr: "Commencer", es: "Empezar" },
 };

@@ -227,7 +227,7 @@ export function ToolTurnSummary({
           </div>
         )}
         {failed.length > 0 && <div>Failed: {failed.map((action) => action.action).join(", ")}</div>}
-        {unavailable.length > 0 && <div>Maintenance: {unavailable.map((action) => action.action).join(", ")}</div>}
+        {unavailable.length > 0 && <div>Unavailable: {unavailable.map((action) => action.action).join(", ")}</div>}
         {empty.length > 0 && <div>Empty: {empty.map((action) => action.action).join(", ")}</div>}
       </div>
     </details>
@@ -426,9 +426,9 @@ function ActionCardInner({
           {isAutoExecuted && (
             <span
               className={`auto-badge${isToolFailed ? " failed" : ""}${isToolUnavailable ? " unavailable" : ""}${isToolEmpty ? " empty" : ""}${isToolSynthetic ? " failed" : ""}`}
-              title={isToolSynthetic ? "Synthetic data — not from real observations" : isToolPartial ? "Tool produced partial output before failing" : isToolUnavailable ? "Tool source temporarily unavailable for provenance maintenance" : isToolFailed ? "Tool failed" : isToolEmpty ? "Tool returned no data" : "Auto-executed"}
+              title={isToolSynthetic ? "Synthetic data — not from real observations" : isToolPartial ? "Tool produced partial output before failing" : isToolUnavailable ? "Tool or source unavailable in this installation" : isToolFailed ? "Tool failed" : isToolEmpty ? "Tool returned no data" : "Auto-executed"}
             >
-              {isToolSynthetic ? "⚠ SYNTHETIC" : isToolPartial ? "⚠ Partial" : isToolUnavailable ? "Maintenance" : isToolFailed ? "❌ Failed" : isToolEmpty ? "∅ Empty" : "auto"}
+              {isToolSynthetic ? "⚠ SYNTHETIC" : isToolPartial ? "⚠ Partial" : isToolUnavailable ? "Unavailable" : isToolFailed ? "❌ Failed" : isToolEmpty ? "∅ Empty" : "auto"}
             </span>
           )}
           {warningMessages.length > 0 && (

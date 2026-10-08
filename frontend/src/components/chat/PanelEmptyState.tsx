@@ -64,9 +64,9 @@ function toneForStatus(status: string): Tone {
       border: "var(--color-border)",
       fg: "var(--color-text-secondary)",
       icon: "🛠",
-      defaultTitle: "Source under maintenance",
+      defaultTitle: "Tool or source unavailable",
       defaultBody:
-        "This source is temporarily unavailable while its provenance metadata is being upgraded.",
+        "This source or tool is not available in this installation.",
     };
   }
   if (key === "EMPTY") {

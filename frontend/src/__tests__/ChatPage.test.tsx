@@ -1313,8 +1313,8 @@ describe("ChatPage", () => {
     fireEvent.change(textarea, { target: { value: "query SDSS" } });
     fireEvent.click(sendBtn);
 
-    await screen.findByText("Maintenance");
-    expect(screen.getByText("Source under maintenance")).toBeInTheDocument();
+    await screen.findByText("Unavailable");
+    expect(screen.getByText("Tool or source unavailable")).toBeInTheDocument();
     expect(screen.getByText(/Available alternatives: vizier, gaia, simbad, ned, 2mass, alma/)).toBeInTheDocument();
     expect(screen.queryByText("❌ Failed")).not.toBeInTheDocument();
     expect(screen.queryByText(/Error: Connector/)).not.toBeInTheDocument();

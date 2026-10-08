@@ -641,7 +641,7 @@ export default function TeamPage() {
           {historyLoading ? (
             <p className="empty-msg">Loading search history...</p>
           ) : searchHistory.length === 0 ? (
-            <p className="empty-msg">No search history yet. Your searches will appear here.</p>
+            <p className="empty-msg">No search history yet. Searches run in the AI Assistant are not recorded here.</p>
           ) : (
             <ul className="team-member-list">
               {searchHistory.map((h) => (
@@ -711,8 +711,7 @@ export default function TeamPage() {
                 <h3 className="friend-section-title">Shared Search Results</h3>
                 {sharedResults.length === 0 ? (
                   <p className="empty-msg">
-                    No shared results yet. Use the &quot;Share with Team&quot; button in the Data Browser
-                    to share search results.
+                    No shared results yet. Search results can&apos;t currently be shared from the app.
                   </p>
                 ) : (
                   <div className="team-shared-grid">
@@ -741,7 +740,7 @@ export default function TeamPage() {
                 <h3 className="friend-section-title">Shared Notebooks</h3>
                 {sharedNotebooks.length === 0 ? (
                   <p className="empty-msg">
-                    No shared notebooks yet. Export a chat session and share it with your team.
+                    No shared notebooks yet. To share a chat, save it and use Share / Snapshots in the AI Assistant to create a link.
                   </p>
                 ) : (
                   <div className="team-shared-grid">

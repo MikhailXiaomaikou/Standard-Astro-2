@@ -728,7 +728,7 @@ export default function AnomalyExplorer() {
             <div className="fits-loading">Loading anomalies...</div>
           ) : visibleItems.length === 0 ? (
             <div className="empty-state">
-              <p>No anomalies found matching your filters.</p>
+              <p>No anomaly feed is connected on this installation.</p>
             </div>
           ) : (
             <>

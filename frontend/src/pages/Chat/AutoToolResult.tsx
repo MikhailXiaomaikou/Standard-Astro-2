@@ -182,13 +182,13 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
       ? result.user_facing_message
       : typeof result.error === "string" && result.error.trim()
         ? result.error
-        : "This source is temporarily unavailable while its provenance metadata is being upgraded.";
+        : "This source or tool is not available in this installation.";
     const alternatives = Array.isArray(result.available_alternatives)
       ? (result.available_alternatives as unknown[]).filter((item): item is string => typeof item === "string")
       : [];
     return (
       <div className="tool-unavailable-message">
-        <strong>Source under maintenance</strong>
+        <strong>Tool or source unavailable</strong>
         <div>{message}</div>
         {alternatives.length > 0 && (
           <div>Available alternatives: {alternatives.join(", ")}</div>
