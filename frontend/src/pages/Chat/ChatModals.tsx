@@ -398,11 +398,11 @@ export function PaperDraftModal({
                     padding: "4px 8px",
                     borderRadius: 999,
                     background:
-                      paperValidation.overall_status === "FAIL" ? "#fee2e2" :
-                      paperValidation.overall_status === "WARN" ? "#fef3c7" : "#dcfce7",
+                      paperValidation.overall_status === "FAIL" ? "var(--danger-soft)" :
+                      paperValidation.overall_status === "WARN" ? "var(--warn-soft)" : "var(--ok-soft)",
                     color:
-                      paperValidation.overall_status === "FAIL" ? "#b91c1c" :
-                      paperValidation.overall_status === "WARN" ? "#a16207" : "#166534",
+                      paperValidation.overall_status === "FAIL" ? "var(--danger)" :
+                      paperValidation.overall_status === "WARN" ? "var(--warn)" : "var(--ok)",
                     fontWeight: 700,
                     fontSize: "0.75rem",
                   }}>
@@ -417,7 +417,7 @@ export function PaperDraftModal({
                         <span style={{
                           fontSize: "0.72rem",
                           fontWeight: 700,
-                          color: check.status === "FAIL" ? "#b91c1c" : check.status === "WARN" ? "#a16207" : "#166534",
+                          color: check.status === "FAIL" ? "var(--danger)" : check.status === "WARN" ? "var(--warn)" : "var(--ok)",
                         }}>
                           {check.status}
                         </span>

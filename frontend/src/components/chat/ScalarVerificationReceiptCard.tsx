@@ -57,8 +57,8 @@ export default function ScalarVerificationReceiptCard({
   const conflict = sourceStatus === "conflict";
   const full = disposition === "full" && sourceStatus === "verified_exact";
   const abstention = disposition === "abstention";
-  const accent = conflict || abstention ? "#b00020" : full ? "#1b5e20" : "#8a6a00";
-  const background = conflict || abstention ? "#fdf2f4" : full ? "#f1f8f1" : "#fff8e6";
+  const accent = conflict || abstention ? "var(--danger)" : full ? "var(--ok)" : "var(--warn)";
+  const background = conflict || abstention ? "var(--danger-soft)" : full ? "var(--ok-soft)" : "var(--warn-soft)";
   const sourceLabel = sourceStatus === "verified_exact"
     ? t("chat.scalar_receipt.source_verified")
     : sourceStatus === "conflict"
@@ -153,11 +153,11 @@ export default function ScalarVerificationReceiptCard({
           {evidence.map((source, index) => (
             <div
               key={`${source.id || source.identifier || "source"}-${index}`}
-              style={{ marginTop: 5, paddingTop: 5, borderTop: index ? "1px solid rgba(0,0,0,0.08)" : undefined }}
+              style={{ marginTop: 5, paddingTop: 5, borderTop: index ? "1px solid var(--line)" : undefined }}
             >
               <div>
                 <strong>{stringValue(source.kind)}:{stringValue(source.identifier || source.id)}</strong>{" "}
-                <span style={{ color: source.status === "conflict" ? "#b00020" : undefined }}>
+                <span style={{ color: source.status === "conflict" ? "var(--danger)" : undefined }}>
                   ({stringValue(source.status)})
                 </span>
               </div>
@@ -175,7 +175,7 @@ export default function ScalarVerificationReceiptCard({
           <strong>{t("chat.scalar_receipt.assumptions")}:</strong> {assumptions.join(" ")}
         </div>
       )}
-      <div style={{ marginTop: 8, paddingTop: 7, borderTop: "1px solid rgba(0,0,0,0.12)" }}>
+      <div style={{ marginTop: 8, paddingTop: 7, borderTop: "1px solid var(--line-strong)" }}>
         <strong>{t("chat.scalar_receipt.boundary")}:</strong>{" "}
         {stringValue(result.boundary_statement)}
       </div>

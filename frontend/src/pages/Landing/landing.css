@@ -188,6 +188,8 @@
 .live-cap-list li { display: flex; align-items: center; gap: 9px; font-size: 13px; padding: 3px 0; transition: opacity var(--dur); }
 .live-cap-list li.is-off { color: var(--text-3); }
 .live-cap-dot { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--text-3); flex-shrink: 0; }
+.live-cap-list li.is-unknown .live-cap-dot { border-style: dashed; }
+.live-cap-unknown { margin-left: auto; font: 400 11px/1 var(--font-mono); color: var(--text-3); }
 .live-cap-list li.is-on .live-cap-dot { border-color: var(--ok); background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
 .live-muted { font-size: 12.5px; color: var(--text-3); line-height: 1.5; margin: 0; }
 .live-note { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font: 400 11px/1.4 var(--font-mono); color: var(--text-3); }
@@ -263,12 +265,30 @@
 
 /* ── Evidence chain ── */
 .chain {
-  padding: 28px;
+  padding: 40px 28px 28px;
   border: 1px solid var(--line);
   border-radius: 22px;
   background: var(--surface);
   box-shadow: var(--shadow-sm);
 }
+.chain { position: relative; }
+.chain-tour-toggle {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-3);
+  font: 500 11px/1 var(--font-sans);
+  cursor: pointer;
+  z-index: 1;
+}
+.chain-tour-toggle:hover { color: var(--text); border-color: var(--line-strong); }
 .chain-track {
   position: relative;
   display: grid;

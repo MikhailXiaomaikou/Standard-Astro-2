@@ -1,11 +1,21 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { ALL_LANGS, LANG_NAMES, useI18n, type Lang } from "../../i18n";
 import { NAV_ROUTES } from "../../routes";
 import HelpDrawer from "../HelpDrawer";
 import { Icon } from "./Icon";
-import { OPEN_COMMAND_PALETTE_EVENT } from "./events";
+import { OPEN_COMMAND_PALETTE_EVENT, SHELL_RAIL_ID } from "./events";
 import type { Theme } from "./useTheme";
 
 const LANG_SHORT: Record<Lang, string> = { en: "EN", zh: "中文", fr: "FR", es: "ES" };
@@ -18,51 +28,103 @@ function usePageTitleKey(): string | null {
   return match ? match.labelKey : null;
 }
 
-/** Small anchored popover that closes on outside click and Escape. */
+/**
+ * Anchored menu button (WAI-ARIA menu button pattern): focus moves into the
+ * menu on open, arrow/Home/End move between items, Escape closes and returns
+ * focus to the trigger, Tab or an outside click closes.
+ */
 function Popover({
   label,
   trigger,
   className,
+  header,
   children,
 }: {
   label: string;
   trigger: ReactNode;
   className?: string;
-  children: (close: () => void) => ReactNode;
+  /** Non-interactive content shown above the menu items. */
+  header?: ReactNode;
+  /** Menu items. Activating one closes the menu; an item marked
+      data-refocus="false" (e.g. one that navigates) leaves focus alone. */
+  children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+
+  const close = useCallback((refocus = true) => {
+    setOpen(false);
+    if (refocus) triggerRef.current?.focus();
+  }, []);
+
   useEffect(() => {
     if (!open) return;
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
+    (items.find((item) => item.getAttribute("aria-checked") === "true") ?? items[0])?.focus();
     const onPointer = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
     document.addEventListener("mousedown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
+    return () => document.removeEventListener("mousedown", onPointer);
   }, [open]);
+
+  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []);
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    const focusAt = (next: number) => {
+      event.preventDefault();
+      items[(next + items.length) % items.length]?.focus();
+    };
+    if (event.key === "ArrowDown") focusAt(index + 1);
+    else if (event.key === "ArrowUp") focusAt(index - 1);
+    else if (event.key === "Home") focusAt(0);
+    else if (event.key === "End") focusAt(items.length - 1);
+    else if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    } else if (event.key === "Tab") setOpen(false);
+  };
+
   return (
     <div className={`shell-popover-root${className ? ` ${className}` : ""}`} ref={root}>
       <button
+        ref={triggerRef}
         type="button"
         className="shell-icon-btn shell-popover-trigger"
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         aria-label={label}
         title={label}
         onClick={() => setOpen((value) => !value)}
+        onKeyDown={(event) => {
+          if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
       >
         {trigger}
       </button>
       {open && (
-        <div className="shell-popover" role="menu">
-          {children(() => setOpen(false))}
+        <div className="shell-popover">
+          {header}
+          <div
+            ref={menuRef}
+            id={menuId}
+            role="menu"
+            aria-label={label}
+            onKeyDown={onMenuKeyDown}
+            onClick={(event) => {
+              const item = (event.target as HTMLElement).closest('[role^="menuitem"]');
+              if (item) close(item.getAttribute("data-refocus") !== "false");
+            }}
+          >
+            {children}
+          </div>
         </div>
       )}
     </div>
@@ -73,10 +135,14 @@ export default function TopBar({
   theme,
   onToggleTheme,
   onOpenMenu,
+  menuOpen,
+  menuButtonRef,
 }: {
   theme: Theme;
   onToggleTheme: (origin?: { x: number; y: number }) => void;
   onOpenMenu: () => void;
+  menuOpen: boolean;
+  menuButtonRef: RefObject<HTMLButtonElement | null>;
 }) {
   const { t, lang, setLang } = useI18n();
   const { user, logout } = useAuth();
@@ -92,7 +158,15 @@ export default function TopBar({
 
   return (
     <header className="shell-topbar">
-      <button type="button" className="shell-icon-btn shell-menu-btn" onClick={onOpenMenu} aria-label={t("shell.open_menu")}>
+      <button
+        ref={menuButtonRef}
+        type="button"
+        className="shell-icon-btn shell-menu-btn"
+        onClick={onOpenMenu}
+        aria-label={t("shell.open_menu")}
+        aria-expanded={menuOpen}
+        aria-controls={SHELL_RAIL_ID}
+      >
         <Icon name="menu" />
       </button>
 
@@ -119,17 +193,15 @@ export default function TopBar({
 
       <div className="shell-actions">
         <Popover label={t("shell.language")} trigger={<><Icon name="globe" /><span className="shell-lang-code">{LANG_SHORT[lang]}</span></>} className="shell-lang">
-          {(close) => ALL_LANGS.map((code) => (
+          {ALL_LANGS.map((code) => (
             <button
               key={code}
               type="button"
               role="menuitemradio"
+              tabIndex={-1}
               aria-checked={code === lang}
               className={`shell-menu-item${code === lang ? " is-active" : ""}`}
-              onClick={() => {
-                setLang(code);
-                close();
-              }}
+              onClick={() => setLang(code)}
             >
               <span>{LANG_NAMES[code]}</span>
               <span className="shell-menu-meta">{LANG_SHORT[code]}</span>
@@ -154,32 +226,31 @@ export default function TopBar({
                 <span className="shell-avatar shell-avatar-initial">{displayName.charAt(0).toUpperCase() || "?"}</span>
               )
             }
+            header={
+              <div className="shell-menu-identity">
+                <span className="shell-menu-meta">{t("shell.signed_in_as")}</span>
+                <strong title={user.username || user.email}>{displayName}</strong>
+                {user.email && <span className="shell-menu-meta">{user.email}</span>}
+              </div>
+            }
           >
-            {(close) => (
-              <>
-                <div className="shell-menu-identity">
-                  <span className="shell-menu-meta">{t("shell.signed_in_as")}</span>
-                  <strong title={user.username || user.email}>{displayName}</strong>
-                  {user.email && <span className="shell-menu-meta">{user.email}</span>}
-                </div>
-                <NavLink to="/account" className="shell-menu-item" role="menuitem" onClick={close}>
+            <>
+                <NavLink to="/account" className="shell-menu-item" role="menuitem" tabIndex={-1} data-refocus="false">
                   <Icon name="account" size={16} />
                   <span>{t("nav.account")}</span>
                 </NavLink>
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
+                  data-refocus="false"
                   className="shell-menu-item"
-                  onClick={() => {
-                    close();
-                    logout();
-                  }}
+                  onClick={() => logout()}
                 >
                   <Icon name="logout" size={16} />
                   <span>{t("nav.sign_out")}</span>
                 </button>
-              </>
-            )}
+            </>
           </Popover>
         ) : (
           <NavLink to="/auth" className="shell-signin">{t("nav.sign_in")}</NavLink>

@@ -21,7 +21,11 @@ export default function LiveInstrument() {
   const health = useBackendHealth();
   const runtime = useRuntimeConfig();
   const config = runtime.config;
+  // The backend always reports every flag as a boolean; a flag missing from
+  // the response is shown as "not reported", never silently as "off".
+  const reported = config ? CAPABILITIES.filter((key) => typeof config[key] === "boolean") : [];
   const enabled = config ? CAPABILITIES.filter((key) => config[key] === true) : [];
+  const capsKnown = reported.length > 0;
 
   return (
     <aside className="live" aria-label={t("home.live.title")}>
@@ -51,19 +55,24 @@ export default function LiveInstrument() {
       <div className="live-caps">
         <div className="live-caps-head">
           <span>{t("home.live.capabilities")}</span>
-          {config && <span className="live-mono">{enabled.length}/{CAPABILITIES.length}</span>}
+          {capsKnown && <span className="live-mono">{enabled.length}/{CAPABILITIES.length}</span>}
         </div>
         {runtime.status === "loading" && <p className="live-muted">{t("home.live.loading")}</p>}
-        {runtime.status === "unavailable" && <p className="live-muted">{t("home.live.config_unavailable")}</p>}
-        {config && (
+        {(runtime.status === "unavailable" || (config && !capsKnown)) && (
+          <p className="live-muted">{t("home.live.config_unavailable")}</p>
+        )}
+        {config && capsKnown && (
           <ul className="live-cap-list">
             {CAPABILITIES.map((key) => {
-              const on = config[key] === true;
+              const value = config[key];
+              const state = value === true ? "on" : value === false ? "off" : "not_reported";
               return (
-                <li key={key} className={on ? "is-on" : "is-off"}>
+                <li key={key} className={`is-${state === "on" ? "on" : "off"}${state === "not_reported" ? " is-unknown" : ""}`}>
                   <span className="live-cap-dot" aria-hidden="true" />
                   <span>{t(`home.cap.${key}`)}</span>
-                  <span className="sr-only">{on ? "on" : "off"}</span>
+                  {state === "not_reported"
+                    ? <span className="live-cap-unknown">{t("home.live.not_reported")}</span>
+                    : <span className="sr-only">{t(`home.live.${state}`)}</span>}
                 </li>
               );
             })}

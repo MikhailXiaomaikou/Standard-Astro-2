@@ -20,16 +20,19 @@ export default function EvidenceChain() {
   const { t } = useI18n();
   const [active, setActive] = useState(0);
   const [touring, setTouring] = useState(true);
+  // Hover or keyboard focus inside the chain pauses the tour (WCAG 2.2.2).
+  const [held, setHeld] = useState(false);
+  const reduceMotion = typeof window !== "undefined"
+    && (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const baseId = useId();
 
+  const advancing = touring && !held && !reduceMotion;
   useEffect(() => {
-    if (!touring) return;
-    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reduceMotion) return;
+    if (!advancing) return;
     const timer = window.setInterval(() => setActive((index) => (index + 1) % LINKS.length), AUTO_ADVANCE_MS);
     return () => window.clearInterval(timer);
-  }, [touring]);
+  }, [advancing]);
 
   const select = (index: number, focus = false) => {
     setTouring(false);
@@ -54,11 +57,31 @@ export default function EvidenceChain() {
 
   const link = LINKS[active];
   return (
-    <div className="chain" style={{ ["--chain-progress" as string]: active / (LINKS.length - 1) }}>
+    <div
+      className="chain"
+      style={{ ["--chain-progress" as string]: active / (LINKS.length - 1) }}
+      onPointerEnter={() => setHeld(true)}
+      onPointerLeave={() => setHeld(false)}
+      onFocus={() => setHeld(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHeld(false);
+      }}
+    >
+      {!reduceMotion && (
+        <button
+          type="button"
+          className="chain-tour-toggle"
+          aria-pressed={!touring}
+          onClick={() => setTouring((value) => !value)}
+        >
+          <Icon name={touring ? "stop" : "arrowRight"} size={12} />
+          {touring ? t("home.chain.pause") : t("home.chain.play")}
+        </button>
+      )}
       <div className="chain-track" role="tablist" aria-label={t("home.chain.eyebrow")} onKeyDown={onKeyDown}>
         <div className="chain-rail" aria-hidden="true">
           <span className="chain-rail-fill" />
-          {touring && <span className="chain-rail-pulse" key={active} />}
+          {advancing && <span className="chain-rail-pulse" key={active} />}
         </div>
         {LINKS.map((item, index) => (
           <button

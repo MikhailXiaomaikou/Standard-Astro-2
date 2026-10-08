@@ -1315,8 +1315,8 @@ export default function ChatPage() {
         {aiBackendReady && (
           <div
             style={{
-              background: "rgba(78, 201, 176, 0.07)",
-              border: "1px solid rgba(78, 201, 176, 0.24)",
+              background: "var(--signal-soft)",
+              border: "1px solid color-mix(in srgb, var(--signal) 30%, transparent)",
               borderLeft: "3px solid #4ec9b0",
               padding: "0.45rem 0.75rem",
               borderRadius: 6,

@@ -292,11 +292,11 @@ export default function CosmologyMCMCPanel({ result }: { result: Record<string, 
                   const strong = sigma >= 3;
                   const medium = sigma >= 2 && sigma < 3;
                   const rowBg = strong
-                    ? "rgba(239, 68, 68, 0.10)"
+                    ? "var(--danger-soft)"
                     : medium
-                      ? "rgba(255, 183, 0, 0.08)"
+                      ? "var(--warn-soft)"
                       : "transparent";
-                  const sigmaColor = strong ? "#7f1d1d" : medium ? "#a06500" : "var(--color-text-secondary)";
+                  const sigmaColor = strong ? "var(--danger)" : medium ? "var(--warn)" : "var(--color-text-secondary)";
                   return (
                     <tr key={`${t.parameter}-${t.dataset_a}-${t.dataset_b}-${i}`} style={{ borderTop: "1px solid var(--color-border)", background: rowBg }}>
                       <td style={{ padding: "3px 6px", color: "var(--color-text-primary)", fontWeight: 600 }}>

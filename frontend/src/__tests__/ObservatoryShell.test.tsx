@@ -32,7 +32,7 @@ import { resetRuntimeConfigCache } from "../hooks/useRuntimeConfig";
 function renderNav() {
   return render(
     <MemoryRouter initialEntries={["/chat"]}>
-      <SideNav collapsed={false} onToggleCollapsed={() => {}} onNavigate={() => {}} />
+      <SideNav collapsed={false} hidden={false} onToggleCollapsed={() => {}} onNavigate={() => {}} />
     </MemoryRouter>,
   );
 }
@@ -94,6 +94,7 @@ function ThemeProbe() {
 describe("useTheme", () => {
   afterEach(() => {
     localStorage.removeItem("astro_theme_v2");
+    localStorage.removeItem("astro_theme_v3");
     document.documentElement.removeAttribute("data-theme");
   });
 
@@ -104,6 +105,33 @@ describe("useTheme", () => {
     fireEvent.click(button);
     expect(screen.getByRole("button", { name: "light" })).toBeInTheDocument();
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-    expect(localStorage.getItem("astro_theme_v2")).toBe("light");
+    expect(localStorage.getItem("astro_theme_v3")).toBe("light");
+  });
+
+  it("treats the old shell's auto-written light value as no choice and follows the system", () => {
+    localStorage.setItem("astro_theme_v2", "light");
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("dark"),
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as typeof window.matchMedia;
+    try {
+      render(<ThemeProbe />);
+      expect(screen.getByRole("button", { name: "dark" })).toBeInTheDocument();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it("keeps a legacy explicit dark choice", () => {
+    localStorage.setItem("astro_theme_v2", "dark");
+    render(<ThemeProbe />);
+    expect(screen.getByRole("button", { name: "dark" })).toBeInTheDocument();
   });
 });

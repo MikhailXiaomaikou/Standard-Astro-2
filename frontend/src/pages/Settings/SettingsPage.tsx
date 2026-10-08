@@ -693,7 +693,7 @@ function OperationLogSection() {
       ) : (
         <div style={{ maxHeight: 300, overflowY: "auto", fontSize: "0.8rem" }}>
           {log.slice().reverse().map((entry, i) => (
-            <div key={i} style={{ padding: "4px 0", borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
+            <div key={i} style={{ padding: "4px 0", borderBottom: "1px solid var(--line-2)" }}>
               <span style={{ color: "var(--text-3)", marginRight: 8 }}>
                 {new Date(entry.timestamp).toLocaleString(lang)}
               </span>

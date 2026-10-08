@@ -289,7 +289,7 @@ export default function CosmologyLikelihoodPanel({ result }: { result: Record<st
                 {asArray<string>(row.dataset_keys).join(" + ")} · config {shortHash(row.config_hash)}
               </div>
               {row.result && typeof row.result === "object" ? (
-                <div style={{ marginTop: 3, color: row.publication_ready ? "#1b7f42" : "#8a5b00" }}>
+                <div style={{ marginTop: 3, color: row.publication_ready ? "var(--ok)" : "var(--warn)" }}>
                   {matrixRunLabel(row)}
                   {" · "}
                   used {asArray<DatasetEntry>((row.result as Record<string, unknown>).datasets_used).length} dataset(s)

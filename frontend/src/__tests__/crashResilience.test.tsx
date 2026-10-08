@@ -19,7 +19,13 @@ import api, {
   getAutomationBotProviders,
   getAutomationResearchReport,
   getAutomationResearchStatus,
+  getAnomalyFeed,
+  getAnomalyStats,
   getFriends,
+  getRuntimeConfig,
+  getSharedDatasets,
+  getSharedPipelines,
+  getTeamMembers,
   getPublicPaperDraft,
   getResearchProfile,
   getSharedSession,
@@ -62,9 +68,21 @@ describe("API boundary rejects payloads that would crash a page", () => {
     ["bot research report", () => getAutomationResearchReport()],
     ["research tasks", () => listTasks()],
     ["task events", () => getTaskEvents("t")],
+    ["team members", () => getTeamMembers()],
+    ["shared pipelines", () => getSharedPipelines()],
+    ["shared datasets", () => getSharedDatasets()],
+    ["anomaly feed", () => getAnomalyFeed()],
+    ["anomaly stats", () => getAnomalyStats()],
   ])("%s: an empty object becomes UnexpectedResponseError", async (_name, call) => {
     respondWith({});
     await expect(call()).rejects.toBeInstanceOf(UnexpectedResponseError);
+  });
+
+  it("rejects a runtime config body that is not an object (e.g. a proxy's HTML page)", async () => {
+    respondWith("<!doctype html><title>Bad gateway</title>");
+    await expect(getRuntimeConfig()).rejects.toBeInstanceOf(UnexpectedResponseError);
+    respondWith({ research_tasks_enabled: true });
+    await expect(getRuntimeConfig()).resolves.toEqual({ research_tasks_enabled: true });
   });
 
   it("passes well-formed payloads through unchanged", async () => {

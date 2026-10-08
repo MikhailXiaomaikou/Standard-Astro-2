@@ -1,8 +1,11 @@
 import type { Lang } from "./index";
 
-// Landing page (Observatory edition). The evidence-chain and result-tier
-// copy paraphrases rules enforced by the backend (claim validation,
-// publication gate); keep it in step with CLAUDE.md "Scientific invariants".
+// Landing page (Observatory edition). Evidence-chain and result-tier copy
+// must describe only what the backend does: claim_validator.py matches each
+// numeric claim against current-turn tool output; the rest of the trail is
+// recorded, not separately gated; chain_tier rules differ by runner, so the
+// tier copy stays qualitative. Keep it in step with CLAUDE.md "Scientific
+// invariants".
 export const landingTranslations: Record<string, Record<Lang, string>> = {
   "home.ask.placeholder": {
     en: "Ask a cosmology question — e.g. how does DESI DR2 BAO constrain Ωm?",
@@ -52,28 +55,32 @@ export const landingTranslations: Record<string, Record<Lang, string>> = {
   "home.cap.foundry_candidate_catalog_enabled": { en: "Workflow Foundry", zh: "工作流工厂", fr: "Workflow Foundry", es: "Workflow Foundry" },
   "home.cap.local_science_worker_enabled": { en: "Local science worker", zh: "本地计算节点", fr: "Nœud de calcul local", es: "Nodo de cálculo local" },
 
+  "home.live.on": { en: "on", zh: "已启用", fr: "activé", es: "activado" },
+  "home.live.off": { en: "off", zh: "未启用", fr: "désactivé", es: "desactivado" },
+  "home.live.not_reported": { en: "not reported", zh: "未报告", fr: "non communiqué", es: "no informado" },
+  "home.chain.pause": { en: "Pause tour", zh: "暂停轮播", fr: "Mettre la visite en pause", es: "Pausar el recorrido" },
+  "home.chain.play": { en: "Resume tour", zh: "继续轮播", fr: "Reprendre la visite", es: "Reanudar el recorrido" },
+
   // Evidence chain
   "home.chain.eyebrow": { en: "Evidence chain", zh: "证据链", fr: "Chaîne de preuves", es: "Cadena de evidencia" },
   "home.chain.title": {
-    en: "Every measured number has to walk the chain.",
-    zh: "每一个测量数字，都必须走完整条证据链。",
-    fr: "Chaque valeur mesurée doit parcourir toute la chaîne.",
-    es: "Cada valor medido debe recorrer toda la cadena.",
+    en: "Every measured number has to come from this turn’s tools.",
+    zh: "每一个测量数字，都必须来自本轮的工具输出。",
+    fr: "Chaque valeur mesurée doit provenir des outils de ce tour.",
+    es: "Cada valor medido debe provenir de las herramientas de este turno.",
   },
   "home.chain.lead": {
-    en: "A strong claim is accepted only when it links, in the current turn, to a result, the tool run that produced it, the registered data, and its source. Select a link to see what is recorded and what is refused.",
-    zh: "只有当一个强主张在当前对话轮次中，能依次关联到结果、产生结果的工具运行、已登记数据及其来源时，才会被接受。选择任一环节，查看系统记录什么、拒绝什么。",
-    fr: "Une affirmation forte n’est acceptée que si elle se rattache, dans le tour courant, à un résultat, à l’exécution qui l’a produit, aux données enregistrées et à leur source. Choisissez un maillon pour voir ce qui est enregistré et ce qui est refusé.",
-    es: "Una afirmación fuerte solo se acepta si se vincula, en el turno actual, con un resultado, la ejecución que lo produjo, los datos registrados y su fuente. Elija un eslabón para ver qué se registra y qué se rechaza.",
+    en: "The assistant may state a measured value only when the same number appears in tool output from the current turn. The rest of the trail — the tool run, the registered dataset and its source — is recorded with the result so the value can be traced. Select a link to see what is recorded and what does not count.",
+    zh: "只有当同一数字出现在本轮工具输出中时，AI 助手才能陈述该测量值。其余线索——工具运行、已登记数据集及其来源——会随结果一并记录，便于追溯数值来源。选择任一环节，查看记录了什么、哪些不予采信。",
+    fr: "L’assistant ne peut énoncer une valeur mesurée que si le même nombre figure dans une sortie d’outil du tour courant. Le reste de la piste — l’exécution, le jeu de données enregistré et sa source — est consigné avec le résultat pour que la valeur reste traçable. Choisissez un maillon pour voir ce qui est consigné et ce qui ne compte pas.",
+    es: "El asistente solo puede afirmar un valor medido cuando el mismo número aparece en la salida de herramientas del turno actual. El resto del rastro —la ejecución, el conjunto de datos registrado y su fuente— se registra con el resultado para que el valor pueda rastrearse. Elija un eslabón para ver qué se registra y qué no cuenta.",
   },
   "home.chain.records": { en: "Recorded", zh: "记录内容", fr: "Enregistré", es: "Se registra" },
-  "home.chain.refuses": { en: "Refused", zh: "拒绝接受", fr: "Refusé", es: "Se rechaza" },
-  "home.chain.claim": { en: "Claim", zh: "主张", fr: "Affirmation", es: "Afirmación" },
-  "home.chain.claim_body": {
-    en: "A sentence that states a measured value — a posterior, a fit, a significance or a tension.",
-    zh: "陈述测量值的句子——后验、拟合结果、显著性或张力。",
-    fr: "Une phrase qui énonce une valeur mesurée — postérieure, ajustement, significativité ou tension.",
-    es: "Una frase que expresa un valor medido: posterior, ajuste, significancia o tensión.",
+  "home.chain.refuses": {
+    en: "Does not count",
+    zh: "不予采信",
+    fr: "Ne compte pas",
+    es: "No cuenta",
   },
   "home.chain.claim_records": {
     en: "Numeric claims in a reply are matched against tool output from the same turn; an unmatched number sends the reply back for rewriting or blocks it.",
@@ -83,10 +90,10 @@ export const landingTranslations: Record<string, Record<Lang, string>> = {
   },
 
   "home.chain.claim_refuses": {
-    en: "Numbers that come only from abstracts, earlier chats, pasted transcripts or user assumptions.",
-    zh: "仅来自摘要、以往对话、粘贴的记录或用户假设的数字。",
-    fr: "Des nombres issus seulement de résumés, d’anciennes conversations, de transcriptions collées ou d’hypothèses.",
-    es: "Números que provienen solo de resúmenes, chats anteriores, transcripciones pegadas o supuestos.",
+    en: "Numbers that appear in no tool output from this turn — for example values recalled from earlier chats, pasted transcripts or user assumptions.",
+    zh: "本轮任何工具输出中都没有出现的数字，例如从以往对话中回忆的数值、粘贴的记录或用户假设。",
+    fr: "Des nombres absents de toute sortie d’outil de ce tour — par exemple des valeurs reprises d’anciennes conversations, de transcriptions collées ou d’hypothèses.",
+    es: "Números que no aparecen en ninguna salida de herramientas de este turno; por ejemplo, valores recordados de chats anteriores, transcripciones pegadas o supuestos del usuario.",
   },
   "home.chain.result": { en: "Result", zh: "结果", fr: "Résultat", es: "Resultado" },
   "home.chain.result_body": {
@@ -140,10 +147,10 @@ export const landingTranslations: Record<string, Record<Lang, string>> = {
     es: "Versión fijada, suma de verificación, fidelidad de la covarianza y reglas de no combinación.",
   },
   "home.chain.dataset_refuses": {
-    en: "Silently dropping a requested dataset, or swapping a full likelihood for a compressed approximation.",
-    zh: "悄悄丢弃所请求的数据集，或用压缩近似替代完整似然。",
-    fr: "Abandonner en silence un jeu demandé ou remplacer une vraisemblance complète par une approximation compressée.",
-    es: "Descartar en silencio un conjunto solicitado o sustituir una verosimilitud completa por una aproximación comprimida.",
+    en: "A compressed approximation presented as the full likelihood, or a requested dataset that did not run counted as part of the result.",
+    zh: "把压缩近似当作完整似然呈现，或把未实际运行的所请求数据集算作结果的一部分。",
+    fr: "Une approximation compressée présentée comme la vraisemblance complète, ou un jeu demandé mais non exécuté compté dans le résultat.",
+    es: "Una aproximación comprimida presentada como la verosimilitud completa, o un conjunto solicitado que no se ejecutó contado como parte del resultado.",
   },
   "home.chain.citation": { en: "Citation", zh: "引用来源", fr: "Citation", es: "Cita" },
   "home.chain.citation_body": {
@@ -174,10 +181,10 @@ export const landingTranslations: Record<string, Record<Lang, string>> = {
     es: "Una ejecución terminada no es un resultado citable.",
   },
   "home.tiers.lead": {
-    en: "Cosmology fits are labelled by a publication gate. Every tier stays visible with its reasons; only one can support a claim.",
-    zh: "宇宙学拟合结果由发表门槛进行分级。每一级都会连同原因一起显示，但只有一级可以支撑科学主张。",
-    fr: "Les ajustements cosmologiques sont classés par une porte de publication. Chaque niveau reste visible avec ses raisons ; un seul peut appuyer une affirmation.",
-    es: "Los ajustes cosmológicos se clasifican con una puerta de publicación. Cada nivel sigue visible con sus motivos; solo uno puede respaldar una afirmación.",
+    en: "Cosmology fits carry one of three tiers from the publication gate. Every tier stays visible with its reasons; only publication-tier results can support a claim.",
+    zh: "宇宙学拟合结果会被发表门槛划入三档之一。每一档都会连同原因一起显示，但只有“可发表”档的结果才能支撑科学主张。",
+    fr: "Les ajustements cosmologiques reçoivent l’un des trois niveaux de la porte de publication. Chaque niveau reste visible avec ses raisons ; seul le niveau publication peut appuyer une affirmation.",
+    es: "Los ajustes cosmológicos reciben uno de tres niveles de la puerta de publicación. Cada nivel sigue visible con sus motivos; solo el nivel de publicación puede respaldar una afirmación.",
   },
   "home.tiers.claimable": { en: "Can support a claim", zh: "可支撑主张", fr: "Peut appuyer une affirmation", es: "Puede respaldar una afirmación" },
   "home.tiers.yes": { en: "Yes", zh: "可以", fr: "Oui", es: "Sí" },
@@ -186,10 +193,10 @@ export const landingTranslations: Record<string, Record<Lang, string>> = {
   "home.tiers.shown": { en: "How it is shown", zh: "如何呈现", fr: "Présentation", es: "Cómo se muestra" },
   "home.tiers.publication": { en: "Publication", zh: "可发表", fr: "Publication", es: "Publicación" },
   "home.tiers.publication_when": {
-    en: "The full-fidelity likelihood gate passed, the inputs are claimable, and convergence diagnostics meet the publication thresholds.",
-    zh: "完整保真似然通过门槛、输入可引用，且收敛诊断达到发表阈值。",
-    fr: "La porte de vraisemblance complète est franchie, les entrées sont citables et les diagnostics atteignent les seuils de publication.",
-    es: "Se superó la puerta de verosimilitud completa, las entradas son citables y los diagnósticos alcanzan los umbrales de publicación.",
+    en: "The run passed the publication gate: claimable inputs, a full-fidelity likelihood and convergence diagnostics that meet the publication requirements.",
+    zh: "运行通过了发表门槛：输入可引用、使用完整保真似然，且收敛诊断满足发表要求。",
+    fr: "L’exécution a franchi la porte de publication : entrées citables, vraisemblance complète et diagnostics de convergence conformes aux exigences de publication.",
+    es: "La ejecución superó la puerta de publicación: entradas citables, verosimilitud completa y diagnósticos de convergencia que cumplen los requisitos de publicación.",
   },
   "home.tiers.publication_shown": {
     en: "Marked publication-ready, with its diagnostics alongside.",
@@ -199,10 +206,10 @@ export const landingTranslations: Record<string, Record<Lang, string>> = {
   },
   "home.tiers.exploratory": { en: "Exploratory", zh: "探索性", fr: "Exploratoire", es: "Exploratorio" },
   "home.tiers.exploratory_when": {
-    en: "Inputs are claimable and diagnostics clear the exploratory bar, but not the publication bar.",
-    zh: "输入可引用，诊断达到探索性要求，但未达到发表要求。",
-    fr: "Les entrées sont citables et les diagnostics passent le seuil exploratoire, pas celui de publication.",
-    es: "Las entradas son citables y los diagnósticos superan el umbral exploratorio, pero no el de publicación.",
+    en: "The run produced a result, but at least one publication requirement is not met — for example, convergence diagnostics short of the publication bar. The result lists the reasons.",
+    zh: "运行得出了结果，但至少有一项发表要求未满足，例如收敛诊断未达到发表标准。结果中会列出具体原因。",
+    fr: "L’exécution a produit un résultat, mais au moins une exigence de publication n’est pas remplie — par exemple des diagnostics de convergence en deçà du seuil. Le résultat en indique les raisons.",
+    es: "La ejecución produjo un resultado, pero al menos un requisito de publicación no se cumple; por ejemplo, diagnósticos de convergencia por debajo del umbral. El resultado indica los motivos.",
   },
   "home.tiers.exploratory_shown": {
     en: "Shown with an exploratory warning that names the shortfall.",
@@ -212,10 +219,10 @@ export const landingTranslations: Record<string, Record<Lang, string>> = {
   },
   "home.tiers.blocked": { en: "Blocked", zh: "已阻断", fr: "Bloqué", es: "Bloqueado" },
   "home.tiers.blocked_when": {
-    en: "The likelihood fidelity gate failed, the inputs are not claimable, or diagnostics are missing or below the exploratory bar.",
-    zh: "似然保真门槛未通过、输入不可引用，或诊断缺失、低于探索性要求。",
-    fr: "La porte de fidélité a échoué, les entrées ne sont pas citables, ou les diagnostics manquent ou sont insuffisants.",
-    es: "Falló la puerta de fidelidad, las entradas no son citables o los diagnósticos faltan o no alcanzan el umbral exploratorio.",
+    en: "The publication gate refused the result — for example, because a likelihood-fidelity check failed. It stays on screen for diagnosis.",
+    zh: "发表门槛拒绝了该结果，例如似然保真检查未通过。结果仍保留在界面上，仅供诊断。",
+    fr: "La porte de publication a refusé le résultat — par exemple parce qu’un contrôle de fidélité de la vraisemblance a échoué. Il reste affiché pour diagnostic.",
+    es: "La puerta de publicación rechazó el resultado; por ejemplo, porque falló una comprobación de fidelidad de la verosimilitud. Se mantiene en pantalla para diagnóstico.",
   },
   "home.tiers.blocked_shown": {
     en: "Kept on screen for diagnosis and labelled “do not cite”.",

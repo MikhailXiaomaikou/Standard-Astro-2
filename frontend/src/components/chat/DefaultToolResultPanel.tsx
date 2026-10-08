@@ -37,7 +37,7 @@ function statusTone(status: string): { color: string; bg: string; border: string
 const PRE_STYLE: CSSProperties = {
   margin: 0,
   padding: 8,
-  background: "rgba(0,0,0,.04)",
+  background: "color-mix(in srgb, var(--text) 4%, transparent)",
   borderRadius: 4,
   fontSize: "0.7rem",
   maxHeight: 280,

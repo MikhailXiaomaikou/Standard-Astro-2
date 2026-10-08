@@ -52,7 +52,7 @@ function toneForStatus(status: string): Tone {
     return {
       bg: "color-mix(in srgb, var(--danger) 8%, transparent)",
       border: "color-mix(in srgb, var(--danger) 45%, transparent)",
-      fg: "#7f1d1d",
+      fg: "var(--danger)",
       icon: "⚠",
       defaultTitle: "Tool failed",
       defaultBody: "The tool returned an error before producing any data.",
@@ -73,7 +73,7 @@ function toneForStatus(status: string): Tone {
     return {
       bg: "color-mix(in srgb, var(--warn) 10%, transparent)",
       border: "color-mix(in srgb, var(--warn) 45%, transparent)",
-      fg: "#8a5b00",
+      fg: "var(--warn)",
       icon: "∅",
       defaultTitle: "No data returned",
       defaultBody:
@@ -84,7 +84,7 @@ function toneForStatus(status: string): Tone {
     return {
       bg: "color-mix(in srgb, var(--warn) 8%, transparent)",
       border: "color-mix(in srgb, var(--warn) 45%, transparent)",
-      fg: "#8a5b00",
+      fg: "var(--warn)",
       icon: "◐",
       defaultTitle: "Partial result",
       defaultBody:
@@ -95,7 +95,7 @@ function toneForStatus(status: string): Tone {
     return {
       bg: "color-mix(in srgb, var(--danger) 6%, transparent)",
       border: "color-mix(in srgb, var(--danger) 45%, transparent)",
-      fg: "#7f1d1d",
+      fg: "var(--danger)",
       icon: "✕",
       defaultTitle: "Result blocked",
       defaultBody:

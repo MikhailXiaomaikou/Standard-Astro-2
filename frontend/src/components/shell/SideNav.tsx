@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useI18n } from "../../i18n";
 import { NAV_ROUTES, isNavRouteEnabled, type NavGroup } from "../../routes";
@@ -5,6 +6,7 @@ import { useRuntimeConfig } from "../../hooks/useRuntimeConfig";
 import { useBackendHealth } from "../../hooks/useBackendHealth";
 import BrandMark from "./BrandMark";
 import { Icon } from "./Icon";
+import { SHELL_RAIL_ID } from "./events";
 
 const GROUPS: NavGroup[] = ["workbench", "library", "workspace"];
 
@@ -33,11 +35,16 @@ function BackendStatusPill({ collapsed }: { collapsed: boolean }) {
 }
 
 export default function SideNav({
+  railRef,
   collapsed,
+  hidden,
   onToggleCollapsed,
   onNavigate,
 }: {
+  railRef?: RefObject<HTMLElement | null>;
   collapsed: boolean;
+  /** Off-canvas (closed mobile drawer): removed from focus order and the accessibility tree. */
+  hidden: boolean;
   onToggleCollapsed: () => void;
   /** Called after any navigation; closes the mobile drawer. */
   onNavigate: () => void;
@@ -49,9 +56,9 @@ export default function SideNav({
   const tasksEnabled = config?.research_tasks_enabled === true;
 
   return (
-    <aside className="shell-rail" aria-label="Sidebar">
+    <aside ref={railRef} id={SHELL_RAIL_ID} className="shell-rail" aria-label={t("shell.aria.sidebar")} inert={hidden}>
       <div className="shell-rail-head">
-        <NavLink to="/" className="shell-brand" onClick={onNavigate} aria-label="Standard Astro 2.1 home">
+        <NavLink to="/" className="shell-brand" onClick={onNavigate} aria-label={t("shell.aria.home")}>
           <BrandMark />
           {!collapsed && (
             <span className="shell-brand-text">
@@ -80,7 +87,7 @@ export default function SideNav({
         </button>
       )}
 
-      <nav className="shell-nav" aria-label="Primary">
+      <nav className="shell-nav" aria-label={t("shell.aria.primary_nav")}>
         {GROUPS.map((group) => {
           const items = routes.filter((route) => route.group === group);
           if (items.length === 0) return null;

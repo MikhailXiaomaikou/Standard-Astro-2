@@ -7,15 +7,17 @@
     <meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Standard Astro 2.1 — Research Workbench</title>
-    <!-- Pre-React theme bootstrap. Applies the saved theme (astro_theme_v2),
-         or the system preference when none was chosen, BEFORE React mounts so
-         there is no flash of the wrong theme. Keep the key and resolution
-         rules in sync with src/components/shell/useTheme.ts. -->
+    <!-- Pre-React theme bootstrap. Applies the user's chosen theme
+         (astro_theme_v3; a legacy astro_theme_v2 "dark" also counts as a
+         choice) or else the system preference, BEFORE React mounts so there
+         is no flash of the wrong theme. Keep the keys and resolution rules in
+         sync with src/components/shell/useTheme.ts. -->
     <script>
       (function () {
         var theme = "light";
         try {
-          var saved = localStorage.getItem("astro_theme_v2");
+          var saved = localStorage.getItem("astro_theme_v3");
+          if (saved !== "dark" && saved !== "light" && localStorage.getItem("astro_theme_v2") === "dark") saved = "dark";
           if (saved === "dark" || saved === "light") theme = saved;
           else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) theme = "dark";
         } catch (e) {}

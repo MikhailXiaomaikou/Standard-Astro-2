@@ -7,7 +7,7 @@ import CommandPalette from "./components/CommandPalette";
 import OnboardingOverlay from "./components/OnboardingOverlay";
 import LandingPage from "./pages/Landing/LandingPage";
 import RouteErrorBoundary from "./components/RouteErrorBoundary";
-import AppShell from "./components/shell/AppShell";
+import AppShell, { RouteLoading } from "./components/shell/AppShell";
 import "./App.css";
 // Observatory design layer — MUST come after App.css so it wins the cascade.
 import "./styles/primitives.css";
@@ -88,7 +88,7 @@ function App() {
         <TrackingBridge />
         <AppShell>
           <RouteErrorBoundary>
-            <Suspense fallback={<div className="route-loading" role="status" aria-label="Loading"><span /></div>}>
+            <Suspense fallback={<RouteLoading />}>
               <Routes>
                 <Route path="/" element={<LandingPage />} />
                 {/* M3 (2026-05-18): /search /pipeline /workspace /adql

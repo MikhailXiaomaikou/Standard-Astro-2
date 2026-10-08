@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useI18n } from "../../i18n";
 import api from "../../api/client";
@@ -87,6 +87,16 @@ function BackendBanner() {
   );
 }
 
+/** Suspense fallback for lazily loaded routes. */
+export function RouteLoading() {
+  const { t } = useI18n();
+  return (
+    <div className="route-loading" role="status" aria-label={t("shell.loading")}>
+      <span />
+    </div>
+  );
+}
+
 function ShellFooter() {
   const { t } = useI18n();
   return (
@@ -95,7 +105,7 @@ function ShellFooter() {
         <strong>Standard Astro 2.1</strong>
         <span>{t("shell.footer.tagline")}</span>
       </div>
-      <nav className="shell-footer-links" aria-label="Footer">
+      <nav className="shell-footer-links" aria-label={t("shell.aria.footer_nav")}>
         <NavLink to="/help">{t("footer.link.docs")}</NavLink>
         <NavLink to="/privacy">{t("shell.footer.privacy")}</NavLink>
         <NavLink to="/team">{t("nav.team")}</NavLink>
@@ -114,20 +124,40 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const isMobile = useMediaQuery(MOBILE_QUERY);
   const [collapsed, setCollapsed] = useState(readCollapsed);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerRequested, setDrawerRequested] = useState(false);
   const [drawerPath, setDrawerPath] = useState(location.pathname);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const railRef = useRef<HTMLElement>(null);
   const fullBleed = location.pathname === "/chat";
+  // The drawer only exists on narrow viewports; widening the window (e.g. a
+  // tablet rotating to landscape) dismisses it instead of leaving a scrim.
+  const drawerOpen = isMobile && drawerRequested;
 
   // Close the mobile drawer whenever the route changes.
   if (drawerPath !== location.pathname) {
     setDrawerPath(location.pathname);
-    setDrawerOpen(false);
+    setDrawerRequested(false);
   }
+  if (!isMobile && drawerRequested) setDrawerRequested(false);
+
+  // Move focus into the opened drawer and back to the menu button on close.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (drawerOpen) {
+      railRef.current?.querySelector<HTMLElement>(".shell-rail-close")?.focus();
+    } else if (wasOpen.current) {
+      const active = document.activeElement;
+      if (!active || active === document.body || railRef.current?.contains(active)) {
+        menuButtonRef.current?.focus();
+      }
+    }
+    wasOpen.current = drawerOpen;
+  }, [drawerOpen]);
 
   useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setDrawerOpen(false);
+      if (event.key === "Escape") setDrawerRequested(false);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -164,16 +194,24 @@ export default function AppShell({ children }: { children: ReactNode }) {
       <a href="#main-content" className="skip-to-content">{t("shell.skip")}</a>
       <div className="shell-sky" aria-hidden="true" />
       <SideNav
+        railRef={railRef}
         collapsed={railCollapsed}
+        hidden={isMobile && !drawerOpen}
         onToggleCollapsed={toggleCollapsed}
-        onNavigate={() => setDrawerOpen(false)}
+        onNavigate={() => setDrawerRequested(false)}
       />
       {drawerOpen && (
-        <button type="button" className="shell-scrim" aria-label={t("shell.close_menu")} onClick={() => setDrawerOpen(false)} />
+        <button type="button" className="shell-scrim" tabIndex={-1} aria-label={t("shell.close_menu")} onClick={() => setDrawerRequested(false)} />
       )}
       <div className="shell-main">
         <BackendBanner />
-        <TopBar theme={theme} onToggleTheme={toggle} onOpenMenu={() => setDrawerOpen(true)} />
+        <TopBar
+          theme={theme}
+          onToggleTheme={toggle}
+          onOpenMenu={() => setDrawerRequested(true)}
+          menuOpen={drawerOpen}
+          menuButtonRef={menuButtonRef}
+        />
         <main id="main-content" className="main-content">
           {children}
         </main>

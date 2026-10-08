@@ -126,9 +126,9 @@ function stepTone(r: Record<string, unknown> | undefined): StepTone {
 }
 
 const TONE_COLOR: Record<StepTone, string> = {
-  ok: "#2e6a4e", // forest green
-  partial: "#b8860b", // amber
-  failed: "#7b2d26", // burgundy
+  ok: "var(--ok)",
+  partial: "var(--warn)",
+  failed: "var(--danger)",
 };
 const TONE_GLYPH: Record<StepTone, string> = { ok: "✓", partial: "⚠", failed: "✕" };
 
@@ -161,7 +161,7 @@ export default function ResearchStepsCard({ actions }: { actions: ChatAction[] }
         {steps.map((s, i) => (
           <li
             key={i}
-            style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "3px 0", borderTop: i ? "1px solid rgba(15,23,42,0.05)" : "none" }}
+            style={{ display: "flex", alignItems: "baseline", gap: 8, padding: "3px 0", borderTop: i ? "1px solid var(--line-2)" : "none" }}
           >
             <span style={{ color: "var(--text-3)", fontVariantNumeric: "tabular-nums", minWidth: 18 }}>{i + 1}.</span>
             <span style={{ color: TONE_COLOR[s.tone], fontWeight: 700, minWidth: 14 }}>{TONE_GLYPH[s.tone]}</span>

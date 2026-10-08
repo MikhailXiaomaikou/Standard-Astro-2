@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useI18n } from "../../i18n";
 
-// The three chain tiers assigned by the backend publication gate
-// (backend/app/services/cosmology_mcmc.py). Copy describes the gate's
-// conditions qualitatively; thresholds live in the backend only.
+// The three chain_tier values the backend publication gate assigns to
+// cosmology runs (see backend/app/services/cosmology_likelihoods/ and
+// cobaya_runner.py). Copy describes the tiers qualitatively; thresholds and
+// per-runner rules live in the backend only.
 const TIERS = [
   { key: "publication", claimable: true },
   { key: "exploratory", claimable: false },
@@ -34,7 +35,10 @@ export default function TierExplorer() {
         ))}
       </div>
 
-      <article className="tiers-card" key={tier} aria-live="polite">
+      {/* The live region stays mounted; only its content is re-keyed so the
+          entrance animation replays and screen readers announce the change. */}
+      <div aria-live="polite" aria-atomic="true">
+      <article className="tiers-card" key={tier}>
         <header className="tiers-card-head">
           <span className={`tiers-badge tiers-badge-${tier}`}>{t(`home.tiers.${tier}`)}</span>
           <span className={`tiers-claim ${current.claimable ? "is-yes" : "is-no"}`}>
@@ -57,6 +61,7 @@ export default function TierExplorer() {
           ))}
         </div>
       </article>
+      </div>
     </div>
   );
 }

@@ -3,13 +3,19 @@ import { useCallback, useEffect, useState } from "react";
 export type Theme = "light" | "dark";
 
 // Keep in sync with the bootstrap script in index.html.
-const THEME_KEY = "astro_theme_v2";
+// astro_theme_v3 is written only when the user picks a theme. The previous
+// shell wrote astro_theme_v2 on every visit with a "light" default, so a
+// stored v2 "light" is not a choice; a stored v2 "dark" could only come from
+// the toggle and is honoured.
+const THEME_KEY = "astro_theme_v3";
+const PREVIOUS_THEME_KEY = "astro_theme_v2";
 const LEGACY_THEME_KEY = "astro_theme";
 
 function savedTheme(): Theme | null {
   try {
     const value = localStorage.getItem(THEME_KEY);
-    return value === "dark" || value === "light" ? value : null;
+    if (value === "dark" || value === "light") return value;
+    return localStorage.getItem(PREVIOUS_THEME_KEY) === "dark" ? "dark" : null;
   } catch {
     return null;
   }
@@ -44,11 +50,6 @@ export function useTheme() {
   }, [theme]);
 
   useEffect(() => {
-    try {
-      localStorage.removeItem(LEGACY_THEME_KEY);
-    } catch {
-      /* storage unavailable */
-    }
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
     if (!media) return;
     const onChange = () => {
@@ -62,6 +63,8 @@ export function useTheme() {
     const next: Theme = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
     try {
       localStorage.setItem(THEME_KEY, next);
+      localStorage.removeItem(PREVIOUS_THEME_KEY);
+      localStorage.removeItem(LEGACY_THEME_KEY);
     } catch {
       /* storage unavailable: still switch for this page */
     }

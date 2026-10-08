@@ -17,7 +17,7 @@
 
   /* ── Canvas and surfaces ── */
   --bg:          #f4f6fb;
-  --bg-glow-1:   rgba(91, 75, 255, 0.07);
+  --bg-glow-1:   rgba(79, 63, 240, 0.07);
   --bg-glow-2:   rgba(14, 165, 160, 0.06);
   --surface:     #ffffff;
   --surface-2:   #f0f2f8;
@@ -30,27 +30,28 @@
   /* ── Text ── */
   --text:   #0d1324;
   --text-2: #4a5470;
-  --text-3: #7d869e;
+  --text-3: #646d85;
   --text-on-accent: #ffffff;
 
   /* ── Brand ── */
-  --accent:       #5b4bff;
-  --accent-hover: #4836f0;
-  --accent-soft:  rgba(91, 75, 255, 0.10);
-  --accent-line:  rgba(91, 75, 255, 0.32);
+  --accent:       #4f3ff0;
+  --accent-hover: #3f2fd8;
+  --accent-soft:  rgba(79, 63, 240, 0.10);
+  --accent-line:  rgba(79, 63, 240, 0.32);
   --signal:       #0b9b96;
   --signal-soft:  rgba(11, 155, 150, 0.10);
   --spectrum: linear-gradient(100deg, #6d5dfc 0%, #3d8bfd 34%, #12b5a6 64%, #f5a524 100%);
 
-  /* ── Status (semantics are fixed; only the hues are themed) ── */
-  --ok:         #0f8f60;
-  --ok-soft:    rgba(15, 143, 96, 0.10);
-  --warn:       #a86200;
+  /* ── Status (semantics are fixed; only the hues are themed). Daylight
+     values keep >= 4.5:1 as small text on their own -soft tint. ── */
+  --ok:         #0a6e49;
+  --ok-soft:    rgba(10, 110, 73, 0.10);
+  --warn:       #8a4f00;
   --warn-soft:  rgba(214, 140, 0, 0.12);
-  --danger:     #d23c3c;
-  --danger-soft: rgba(210, 60, 60, 0.09);
-  --info:       #2f68d8;
-  --info-soft:  rgba(47, 104, 216, 0.09);
+  --danger:     #b42828;
+  --danger-soft: rgba(180, 40, 40, 0.09);
+  --info:       #2559c4;
+  --info-soft:  rgba(37, 89, 196, 0.09);
   --violet:     #7c4ddb;
 
   /* ── Elevation ── */
@@ -58,7 +59,7 @@
   --shadow-sm: 0 1px 2px rgba(13, 19, 36, 0.05), 0 2px 8px rgba(13, 19, 36, 0.04);
   --shadow-md: 0 2px 6px rgba(13, 19, 36, 0.05), 0 10px 28px rgba(13, 19, 36, 0.07);
   --shadow-lg: 0 6px 16px rgba(13, 19, 36, 0.06), 0 24px 56px rgba(13, 19, 36, 0.12);
-  --ring:      0 0 0 3px rgba(91, 75, 255, 0.28);
+  --ring:      0 0 0 3px rgba(79, 63, 240, 0.28);
 
   --scrollbar:       rgba(13, 19, 36, 0.16);
   --scrollbar-hover: rgba(13, 19, 36, 0.30);
@@ -80,7 +81,7 @@
 
   --text:   #e9ecf6;
   --text-2: #a4acc4;
-  --text-3: #6e7792;
+  --text-3: #848ca8;
   --text-on-accent: #0b0d18;
 
   --accent:       #958bff;

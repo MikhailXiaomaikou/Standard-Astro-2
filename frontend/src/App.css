@@ -410,7 +410,7 @@
   gap: 0.4rem;
   padding: 0.3rem 0.65rem;
   border-radius: var(--radius-md);
-  background: rgba(255, 255, 255, 0.04);
+  background: color-mix(in srgb, var(--text) 4%, transparent);
   border: 1px solid var(--color-separator);
   font-size: 0.78rem;
 }
@@ -429,7 +429,7 @@
 }
 
 .source-chip-empty {
-  border-color: rgba(255, 255, 255, 0.08);
+  border-color: var(--line);
   opacity: 0.6;
 }
 
@@ -2033,7 +2033,7 @@
 .chat-message-content .md-h4 { font-size: 0.92rem; font-weight: 600; margin: 0.4rem 0 0.2rem; }
 
 .chat-message-content .md-inline-code {
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--text) 7%, transparent);
   padding: 0.1rem 0.35rem;
   border-radius: 3px;
   font-family: "SF Mono", "Fira Code", monospace;
@@ -2262,7 +2262,7 @@
 .data-sources-panel {
   border: 1px solid var(--color-separator);
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.45);
+  background: color-mix(in srgb, var(--surface) 55%, transparent);
   margin-bottom: 0.5rem;
   overflow: hidden;
 }

@@ -323,8 +323,12 @@ export interface RuntimeConfig {
 }
 
 export async function getRuntimeConfig(): Promise<RuntimeConfig> {
-  const { data } = await api.get<RuntimeConfig>("/api/config");
-  return data;
+  const { data } = await api.get<unknown>("/api/config");
+  // Feature flags are read individually and default to "off" when absent;
+  // only a body that is not an object at all (an HTML page from a proxy, a
+  // bare list) is rejected, so callers show "configuration unavailable".
+  if (!isRecord(data)) throw new UnexpectedResponseError("/api/config");
+  return data as unknown as RuntimeConfig;
 }
 
 export interface PrivacyPreferences {
@@ -879,8 +883,8 @@ export async function inviteTeamMember(
 }
 
 export async function getTeamMembers(): Promise<TeamMember[]> {
-  const { data } = await api.get<TeamMember[]>("/api/team/members");
-  return data;
+  const { data } = await api.get<unknown>("/api/team/members");
+  return expectArray<TeamMember>(data, "/api/team/members");
 }
 
 export async function removeTeamMember(memberId: string): Promise<void> {
@@ -908,8 +912,8 @@ export async function sharePipeline(
 }
 
 export async function getSharedPipelines(): Promise<SharedPipelineItem[]> {
-  const { data } = await api.get<SharedPipelineItem[]>("/api/team/pipelines/shared");
-  return data;
+  const { data } = await api.get<unknown>("/api/team/pipelines/shared");
+  return expectArray<SharedPipelineItem>(data, "/api/team/pipelines/shared");
 }
 
 export async function addPipelineComment(
@@ -944,8 +948,8 @@ export async function shareDataset(
 }
 
 export async function getSharedDatasets(): Promise<SharedDatasetItem[]> {
-  const { data } = await api.get<SharedDatasetItem[]>("/api/team/datasets/shared");
-  return data;
+  const { data } = await api.get<unknown>("/api/team/datasets/shared");
+  return expectArray<SharedDatasetItem>(data, "/api/team/datasets/shared");
 }
 
 // ── Friends API ──
@@ -3581,13 +3585,16 @@ export async function getAnomalyFeed(
   if (filters?.ae_threshold_percentile !== undefined) params.ae_threshold_percentile = filters.ae_threshold_percentile;
   if (filters?.dbscan_min_samples !== undefined) params.dbscan_min_samples = filters.dbscan_min_samples;
   if (filters?.voting_threshold !== undefined) params.voting_threshold = filters.voting_threshold;
-  const { data } = await api.get<AnomalyFeedResponse>("/api/anomalies/feed", { params });
-  return data;
+  const { data } = await api.get<unknown>("/api/anomalies/feed", { params });
+  return expectItems<AnomalyFeedResponse>(data, "/api/anomalies/feed");
 }
 
 export async function getAnomalyStats(): Promise<AnomalyStats> {
-  const { data } = await api.get<AnomalyStats>("/api/anomalies/stats");
-  return data;
+  const { data } = await api.get<unknown>("/api/anomalies/stats");
+  if (!isRecord(data) || typeof data.total !== "number" || typeof data.high_confidence !== "number") {
+    throw new UnexpectedResponseError("/api/anomalies/stats");
+  }
+  return data as unknown as AnomalyStats;
 }
 
 export async function dismissAnomaly(id: string): Promise<{ id: string; dismissed: boolean }> {

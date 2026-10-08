@@ -516,5 +516,7 @@
   .shell-footer-copy { margin-left: 0; }
 }
 @media (max-width: 420px) {
-  .shell-lang { display: none; }
+  /* Keep the language menu reachable on phones; only drop its text label. */
+  .shell-lang-code { display: none; }
+  .shell-actions { gap: 0; }
 }
