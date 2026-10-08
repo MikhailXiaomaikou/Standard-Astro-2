@@ -53,9 +53,9 @@
 }
 
 .foundry-nonformal {
-  background: rgba(183, 115, 25, .1);
-  border: 1px solid rgba(183, 115, 25, .38);
-  border-left: 4px solid #b77319;
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 38%, transparent);
+  border-left: 4px solid var(--warn);
   border-radius: 5px;
   display: grid;
   gap: .2rem;
@@ -63,7 +63,7 @@
 }
 
 .foundry-nonformal.hero { flex: 0 1 370px; }
-.foundry-nonformal strong { color: #80500e; }
+.foundry-nonformal strong { color: var(--warn); }
 .foundry-nonformal span { color: var(--color-text-secondary, #65717d); font-size: .78rem; line-height: 1.5; }
 
 .foundry-toolbar { margin-bottom: 1rem; }
@@ -111,7 +111,7 @@
 .foundry-card-heading h2, .foundry-card-heading h3 { overflow-wrap: anywhere; }
 .foundry-badge-row, .foundry-action-row { flex-wrap: wrap; justify-content: flex-start; }
 .foundry-badge {
-  background: rgba(47, 70, 91, .1);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
   border-radius: 999px;
   display: inline-flex;
   font-size: .66rem;
@@ -119,18 +119,18 @@
   padding: .34rem .55rem;
   text-transform: uppercase;
 }
-.foundry-badge.candidate { background: rgba(183, 115, 25, .13); color: #80500e; }
+.foundry-badge.candidate { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); }
 .foundry-badge.formal,
 .foundry-badge.registry-registered,
-.foundry-badge.registry-signed_ready_for_deployment { background: rgba(21, 119, 91, .12); color: #0f654c; }
-.foundry-badge.demo-passed, .foundry-badge.status-promoted, .foundry-badge.status-approved { background: rgba(21, 119, 91, .12); color: #0f654c; }
-.foundry-badge.demo-partial, .foundry-badge.status-demo_recorded, .foundry-badge.status-review_pending { background: rgba(183, 115, 25, .13); color: #80500e; }
-.foundry-badge.demo-failed, .foundry-badge.status-rejected, .foundry-badge.status-revoked { background: rgba(167, 48, 48, .12); color: #952a2a; }
+.foundry-badge.registry-signed_ready_for_deployment { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
+.foundry-badge.demo-passed, .foundry-badge.status-promoted, .foundry-badge.status-approved { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok); }
+.foundry-badge.demo-partial, .foundry-badge.status-demo_recorded, .foundry-badge.status-review_pending { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); }
+.foundry-badge.demo-failed, .foundry-badge.status-rejected, .foundry-badge.status-revoked { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
 .foundry-badge.registry-pending_release,
 .foundry-badge.registry-pending_signature,
 .foundry-badge.registry-suspended,
-.foundry-badge.registry-superseded { background: rgba(183, 115, 25, .13); color: #80500e; }
-.foundry-badge.registry-revoked { background: rgba(167, 48, 48, .12); color: #952a2a; }
+.foundry-badge.registry-superseded { background: color-mix(in srgb, var(--warn) 13%, transparent); color: var(--warn); }
+.foundry-badge.registry-revoked { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
 
 .foundry-definition-grid {
   display: grid;
@@ -149,17 +149,17 @@
 .foundry-version-list > div { align-items: center; display: grid; gap: .5rem; grid-template-columns: auto auto minmax(0, 1fr); }
 .foundry-version-list code { font-size: .68rem; overflow-wrap: anywhere; }
 
-.foundry-demo-card { background: rgba(183, 115, 25, .035); border: 1px solid rgba(183, 115, 25, .24); border-radius: 6px; display: grid; gap: .7rem; padding: .8rem; }
+.foundry-demo-card { background: color-mix(in srgb, var(--warn) 4%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 24%, transparent); border-radius: 6px; display: grid; gap: .7rem; padding: .8rem; }
 .foundry-demo-card details summary { color: var(--color-accent, #245b8c); cursor: pointer; font-weight: 680; }
-.foundry-demo-card pre { background: #18212a; border-radius: 5px; color: #f3f6f8; font-size: .7rem; overflow-x: auto; padding: .7rem; white-space: pre-wrap; }
+.foundry-demo-card pre { background: var(--surface-2); border-radius: 5px; color: var(--text); font-size: .7rem; overflow-x: auto; padding: .7rem; white-space: pre-wrap; }
 .foundry-limitations { color: var(--color-text-secondary, #65717d); font-size: .78rem; }
 .foundry-limitations ul { margin-bottom: 0; padding-left: 1.1rem; }
 
-.foundry-admin { border-color: rgba(49, 91, 151, .32); }
+.foundry-admin { border-color: color-mix(in srgb, var(--info) 32%, transparent); }
 .foundry-admin-list > article { margin-top: 0; }
 .foundry-registry-console {
-  background: rgba(21, 119, 91, .035);
-  border: 1px solid rgba(21, 119, 91, .24);
+  background: color-mix(in srgb, var(--ok) 4%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ok) 24%, transparent);
   border-radius: 6px;
   margin-top: 1rem;
   padding: .9rem;
@@ -169,7 +169,7 @@
 .foundry-registry-column > p { color: var(--color-text-secondary, #65717d); font-size: .78rem; margin: 0; }
 .foundry-registry-row {
   align-items: center;
-  border-top: 1px solid rgba(47, 70, 91, .1);
+  border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
   display: grid;
   gap: .65rem;
   grid-template-columns: minmax(180px, 1fr) auto minmax(180px, 1fr);
@@ -183,12 +183,12 @@
 .foundry-ledger-grid > section { border: 1px solid var(--color-border, #d9d5cc); border-radius: 5px; padding: .7rem; }
 .foundry-ledger-grid h4 { margin: 0 0 .45rem; }
 .foundry-ledger-grid section > p { color: var(--color-text-secondary, #65717d); font-size: .74rem; margin: 0; }
-.foundry-ledger-row { border-top: 1px solid rgba(47, 70, 91, .1); display: grid; gap: .18rem; padding: .45rem 0; }
+.foundry-ledger-row { border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent); display: grid; gap: .18rem; padding: .45rem 0; }
 .foundry-ledger-row:first-of-type { border-top: 0; }
 .foundry-ledger-row code, .foundry-ledger-row span, .foundry-ledger-row small { color: var(--color-text-secondary, #65717d); font-size: .68rem; overflow-wrap: anywhere; }
 .foundry-materialization-ledger {
-  background: rgba(49, 91, 151, .035);
-  border: 1px solid rgba(49, 91, 151, .2);
+  background: color-mix(in srgb, var(--info) 4%, transparent);
+  border: 1px solid color-mix(in srgb, var(--info) 20%, transparent);
   border-radius: 5px;
   margin-top: .8rem;
   padding: .75rem;
@@ -199,7 +199,7 @@
 .foundry-materialization-list { display: grid; gap: .45rem; margin-top: .65rem; }
 .foundry-materialization-list > div {
   align-items: center;
-  border-top: 1px solid rgba(47, 70, 91, .1);
+  border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
   display: grid;
   gap: .45rem;
   grid-template-columns: minmax(160px, 1fr) auto auto minmax(120px, .6fr);
@@ -223,7 +223,7 @@
 .foundry-comment textarea { resize: vertical; }
 .foundry-review-boundary { color: var(--color-text-secondary, #65717d); font-size: .76rem; line-height: 1.5; }
 .foundry-action-row { margin-top: .8rem; }
-.foundry-binding-warning { color: #952a2a; font-size: .78rem; }
+.foundry-binding-warning { color: var(--danger); font-size: .78rem; }
 
 @media (max-width: 760px) {
   .foundry-page { padding-top: .25rem; }

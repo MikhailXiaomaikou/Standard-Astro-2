@@ -1,4 +1,4 @@
-import api from "./client";
+import api, { expectItems } from "./client";
 
 export type TaskStatus = "draft" | "pending" | "queued" | "running" | "completed" | "failed" | "cancel_requested" | "cancelled";
 export type TaskWorkflow = "h0_anchor_comparison" | "desi_dr2_bao_lcdm" | "union3_registered" | "newton_sfr_replay";
@@ -124,7 +124,7 @@ export interface TaskResult extends TaskProjection {
 
 const base = "/api/research/tasks";
 export async function listTasks(offset = 0, filters: { workspace_id?: string; chat_session_id?: string } = {}): Promise<{ items: ResearchTask[]; total: number }> {
-  return (await api.get(base, { params: { offset, limit: 50, ...filters } })).data;
+  return expectItems<{ items: ResearchTask[]; total: number }>((await api.get<unknown>(base, { params: { offset, limit: 50, ...filters } })).data, base);
 }
 export async function getTask(id: string): Promise<ResearchTask> {
   return (await api.get(`${base}/${encodeURIComponent(id)}`)).data;
@@ -140,7 +140,7 @@ export async function updateTaskPlan(id: string, version: number, inputs: TaskIn
   return (await api.post(`${base}/${encodeURIComponent(id)}/plans`, { expected_version: version, inputs })).data;
 }
 export async function getTaskEvents(id: string, after = 0): Promise<{ items: TaskEvent[]; next_seq: number }> {
-  return (await api.get(`${base}/${encodeURIComponent(id)}/events`, { params: { after_seq: after, limit: 500 } })).data;
+  return expectItems<{ items: TaskEvent[]; next_seq: number }>((await api.get<unknown>(`${base}/${encodeURIComponent(id)}/events`, { params: { after_seq: after, limit: 500 } })).data, `${base}/:id/events`);
 }
 export async function getTaskResult(id: string, planVersion: number): Promise<TaskResult> {
   return (await api.get(`${base}/${encodeURIComponent(id)}/result`, { params: { plan_version: planVersion } })).data;

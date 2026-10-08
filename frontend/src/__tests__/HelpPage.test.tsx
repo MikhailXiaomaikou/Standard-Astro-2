@@ -8,6 +8,7 @@
 import { describe, it, expect } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import HelpPage from "../pages/Help/HelpPage";
+import { t } from "../i18n";
 
 describe("HelpPage does not document M3-deleted surfaces", () => {
   it("Quick Start / Feature Overview does not mention the deleted Data Browser or Pipeline pages", () => {
@@ -40,5 +41,41 @@ describe("HelpPage does not document M3-deleted surfaces", () => {
     render(<HelpPage />);
     fireEvent.click(screen.getByRole("button", { name: "Keyboard Shortcuts" }));
     expect(screen.queryByText(/Pipeline editor/i)).toBeNull();
+  });
+});
+
+// SANDBOX_BACKEND defaults to "disabled" and production refuses any other
+// value, so run_python (and its get_adql_results / available_functions
+// helpers) is invisible to the model on hosted instances. Help must describe
+// the registered tools the assistant can actually call.
+const SANDBOX_ONLY = /get_adql_result|available_functions|run_python|sandbox/i;
+
+describe("HelpPage does not advertise the gated Python sandbox", () => {
+  it("Quick Start and Feature Overview describe registered tools, not sandbox helpers", () => {
+    const { container } = render(<HelpPage />);
+    expect(container.textContent).not.toMatch(SANDBOX_ONLY);
+    expect(screen.getByText(/write and run ADQL\/TAP queries against Gaia, SIMBAD, VizieR or CADC/)).toBeInTheDocument();
+  });
+
+  it("no FAQ answer promises sandboxed Python or plot exports", () => {
+    const { container } = render(<HelpPage />);
+    fireEvent.click(screen.getByRole("button", { name: "FAQ" }));
+    const questions = Array.from(document.querySelectorAll("button")).filter(
+      (b) => b.textContent?.includes("▾"),
+    );
+    for (const q of questions) {
+      fireEvent.click(q);
+      expect(container.textContent).not.toMatch(SANDBOX_ONLY);
+      expect(container.textContent).not.toMatch(/plots as SVG\/PNG|publication-quality plots/i);
+    }
+  });
+});
+
+describe("chat copy does not offer hidden pipeline tools", () => {
+  it.each(["onboard.chat_desc", "chat.ui.subtitle"])("%s", (key) => {
+    // generate_pipeline is outside the cosmology tool allowlist and the
+    // pipeline page was removed in M3.
+    expect(t(key)).not.toMatch(/pipeline/i);
+    expect(t(key)).toMatch(/ADQL/);
   });
 });

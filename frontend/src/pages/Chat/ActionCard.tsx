@@ -199,7 +199,7 @@ export function ToolTurnSummary({
       className="chat-reply-failure-preamble"
       style={hasSynthetic ? {
         borderLeftColor: "var(--color-red)",
-        background: "rgba(255, 69, 58, 0.1)",
+        background: "color-mix(in srgb, var(--danger) 10%, transparent)",
       } : undefined}
       open={live || hasSynthetic}
     >
@@ -227,7 +227,7 @@ export function ToolTurnSummary({
           </div>
         )}
         {failed.length > 0 && <div>Failed: {failed.map((action) => action.action).join(", ")}</div>}
-        {unavailable.length > 0 && <div>Maintenance: {unavailable.map((action) => action.action).join(", ")}</div>}
+        {unavailable.length > 0 && <div>Unavailable: {unavailable.map((action) => action.action).join(", ")}</div>}
         {empty.length > 0 && <div>Empty: {empty.map((action) => action.action).join(", ")}</div>}
       </div>
     </details>
@@ -426,9 +426,9 @@ function ActionCardInner({
           {isAutoExecuted && (
             <span
               className={`auto-badge${isToolFailed ? " failed" : ""}${isToolUnavailable ? " unavailable" : ""}${isToolEmpty ? " empty" : ""}${isToolSynthetic ? " failed" : ""}`}
-              title={isToolSynthetic ? "Synthetic data — not from real observations" : isToolPartial ? "Tool produced partial output before failing" : isToolUnavailable ? "Tool source temporarily unavailable for provenance maintenance" : isToolFailed ? "Tool failed" : isToolEmpty ? "Tool returned no data" : "Auto-executed"}
+              title={isToolSynthetic ? "Synthetic data — not from real observations" : isToolPartial ? "Tool produced partial output before failing" : isToolUnavailable ? "Tool or source unavailable in this installation" : isToolFailed ? "Tool failed" : isToolEmpty ? "Tool returned no data" : "Auto-executed"}
             >
-              {isToolSynthetic ? "⚠ SYNTHETIC" : isToolPartial ? "⚠ Partial" : isToolUnavailable ? "Maintenance" : isToolFailed ? "❌ Failed" : isToolEmpty ? "∅ Empty" : "auto"}
+              {isToolSynthetic ? "⚠ SYNTHETIC" : isToolPartial ? "⚠ Partial" : isToolUnavailable ? "Unavailable" : isToolFailed ? "❌ Failed" : isToolEmpty ? "∅ Empty" : "auto"}
             </span>
           )}
           {warningMessages.length > 0 && (
@@ -439,10 +439,10 @@ function ActionCardInner({
               style={{
                 marginLeft: 6,
                 padding: "1px 6px",
-                border: "1px solid #b8860b",
+                border: "1px solid color-mix(in srgb, var(--warn) 45%, transparent)",
                 borderRadius: 4,
-                background: "#fff7e6",
-                color: "#8a6a00",
+                background: "var(--warn-soft)",
+                color: "var(--warn)",
                 fontSize: "0.75em",
                 cursor: "help",
               }}
@@ -475,8 +475,8 @@ function ActionCardInner({
             fontSize: "0.72rem",
             lineHeight: 1.45,
             color: "var(--color-text-secondary, #666)",
-            background: "rgba(255, 69, 58, 0.06)",
-            borderLeft: "2px solid rgba(255, 69, 58, 0.4)",
+            background: "color-mix(in srgb, var(--danger) 6%, transparent)",
+            borderLeft: "2px solid color-mix(in srgb, var(--danger) 40%, transparent)",
             borderRadius: "2px",
           }}
         >

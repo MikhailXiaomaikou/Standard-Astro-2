@@ -74,8 +74,8 @@
 }
 
 .research-safety-card {
-  background: rgba(21, 119, 91, .08);
-  border-left: 3px solid #15775b;
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  border-left: 3px solid var(--ok);
   display: grid;
   flex: 0 1 390px;
   gap: .25rem;
@@ -186,8 +186,8 @@
 }
 
 .research-workspace-card:hover {
-  background: rgba(36, 91, 140, .05);
-  border-color: rgba(36, 91, 140, .4);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   transform: translateY(-1px);
 }
 
@@ -232,7 +232,7 @@
 }
 
 .research-badge {
-  background: rgba(47, 70, 91, .09);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
   border-radius: 999px;
   color: var(--color-text, #1b2733);
   display: inline-flex;
@@ -249,40 +249,40 @@
 .research-badge.run-completed,
 .research-badge.verified,
 .research-badge.verdict-supported {
-  background: rgba(21, 119, 91, .12);
-  color: #0f654c;
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok);
 }
 
 .research-badge.status-archived,
 .research-badge.neutral,
 .research-badge.verdict-pending {
-  background: rgba(47, 70, 91, .1);
-  color: #465565;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text-2);
 }
 
 .research-badge.source-failed_final,
 .research-badge.source-failed_retryable,
 .research-badge.run-failed_final,
 .research-badge.run-failed_retryable {
-  background: rgba(167, 48, 48, .12);
-  color: #952a2a;
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
 }
 
 .research-badge.run-running,
 .research-badge.run-queued,
 .research-badge.warn,
 .research-badge.verdict-withheld {
-  background: rgba(183, 115, 25, .13);
-  color: #80500e;
+  background: color-mix(in srgb, var(--warn) 13%, transparent);
+  color: var(--warn);
 }
 
 .research-badge.verdict-capability_gap {
-  background: rgba(49, 91, 151, .12);
-  color: #285888;
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+  color: var(--info);
 }
 
 .research-alert {
-  border-left: 3px solid #315b97;
+  border-left: 3px solid var(--info);
   border-radius: 5px;
   display: grid;
   gap: .2rem;
@@ -291,19 +291,19 @@
 }
 
 .research-alert.info {
-  background: rgba(49, 91, 151, .08);
+  background: color-mix(in srgb, var(--info) 8%, transparent);
 }
 
 .research-alert.error {
-  background: rgba(167, 48, 48, .08);
-  border-left-color: #a73030;
-  color: #8b2525;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-left-color: var(--danger);
+  color: var(--danger);
 }
 
 .research-alert.success {
-  background: rgba(21, 119, 91, .08);
-  border-left-color: #15775b;
-  color: #0f654c;
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  border-left-color: var(--ok);
+  color: var(--ok);
 }
 
 .research-tabs {
@@ -382,7 +382,7 @@
 
 .research-flow-list li > span {
   align-items: center;
-  background: rgba(36, 91, 140, .1);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   border-radius: 50%;
   color: var(--color-accent, #245b8c);
   display: flex;
@@ -401,8 +401,8 @@
 }
 
 .research-boundary-card {
-  background: rgba(183, 115, 25, .04);
-  border-color: rgba(183, 115, 25, .28);
+  background: color-mix(in srgb, var(--warn) 4%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 28%, transparent);
 }
 
 .research-boundary-card p,
@@ -489,15 +489,15 @@
 }
 
 .research-inline-error {
-  color: #952a2a;
+  color: var(--danger);
   font-size: .8rem;
   margin: 0;
 }
 
 .research-workflow-gap,
 .research-capability-gaps {
-  background: rgba(49, 91, 151, .055);
-  border: 1px solid rgba(49, 91, 151, .22);
+  background: color-mix(in srgb, var(--info) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--info) 22%, transparent);
   border-radius: 6px;
   display: grid;
   gap: .5rem;
@@ -522,7 +522,7 @@
 
 .research-capability-gap {
   align-items: center;
-  border-top: 1px solid rgba(49, 91, 151, .16);
+  border-top: 1px solid color-mix(in srgb, var(--info) 16%, transparent);
   display: flex;
   gap: .75rem;
   justify-content: space-between;
@@ -545,13 +545,13 @@
 }
 
 .research-gap-request-status span {
-  color: #80500e;
+  color: var(--warn);
   font-weight: 760;
   text-transform: uppercase;
 }
 
 .research-interval {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-sans);
   font-size: 1.3rem;
   letter-spacing: .01em;
 }
@@ -569,16 +569,16 @@
 }
 
 .research-verification {
-  background: rgba(21, 119, 91, .08);
-  border-left: 3px solid #15775b;
-  color: #0f654c;
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  border-left: 3px solid var(--ok);
+  color: var(--ok);
   margin: 0;
   padding: .55rem .7rem;
 }
 
 .research-enrollment {
-  background: rgba(183, 115, 25, .08);
-  border: 1px solid rgba(183, 115, 25, .3);
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
   border-radius: 6px;
   display: grid;
   gap: .55rem;
@@ -588,16 +588,16 @@
 
 .research-enrollment > code,
 .research-command-list code {
-  background: rgba(47, 70, 91, .09);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
   border-radius: 4px;
   overflow-wrap: anywhere;
   padding: .5rem .6rem;
 }
 
 .research-enrollment pre {
-  background: #18212a;
+  background: var(--surface-2);
   border-radius: 4px;
-  color: #f3f6f8;
+  color: var(--text);
   margin: 0;
   overflow-x: auto;
   padding: .65rem;
@@ -662,8 +662,8 @@
 }
 
 .research-review-evidence {
-  background: rgba(49, 91, 151, .05);
-  border: 1px solid rgba(49, 91, 151, .2);
+  background: color-mix(in srgb, var(--info) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--info) 20%, transparent);
   border-radius: 5px;
   display: grid;
   gap: .5rem;
@@ -682,7 +682,7 @@
 }
 
 .research-review-evidence figure {
-  border-left: 3px solid rgba(49, 91, 151, .35);
+  border-left: 3px solid color-mix(in srgb, var(--info) 35%, transparent);
   margin: 0;
   padding-left: .65rem;
 }
@@ -694,7 +694,7 @@
 }
 
 .research-review-evidence blockquote {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-sans);
   font-size: .82rem;
   line-height: 1.5;
   margin: .2rem 0 0;
@@ -706,8 +706,8 @@
 }
 
 .research-source-reader {
-  background: rgba(49, 91, 151, .04);
-  border: 1px solid rgba(49, 91, 151, .2);
+  background: color-mix(in srgb, var(--info) 4%, transparent);
+  border: 1px solid color-mix(in srgb, var(--info) 20%, transparent);
   border-radius: 6px;
   display: grid;
   gap: .75rem;
@@ -732,13 +732,13 @@
 }
 
 .research-anchor-list figure {
-  border-left: 3px solid rgba(49, 91, 151, .35);
+  border-left: 3px solid color-mix(in srgb, var(--info) 35%, transparent);
   margin: 0;
   padding-left: .7rem;
 }
 
 .research-anchor-list blockquote {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-sans);
   font-size: .84rem;
   line-height: 1.55;
   margin: .2rem 0 0;

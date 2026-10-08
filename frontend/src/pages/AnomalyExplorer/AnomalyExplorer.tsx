@@ -628,7 +628,7 @@ export default function AnomalyExplorer() {
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
           <span style={styles.statLabel}>High-confidence (score &gt; 0.8)</span>
-          <span style={{ ...styles.statValue, color: "#e74c3c" }}>
+          <span style={{ ...styles.statValue, color: "var(--danger)" }}>
             {stats.high_confidence.toLocaleString()}
           </span>
         </div>
@@ -728,7 +728,7 @@ export default function AnomalyExplorer() {
             <div className="fits-loading">Loading anomalies...</div>
           ) : visibleItems.length === 0 ? (
             <div className="empty-state">
-              <p>No anomalies found matching your filters.</p>
+              <p>No anomaly feed is connected on this installation.</p>
             </div>
           ) : (
             <>

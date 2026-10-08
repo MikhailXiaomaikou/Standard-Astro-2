@@ -101,8 +101,8 @@ describe("Linked research Bot API helpers", () => {
       .mockResolvedValueOnce({ data: { submitted: true, status: "pending" } })
       .mockResolvedValueOnce({ data: { reply: "answer", model: "claude-config-default", provider: "claude" } });
     const getSpy = vi.spyOn(api, "get")
-      .mockResolvedValueOnce({ data: { week_id: "2026-W28", status: "pending" } })
-      .mockResolvedValueOnce({ data: { week_id: "2026-W28", markdown: "report" } })
+      .mockResolvedValueOnce({ data: { week_id: "2026-W28", status: "pending", status_label: "Pending" } })
+      .mockResolvedValueOnce({ data: { week_id: "2026-W28", report_name: "2026-07-11.md", markdown: "report" } })
       .mockResolvedValueOnce({ data: { providers: [] } });
     const messages = [{ role: "user" as const, content: "hello" }];
 

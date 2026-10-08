@@ -28,7 +28,9 @@ never silently send credentials or jobs to an unrelated fallback backend.
 
 ## Key Areas
 
-- `src/App.tsx` — Journal masthead navigation, backend wake-up banner, theme/language shell.
+- `src/App.tsx` — Route table inside the Observatory shell (`src/components/shell/`: side rail, top bar, theme/language, live API status, backend wake-up banner).
+- `src/index.css`, `src/styles/` — Design tokens (night + daylight themes) and the Observatory style layers. New code reads the semantic tokens (`--bg`, `--surface`, `--text`, `--accent`, `--ok`, `--warn`, `--danger`, `--info`); never hardcode light-only colours.
+- `src/pages/Landing/` — Interactive landing: star-chart hero, live instrument card, evidence-chain and result-tier explorers.
 - `src/pages/Chat/ChatPage.tsx` — AI assistant SSE loop, action cards, provenance panels, honest abstention, maintenance-gated tool rendering.
 - `src/components/chat/DataSourcesPanel.tsx` — Per-tool-result provenance display: service, `archive_version`, ivoid, article/bibcode, source authority, field-bibcode counts.
 - `src/components/chat/CosmologyMCMCPanel.tsx` — Posterior summary and ESS/R-hat/publication-readiness display for cosmology MCMC tool results.

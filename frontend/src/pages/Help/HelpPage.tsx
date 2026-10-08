@@ -45,8 +45,8 @@ const FAQ_DATA: FaqItem[] = [
       zh: "使用平台需要会 Python 吗？",
     },
     a: {
-      en: "No. The AI Assistant can write and run Python code for you. Just describe what you want in plain language. If you do know Python, you can also write code directly in the sandbox.",
-      zh: "不需要。AI 助手可以为您编写和运行 Python 代码。您只需用自然语言描述需求。如果您会 Python，也可以直接在沙盒中编写代码。",
+      en: "No. Describe what you want in plain language and the AI Assistant runs registered tools such as archive search, ADQL queries, spectrum analysis and cosmology fits. Python execution is off by default and cannot be enabled on production deployments.",
+      zh: "不需要。用自然语言描述需求，AI 助手会调用已登记的工具，例如档案检索、ADQL 查询、光谱分析和宇宙学拟合。Python 执行默认关闭，且在生产部署中无法启用。",
     },
   },
   {
@@ -55,8 +55,8 @@ const FAQ_DATA: FaqItem[] = [
       zh: "如何将结果导出用于论文？",
     },
     a: {
-      en: "You can export search results as CSV or VOTable, chat sessions as Jupyter Notebooks or Markdown, and plots as SVG/PNG. Exportability does not imply scientific publication readiness; validation status is preserved separately.",
-      zh: "您可以将搜索结果导出为 CSV 或 VOTable，将聊天会话导出为 Jupyter Notebook 或 Markdown，并将图表导出为 SVG/PNG。可导出不等于科学上可发表，验证状态会单独保留。",
+      en: "Export a chat session from the chat header as Markdown, HTML, Jupyter Notebook, LaTeX or BibTeX. Some result cards add their own downloads, such as selected search-table rows as CSV or VOTable, or MCMC chain files. Exportability does not imply scientific publication readiness; validation status is preserved separately.",
+      zh: "可在聊天页顶部将聊天会话导出为 Markdown、HTML、Jupyter Notebook、LaTeX 或 BibTeX。部分结果卡片另有下载项，例如把搜索表格中勾选的行下载为 CSV 或 VOTable，或下载 MCMC 链文件。可导出不等于科学上可发表，验证状态会单独保留。",
     },
   },
   {
@@ -65,8 +65,8 @@ const FAQ_DATA: FaqItem[] = [
       zh: "如何搜索天体？",
     },
     a: {
-      en: "Ask the AI Assistant in plain language. It resolves object names (e.g. \"M31\") or coordinates across the connected databases and returns provenance-tagged result cards that you can download as CSV or VOTable.",
-      zh: "用自然语言问 AI 助手即可。它可以按天体名称（如 \"M31\"）或坐标在已接入的数据库中检索，返回带溯源标记的结果卡片，并可下载为 CSV 或 VOTable。",
+      en: "Ask the AI Assistant in plain language. It resolves object names (e.g. \"M31\") or coordinates across the connected databases and returns provenance-tagged result cards; select table rows to download them as CSV or VOTable.",
+      zh: "用自然语言问 AI 助手即可。它可以按天体名称（如 \"M31\"）或坐标在已接入的数据库中检索，返回带溯源标记的结果卡片；勾选表格中的行即可下载为 CSV 或 VOTable。",
     },
   },
   {
@@ -75,8 +75,8 @@ const FAQ_DATA: FaqItem[] = [
       zh: "AI 能为我编写代码吗？",
     },
     a: {
-      en: "Yes. The AI Assistant runs Python in a sandboxed environment with NumPy, SciPy, Astropy, and plotting libraries pre-installed. It can query databases, analyze spectra, fit models, and generate publication-quality plots — all from a natural language request.",
-      zh: "可以。AI 助手在预装了 NumPy、SciPy、Astropy 和绘图库的沙盒环境中运行 Python。它可以查询数据库、分析光谱、拟合模型和生成发表级图表——全部通过自然语言请求完成。",
+      en: "Partly. The AI Assistant writes and runs ADQL queries against Gaia, SIMBAD, VizieR and CADC, and calls registered tools to analyze spectra, fit line relations and run cosmology likelihoods — all from a natural language request. Python execution is off by default and cannot be enabled on production deployments.",
+      zh: "部分可以。AI 助手可以针对 Gaia、SIMBAD、VizieR 和 CADC 编写并运行 ADQL 查询，并调用已登记的工具分析光谱、拟合谱线关系和运行宇宙学似然——全部通过自然语言请求完成。Python 执行默认关闭，且在生产部署中无法启用。",
     },
   },
   {
@@ -85,8 +85,8 @@ const FAQ_DATA: FaqItem[] = [
       zh: "如何上传自己的 FITS 文件？",
     },
     a: {
-      en: "Drag and drop a FITS or CSV file into the AI chat. Uploaded files can be analyzed by the AI in the sandboxed Python environment.",
-      zh: "将 FITS 或 CSV 文件拖放到 AI 聊天窗口中。上传的文件可以由 AI 在沙盒 Python 环境中分析。",
+      en: "Sign in, then drag and drop a FITS or CSV file into the AI chat. FITS spectra are analyzed with the spectrum-analysis tool; a CSV of your own measurements is fitted with the line luminosity–FWHM tool.",
+      zh: "登录后，将 FITS 或 CSV 文件拖放到 AI 聊天窗口。FITS 光谱由光谱分析工具处理；您自己测量的 CSV 表会用谱线光度–FWHM 关系工具拟合。",
     },
   },
   {
@@ -266,8 +266,8 @@ function QuickStartTab({ lang }: { lang: Lang }) {
     },
     {
       icon: "2",
-      en: "Use the AI Assistant to ask questions in natural language — it can query databases, analyze data, and create plots for you.",
-      zh: "使用 AI 助手用自然语言提问——它可以查询数据库、分析数据并为您创建图表。",
+      en: "Use the AI Assistant to ask questions in natural language — it can query archives, run ADQL queries, and run registered cosmology likelihoods for you.",
+      zh: "使用 AI 助手用自然语言提问——它可以为您查询档案库、运行 ADQL 查询并运行已注册的宇宙学似然。",
     },
     {
       icon: "3",
@@ -276,8 +276,8 @@ function QuickStartTab({ lang }: { lang: Lang }) {
     },
     {
       icon: "4",
-      en: "Export results as LaTeX, Jupyter Notebook, or figures while preserving the evidence and validation status needed for review.",
-      zh: "将结果导出为 LaTeX、Jupyter Notebook 或图表，同时保留审查所需的证据与验证状态。",
+      en: "Export a chat as Markdown, HTML, Jupyter Notebook, LaTeX or BibTeX. Exportability does not imply publication readiness; validation status is preserved separately.",
+      zh: "将聊天导出为 Markdown、HTML、Jupyter Notebook、LaTeX 或 BibTeX。可导出不等于可发表，验证状态会单独保留。",
     },
   ];
 
@@ -308,7 +308,7 @@ function QuickStartTab({ lang }: { lang: Lang }) {
               height: 32,
               borderRadius: "50%",
               background: "var(--color-accent)",
-              color: "#fff",
+              color: "var(--text-on-accent)",
               fontWeight: 700,
               fontSize: "0.85rem",
               flexShrink: 0,
@@ -336,16 +336,16 @@ function QuickStartTab({ lang }: { lang: Lang }) {
         <FeatureCard
           title={tx("Archive Search", "档案库检索", lang)}
           desc={tx(
-            "Ask the AI Assistant to search the connected archives by object name or coordinates. Results return as tool cards with provenance, and can be downloaded as CSV or VOTable.",
-            "让 AI 助手按天体名称或坐标检索已接入的档案库。结果以带溯源信息的工具卡片返回，可下载为 CSV 或 VOTable。",
+            "Ask the AI Assistant to search the connected archives by object name or coordinates. Results return as tool cards with provenance; select table rows to download them as CSV or VOTable.",
+            "让 AI 助手按天体名称或坐标检索已接入的档案库。结果以带溯源信息的工具卡片返回；勾选表格中的行即可下载为 CSV 或 VOTable。",
             lang,
           )}
         />
         <FeatureCard
           title="ADQL"
           desc={tx(
-            "Ask the assistant to write and run ADQL/TAP queries; broad queries fall back to async TAP automatically. In Python, use get_adql_results() for the latest rows or get_adql_result_sets() for multi-query history.",
-            "让助手编写并运行 ADQL/TAP 查询；较大的查询会自动转入异步 TAP。在 Python 中，最新结果用 get_adql_results()，多次查询历史用 get_adql_result_sets()。",
+            "Ask the assistant to write and run ADQL/TAP queries against Gaia, SIMBAD, VizieR or CADC; broad queries fall back to async TAP automatically. Result cards show the query that was actually executed.",
+            "让助手针对 Gaia、SIMBAD、VizieR 或 CADC 编写并运行 ADQL/TAP 查询；较大的查询会自动转入异步 TAP。结果卡片会显示实际执行的查询。",
             lang,
           )}
         />
@@ -360,16 +360,16 @@ function QuickStartTab({ lang }: { lang: Lang }) {
         <FeatureCard
           title={tx("AI Assistant", "AI 助手", lang)}
           desc={tx(
-            "The sandbox includes NumPy, SciPy, Astropy, and plotting helpers. Run available_functions() in Python to see built-in utilities. State is isolated per chat session.",
-            "沙盒已包含 NumPy、SciPy、Astropy 和绑图辅助工具。在 Python 中运行 available_functions() 查看内置工具。状态按聊天会话隔离。",
+            "The assistant runs registered tools — archive search, ADQL, spectrum analysis, line-relation fitting, cosmology likelihoods and literature search — and returns results as tool cards. Python execution is off by default.",
+            "助手调用已登记的工具——档案检索、ADQL、光谱分析、谱线关系拟合、宇宙学似然和文献检索——并以工具卡片返回结果。Python 执行默认关闭。",
             lang,
           )}
         />
         <FeatureCard
           title={tx("Exports", "导出", lang)}
           desc={tx(
-            "Search results and chats can be exported as Jupyter notebooks. Chat export converts run_python actions into code cells; markdown export preserves the conversation.",
-            "搜索结果和聊天可以导出为 Jupyter notebook。聊天导出将 run_python 操作转换为代码单元；Markdown 导出保留对话内容。",
+            "Chats export as Jupyter notebook, Markdown, HTML, LaTeX or BibTeX; selected rows of a search table download as CSV or VOTable. Being exportable does not make a result publication-ready.",
+            "聊天可导出为 Jupyter notebook、Markdown、HTML、LaTeX 或 BibTeX；搜索表格中勾选的行可下载为 CSV 或 VOTable。可导出不等于可发表。",
             lang,
           )}
         />

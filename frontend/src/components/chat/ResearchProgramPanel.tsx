@@ -47,7 +47,7 @@ function asArray<T>(value: unknown): T[] {
 function levelTone(level: string | undefined) {
   const key = String(level || "unknown").toLowerCase();
   if (key.includes("compressed") || key === "full_runner") {
-    return { color: "#166534", bg: "rgba(34,197,94,.12)", border: "#22c55e" };
+    return { color: "var(--ok)", bg: "color-mix(in srgb, var(--ok) 12%, transparent)", border: "color-mix(in srgb, var(--ok) 45%, transparent)" };
   }
   if (
     key.includes("config")
@@ -55,9 +55,9 @@ function levelTone(level: string | undefined) {
     || key.includes("partial")
     || key.includes("executed_not_ready")
   ) {
-    return { color: "#8a5b00", bg: "rgba(245,158,11,.13)", border: "#d99a00" };
+    return { color: "var(--warn)", bg: "color-mix(in srgb, var(--warn) 13%, transparent)", border: "color-mix(in srgb, var(--warn) 45%, transparent)" };
   }
-  return { color: "#7f1d1d", bg: "rgba(239,68,68,.10)", border: "#ef4444" };
+  return { color: "var(--danger)", bg: "color-mix(in srgb, var(--danger) 10%, transparent)", border: "color-mix(in srgb, var(--danger) 45%, transparent)" };
 }
 
 function Badge({ children, tone }: { children: string; tone?: string }) {
@@ -389,7 +389,7 @@ function PlanView({ plan }: { plan: ResearchPlan }) {
         </div>
       ) : null}
       {asArray<string>(plan.blocking_gaps).length ? (
-        <div style={{ color: "#8a5b00" }}>
+        <div style={{ color: "var(--warn)" }}>
           {asArray<string>(plan.blocking_gaps).slice(0, 3).map((gap) => <div key={gap}>⚠ {gap}</div>)}
         </div>
       ) : null}
@@ -435,12 +435,12 @@ function MatrixView({ result }: { result: Record<string, unknown> }) {
                   </div>
                 ) : null}
                 {notRun.length ? (
-                  <div style={{ color: "#8a5b00", fontSize: "0.72rem", marginTop: 2 }}>
+                  <div style={{ color: "var(--warn)", fontSize: "0.72rem", marginTop: 2 }}>
                     not numerically included: {notRun.map((entry) => String(entry.key || entry.display_name || "dataset")).join(", ")}
                   </div>
                 ) : null}
                 {warnings.slice(0, 2).map((warning) => (
-                  <div key={warning} style={{ color: "#8a5b00", fontSize: "0.72rem", marginTop: 2 }}>
+                  <div key={warning} style={{ color: "var(--warn)", fontSize: "0.72rem", marginTop: 2 }}>
                     ⚠ {warning}
                   </div>
                 ))}
@@ -467,7 +467,7 @@ function EvidenceView({ result }: { result: Record<string, unknown> }) {
       </div>
       <div>Claimable parameters: {asArray<string>(graph.claimable_parameters).join(", ") || "none"}</div>
       {supported.length ? <div>{supported.length} supported claim node(s)</div> : null}
-      {unsupported.length ? <div style={{ color: "#8a5b00" }}>{unsupported.length} unsupported claim token(s)</div> : null}
+      {unsupported.length ? <div style={{ color: "var(--warn)" }}>{unsupported.length} unsupported claim token(s)</div> : null}
     </div>
   );
 }
@@ -505,7 +505,7 @@ function FactCheckView({ result }: { result: Record<string, unknown> }) {
             {String(claim.kind || "fact")} · {String(claim.status || "unknown")} · {String(claim.support_level || "not_applicable")}
           </div>
           {claim.safe_rewrite ? (
-            <div style={{ color: "#8a5b00", marginTop: 2 }}>Safe rewrite: {String(claim.safe_rewrite)}</div>
+            <div style={{ color: "var(--warn)", marginTop: 2 }}>Safe rewrite: {String(claim.safe_rewrite)}</div>
           ) : null}
         </div>
       ))}
@@ -564,7 +564,7 @@ function PaperToolMiningView({ result }: { result: Record<string, unknown> }) {
         );
       })}
       {result.blocked_reason ? (
-        <div style={{ color: "#8a5b00" }}>Blocked: {String(result.blocked_reason)}</div>
+        <div style={{ color: "var(--warn)" }}>Blocked: {String(result.blocked_reason)}</div>
       ) : null}
     </div>
   );
@@ -687,7 +687,7 @@ function PaperToolMiningLoopView({ result }: { result: Record<string, unknown> }
       {result.bundle_path ? (
         <div style={{ color: "var(--color-text-tertiary)" }}>Local bundle: {String(result.bundle_path)}</div>
       ) : null}
-      {result.message ? <div style={{ color: "#8a5b00" }}>{String(result.message)}</div> : null}
+      {result.message ? <div style={{ color: "var(--warn)" }}>{String(result.message)}</div> : null}
     </div>
   );
 }

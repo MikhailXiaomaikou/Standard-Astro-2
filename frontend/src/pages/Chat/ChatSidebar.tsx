@@ -1,6 +1,7 @@
 // Persistent session sidebar (like Claude desktop) with the user-tools
 // panel. JSX moved verbatim from ChatPage.tsx; all state stays in ChatPage.
 import type { MouseEvent } from "react";
+import { Icon } from "../../components/shell/Icon";
 import type { ChatSessionSummary, UserProfile } from "../../api/client";
 import type { UserToolDefinition } from "../../api/userTools";
 import { useI18n } from "../../i18n";
@@ -54,7 +55,7 @@ export function ChatSidebar({
             title={t("chat.ui.new_chat")}
             onClick={handleNewChat}
           >
-            <span style={{ fontSize: "1.1rem" }}>+</span> {t("chat.ui.new_chat")}
+            <Icon name="plus" size={16} /> <span>{t("chat.ui.new_chat")}</span>
           </a>
           <button
             type="button"
@@ -63,7 +64,7 @@ export function ChatSidebar({
             title={t(sidebarCollapsed ? "chat.sidebar.expand" : "chat.sidebar.collapse")}
             aria-label={t(sidebarCollapsed ? "chat.sidebar.expand" : "chat.sidebar.collapse")}
           >
-            {sidebarCollapsed ? "»" : "«"}
+            <Icon name={sidebarCollapsed ? "expand" : "collapse"} size={17} />
           </button>
         </div>
         {!sidebarCollapsed && (

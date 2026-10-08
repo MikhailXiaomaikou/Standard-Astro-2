@@ -153,4 +153,28 @@ describe("authenticated privacy boundaries", () => {
       "did not publish its required operator details",
     );
   });
+
+  it("does not claim the operator withheld details when the config cannot be loaded", async () => {
+    api.getRuntimeConfig.mockRejectedValueOnce(new Error("Network Error"));
+    api.getRuntimeConfig.mockResolvedValueOnce({
+      privacy_notice: {
+        operator_name: "Example Observatory Lab",
+        contact: "privacy@example.org",
+        jurisdiction: "EU",
+        notice_url: "/privacy",
+      },
+    });
+    render(
+      <MemoryRouter><PrivacyPage /></MemoryRouter>,
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("could not be loaded");
+    expect(alert).not.toHaveTextContent("did not publish");
+
+    // Still fails closed until the details load; retry recovers.
+    fireEvent.click(screen.getByRole("button", { name: /Try again/ }));
+    expect(await screen.findByText("Example Observatory Lab")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

@@ -6,6 +6,12 @@ interface Props {
   fallback?: (error: Error, retry: () => void) => ReactNode;
   /** Optional label surfaced in the default fallback for debugging. */
   label?: string;
+  /**
+   * Clears a caught error when this value changes (e.g. the route path), so
+   * navigating away from a crashed view renders the new view instead of
+   * keeping the stale fallback.
+   */
+  resetKey?: unknown;
 }
 
 interface State {
@@ -25,6 +31,12 @@ export class ErrorBoundary extends Component<Props, State> {
     return { error };
   }
 
+  componentDidUpdate(prevProps: Props) {
+    if (this.state.error && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
+    }
+  }
+
   componentDidCatch(error: Error, info: ErrorInfo) {
     // Leave room for future telemetry; keep it logged for now.
     console.error("ErrorBoundary caught", this.props.label ?? "", error, info);
@@ -41,16 +53,16 @@ export class ErrorBoundary extends Component<Props, State> {
           role="alert"
           style={{
             padding: 16,
-            border: "1px solid #ddd",
+            border: "1px solid var(--line-strong)",
             borderRadius: 8,
-            background: "#fff8f8",
+            background: "var(--danger-soft)",
             margin: 12,
           }}
         >
           <div style={{ fontWeight: 600, marginBottom: 6 }}>
             Failed to load {this.props.label ?? "this section"}.
           </div>
-          <div style={{ fontSize: 13, color: "#555", marginBottom: 10 }}>
+          <div style={{ fontSize: 13, color: "var(--text-2)", marginBottom: 10 }}>
             {error.message}
           </div>
           <button className="btn-secondary btn-small" onClick={this.retry}>

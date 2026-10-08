@@ -25,8 +25,8 @@ export function EvidenceReceiptCard({ receipt }: { receipt: EvidenceReceiptV1 })
   const kind = receipt.receipt_kind;
   const isUntrusted = kind === "untrusted_evidence";
   const isGap = kind === "capability_gap";
-  const accent = isUntrusted ? "#b42318" : isGap ? "#9a6700" : "#197147";
-  const background = isUntrusted ? "#fff4f2" : isGap ? "#fff8e6" : "#f2fbf6";
+  const accent = isUntrusted ? "var(--danger)" : isGap ? "var(--warn)" : "var(--ok)";
+  const background = isUntrusted ? "var(--danger-soft)" : isGap ? "var(--warn-soft)" : "var(--ok-soft)";
   const sources = requestedSources(receipt.subject);
   const toolAttempts = receipt.source_evidence.filter((item) => item.tool);
   const coverageSource = kind === "dataset_coverage"
@@ -141,7 +141,7 @@ export function EvidenceReceiptCard({ receipt }: { receipt: EvidenceReceiptV1 })
         </details>
       )}
 
-      <div style={{ marginTop: 7, paddingTop: 6, borderTop: "1px solid rgba(0,0,0,0.12)" }}>
+      <div style={{ marginTop: 7, paddingTop: 6, borderTop: "1px solid var(--line-strong)" }}>
         <strong>{t("chat.scalar_receipt.boundary")}:</strong>{" "}
         {localizedBoundary}
       </div>

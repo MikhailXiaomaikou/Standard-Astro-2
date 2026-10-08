@@ -1,7 +1,10 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useI18n } from "../i18n";
-import { NAV_ROUTES } from "../routes";
+import { NAV_ROUTES, isNavRouteEnabled } from "../routes";
+import { useRuntimeConfig } from "../hooks/useRuntimeConfig";
+import { Icon, type IconName } from "./shell/Icon";
+import { OPEN_COMMAND_PALETTE_EVENT, TOGGLE_THEME_EVENT } from "./shell/events";
 
 interface Command {
   id: string;
@@ -9,6 +12,9 @@ interface Command {
   categoryKey: string;
   action: () => void;
   keywords?: string;
+  icon: IconName;
+  /** Secondary text, e.g. the route path. */
+  hint?: string;
 }
 
 export default function CommandPalette() {
@@ -18,18 +24,21 @@ export default function CommandPalette() {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+  const { config } = useRuntimeConfig();
 
   const commands = useMemo<Command[]>(() => {
     // Navigation entries come from the single source of truth (frontend/src/routes.ts).
     // History: prior to that constant, this array contained 5 routes that no
     // longer exist (/search, /pipeline, /adql, /workspace, /anomalies) — Cmd+K
     // navigated users to 404s.
-    const navCommands: Command[] = NAV_ROUTES.map((route) => ({
+    const navCommands: Command[] = NAV_ROUTES.filter((route) => isNavRouteEnabled(route, config)).map((route) => ({
       id: route.id,
       labelKey: route.labelKey,
       categoryKey: route.categoryKey,
       action: () => navigate(route.path),
       keywords: route.keywords,
+      icon: route.icon,
+      hint: route.path,
     }));
     // Actions — kept inline because they have side effects beyond navigation.
     const actionCommands: Command[] = [
@@ -42,10 +51,27 @@ export default function CommandPalette() {
           navigate("/chat");
         },
         keywords: "create conversation",
+        icon: "chat",
+      },
+      ...(config?.research_tasks_enabled === true ? [{
+        id: "act-new-task",
+        labelKey: "cmd.new_task",
+        categoryKey: "cmd.cat_action",
+        action: () => navigate("/tasks"),
+        keywords: "create plan study 新建 研究",
+        icon: "plus" as const,
+      }] : []),
+      {
+        id: "act-toggle-theme",
+        labelKey: "cmd.toggle_theme",
+        categoryKey: "cmd.cat_action",
+        action: () => window.dispatchEvent(new Event(TOGGLE_THEME_EVENT)),
+        keywords: "dark light night day theme appearance 主题 夜间",
+        icon: "moon",
       },
     ];
     return [...navCommands, ...actionCommands];
-  }, [navigate]);
+  }, [navigate, config]);
 
   // Filter commands by substring match on translated label, keywords, and category
   const filtered = useMemo(() => {
@@ -68,8 +94,17 @@ export default function CommandPalette() {
         setSelectedIndex(0);
       }
     };
+    const openFromShell = () => {
+      setOpen(true);
+      setQuery("");
+      setSelectedIndex(0);
+    };
     window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    window.addEventListener(OPEN_COMMAND_PALETTE_EVENT, openFromShell);
+    return () => {
+      window.removeEventListener("keydown", handler);
+      window.removeEventListener(OPEN_COMMAND_PALETTE_EVENT, openFromShell);
+    };
   }, []);
 
   // Focus input when opened
@@ -113,6 +148,8 @@ export default function CommandPalette() {
   return (
     <div className="cmd-palette-backdrop" role="dialog" aria-modal="true" aria-label="Command palette" onClick={() => setOpen(false)}>
       <div className="cmd-palette" onClick={(e) => e.stopPropagation()}>
+        <div className="cmd-palette-search">
+        <Icon name="search" size={18} />
         <input
           ref={inputRef}
           className="cmd-palette-input"
@@ -125,6 +162,7 @@ export default function CommandPalette() {
           onKeyDown={handleKeyDown}
           aria-label="Search commands"
         />
+        </div>
         <div className="cmd-palette-results" role="listbox">
           {filtered.length === 0 && (
             <div className="cmd-palette-empty">{t("cmd.no_match")}</div>
@@ -146,7 +184,9 @@ export default function CommandPalette() {
                     }}
                     onMouseEnter={() => setSelectedIndex(globalIdx)}
                   >
-                    {t(cmd.labelKey)}
+                    <span className="cmd-palette-item-icon"><Icon name={cmd.icon} size={16} /></span>
+                    <span className="cmd-palette-item-label">{t(cmd.labelKey)}</span>
+                    {cmd.hint && <span className="cmd-palette-item-hint">{cmd.hint}</span>}
                   </div>
                 );
               })}
