@@ -1,121 +1,353 @@
 # Standard Astro 2.1
 
-独立运行的观测宇宙学与限定星系实验研究工作台。你可以从聊天或研究页面保存一个任务，查看计划、计算进度、原始证据与报告；换页面或重新打开应用，继续查看的是同一个任务。
+A standalone research workbench for observational cosmology and a narrow,
+fixed set of galaxy experiments. You save a research task from the chat or the
+Research page, then follow its plan, computation progress, raw evidence, and
+report. Switching pages or reopening the app shows the same task.
 
-当前版本为 **2.1（`2.1.0`）**，在 2.0 的持久研究任务架构上加入 **Astrophysics：NewtonNet → SDSS 恒星形成率冻结实验复现**。它真实重算学习引力、潮汐指标、预测与误差区间，并提供中文报告和预测表导出；不重新训练，也不把旧样本结果当作新的观测。升级沿用本项目已有账户和任务。版本变化见 [2.1 说明](docs/V2_1_RELEASE.md)。
+The current release is **2.1 (`2.1.0`)**. It keeps the persistent research-task
+architecture of 2.0 and adds **Astrophysics: a frozen NewtonNet → SDSS
+star-formation-rate (SFR) replay**. The replay genuinely recomputes the learned
+gravity, tidal indicators, predictions, and error intervals, and exports a
+report and a prediction table. It does not retrain, and it never presents the
+original sample's results as new observations. Upgrading keeps this project's
+existing accounts and tasks. See the [2.1 release notes](docs/V2_1_RELEASE.md).
 
-正式 Union3 的可信镜像成功路径仍受环境条件限制，实际验证到如实保留拒绝结果。2.0 的历史通过项与限制见[最终验收报告](docs/V2_COMPLETION_ACCEPTANCE_2026-09-10.md)和[实际界面测试](docs/V2_COMPLETION_COMPUTER_USE_2026-09-10.md)；历史记录不代表 2.1 已重新通过相同检查。
+The trusted-image success path for the formal Union3 workflow still depends on
+environment conditions; what has actually been verified is that a refusal is
+recorded faithfully. The historical passes and limits of 2.0 are in the
+[final acceptance report](docs/V2_COMPLETION_ACCEPTANCE_2026-09-10.md) and the
+[hands-on UI test](docs/V2_COMPLETION_COMPUTER_USE_2026-09-10.md). Those records
+do not mean 2.1 has re-passed the same checks.
 
-独立 GitHub 仓库：[MikhailXiaomaikou/Standard-Astro-2](https://github.com/MikhailXiaomaikou/Standard-Astro-2)。当前为私有仓库，保存源码和版本历史；本地与远程的分支关系及同步步骤见 [GitHub 同步说明](docs/V2_GITHUB_SYNC.md)。
+Repository: [MikhailXiaomaikou/Standard-Astro-2](https://github.com/MikhailXiaomaikou/Standard-Astro-2)
+(private). It holds the source and version history. Branch layout and sync
+steps between local and remote are in the [GitHub sync notes](docs/V2_GITHUB_SYNC.md).
 
-## 打开应用
+## Contents
 
-1. 首次安装或依赖更新后，双击 **Setup.command**。首次安装需要网络，以及 Node.js 22.12+（22 系列）或 24+；Python 方面需要 Python 3 和 `uv`，或独立 Python 3.11 与 3.12。安装器分别准备主后端和 Newton–SFR 的项目内环境，使用 CPU 完成冻结复现。
-2. 双击 **Start.command**。启动检查完成后，浏览器会打开 **http://127.0.0.1:5220**。
-3. 在应用中注册一个新的本地账户，再打开「研究任务」。旧项目的账户、聊天和密钥不会自动导入。
-4. 使用结束后，双击 **Stop.command**。它只停止经过归属核验的本项目服务。关闭浏览器或启动窗口本身不会停止服务。
+- [Features](#features)
+- [Capability limits](#capability-limits)
+- [Quick start](#quick-start)
+- [Project structure](#project-structure)
+- [Configuration](#configuration)
+- [Scripts](#scripts)
+- [Deployment](#deployment)
+- [Architecture](#architecture)
+- [Contributing](#contributing)
+- [License and provenance](#license-and-provenance)
+- [Further reading](#further-reading)
 
-当前目录已经准备好独立环境时，可直接双击 Start.command。失败原因会保留在终端窗口；端口被占用时，启动器不会终止其他程序。重新安装依赖前先运行 Stop.command。
+## Features
 
-## 先体验研究任务
+### Research tasks
 
-- **已发表 H₀ 锚点比较**：对照注册表中的两个已发表结果，保留来源和方法限制。这不是重新测量 H₀。
-- **DESI DR2 BAO · ΛCDM**：用随项目保存、经过 SHA-256 校验的测量向量及完整协方差，依次生成限定研究计划、准备似然、执行单格研究矩阵（DR2 BAO × ΛCDM）、整理证据、检查陈述并生成报告。矩阵使用原科研执行器；数据集、模型和样本数固定，随机种子随计划保存。
-- **Union3 已登记来源工作流**：选择科研工作区已保存的来源、提取主张和兼容工作流，交给原有科研 Worker 执行，并继续使用原主张审计、独立核验、人工审查与证据包机制。此适配默认关闭，运行条件见下文。
-- **引力与恒星形成率 · 冻结实验复现**：从原冻结权重重新计算 2,224 条有向近邻记录的潮汐，对 292 个留出星系重算预测，比较普通输入、解析引力和 NewtonNet 引力。页面展示数值核验、分组误差区间和科学限制，可导出中文 Markdown 报告、CSV 和完整 JSON。具体入口和方法见 [Newton–SFR 使用说明](docs/NEWTON_SFR.md)。
+Four task adapters are available:
 
-任务保存计划版本、事件和执行记录。是否可以开始、取消或重试，由服务端当前状态决定；取消请求与确认停止分别显示。计算尝试、独立核验尝试、审查与封包尝试分别计数，重试不会重置累计限额。重启后协调器恢复可继续的步骤；不能恢复的执行保留失败或中断记录，不假装计算已经完成。
+- **Published H₀ anchor comparison.** Compares two published results from the
+  registry and keeps their sources and method limitations. This is not a new
+  H₀ measurement.
+- **DESI DR2 BAO · ΛCDM.** Uses the bundled, SHA-256-verified measurement
+  vector and full covariance. The task generates a bounded research plan,
+  prepares the likelihood, runs a one-cell research matrix (DR2 BAO × ΛCDM),
+  collects evidence, checks the written statements, and produces a report. The
+  matrix uses the original scientific executor; the dataset, model, and sample
+  count are fixed, and the random seed is saved with the plan.
+- **Union3 registered-source workflow.** Picks a source already saved in the
+  research workspace, extracts claims, and selects a compatible workflow, then
+  hands it to the original research Worker. The existing claim audit,
+  independent verification, human review, and evidence-pack mechanisms still
+  apply. This adapter is **off by default**; see
+  [Capability limits](#capability-limits).
+- **Gravity and star-formation rate · frozen replay.** Recomputes tides for
+  2,224 directed neighbour records from the original frozen weights, and
+  recomputes predictions for 292 held-out galaxies, comparing plain inputs,
+  analytic gravity, and NewtonNet gravity. The page shows numerical checks,
+  per-group error intervals, and scientific limits, and exports a Markdown
+  report, CSV, and full JSON. See the [Newton–SFR guide](docs/NEWTON_SFR.md).
 
-在聊天输入研究问题后，选择「在聊天中创建任务」，检查目标、工作流和参数并保存。应用先保存此账户的对话，再建立任务关联。聊天卡与研究页可开始、取消、重试同一个任务；返回保存的对话后，也可以找到关联任务。以上任务入口不需要先向模型发送聊天消息。
+### How tasks behave
 
-计划来自你确认的参数、现有规则规划器和已登记工具。这里没有让模型自由编写或更改任意研究流程。普通 AI 聊天继续使用原有流式工具通道；受支持研究任务通过共享任务通道展示已保存的进度，正文与下载须经服务端核验放行。
+- A task stores plan versions, events, and execution records. Whether it can be
+  started, cancelled, or retried is decided by the server's current state.
+  Cancellation requests and confirmed stops are shown separately.
+- Computation attempts, independent-verification attempts, and review/packaging
+  attempts are counted separately. Retrying does not reset cumulative limits.
+- After a restart, the coordinator resumes steps that can continue. Executions
+  that cannot resume keep a failed or interrupted record; nothing pretends a
+  computation finished.
+- To create a task from chat, type a research question and choose
+  **Create task in chat**, check the goal, workflow, and parameters, and save.
+  The app saves this account's conversation first, then links the task. The
+  chat card and the Research page can start, cancel, and retry the same task,
+  and a saved conversation still finds its linked task. None of these task
+  entry points require sending a chat message to a model first.
+- Plans come from the parameters you confirm, the existing rule-based planner,
+  and registered tools. The model cannot freely write or alter an arbitrary
+  research pipeline. Ordinary AI chat keeps its original streaming tool
+  channel; supported research tasks show their saved progress through the
+  shared task channel, and report text and downloads are released only after
+  server-side verification.
+- Workspaces, computation jobs, attempts, claim audits, and evidence packs keep
+  their own records. A task links to them for real; it does not reconstruct old
+  plans from chat text or take over old computations. Historical results are
+  for review only and never automatically count as evidence for numbers in the
+  current chat turn.
+- New DESI tasks show the actual matrix and each computation cell's status.
+  Expanding a cell shows the original diagnostics, a parameter summary, and
+  limitations. The matrix summary and inline results are not independently
+  signed scientific evidence and do not mean the result is publishable. Older
+  plans' direct-chain results keep displaying as originally recorded.
 
-原工作区、计算作业、尝试、主张审计和证据包仍保留各自记录。任务提供真实关联，不从聊天文字补造旧计划，也不重复接管旧计算。历史结果只供回看，不会自动充当本轮聊天数值结论的证据。
+## Capability limits
 
-新 DESI 任务显示实际矩阵及每个计算单元的状态；展开后可查看原诊断、参数摘要与限制。矩阵汇总和内嵌结果不作为独立签名的科学证据，也不表示可发表。旧计划的直接链结果继续按原记录显示。
+- **Ordinary AI chat needs a model service.** Configure your own key on the
+  **Account** page, or use a backend model or supported local CLI that is
+  already configured. The installer does not buy a service or copy keys from
+  the original project. The anchor comparison and the fixed DESI task do not
+  need paid model calls.
+- **This project has its own Redis.** Redis 8.2.9 is built from pinned,
+  checksum-verified source into `.local/bin/`, with its install receipt in the
+  same directory. It is not a system service. The launcher uses dedicated port
+  6392 and this project's runtime directory, never the original project's
+  Redis. A fresh install without Redis still runs lightweight database tasks,
+  but background tasks that need Redis/Celery are unavailable; see
+  [Scripts](#scripts) for installation.
+- **A finished computation is not a publishable result.** The DESI DR2 flow
+  stays exploratory. BAO alone cannot determine H₀ independently. The existing
+  gates on independent chains, convergence, effective sample size, priors,
+  systematics, and model adequacy are not lowered. Passing a fact check does
+  not promote an exploratory computation to a formal conclusion.
+- **Newton–SFR only replays a frozen study.** It fixes 2,003 targets and replays
+  the original group tests; it does not accept arbitrary new galaxy catalogues.
+  The compact gravity network learned from idealized position trajectories,
+  while SFR values are inferred from the real SDSS catalogue; the two kinds of
+  error must not be mixed. The original experiment did not show that adding
+  tides improves SFR prediction, and a passing numerical recomputation is not a
+  formal replication review or a publication qualification.
+- **Formal Union3 is off by default.** Installing does not turn on
+  `RESEARCH_TASKS_UNION3_ENABLED`. Enabling it still requires the original
+  source hashes, a registered workflow, the queue, Worker identity with a
+  trusted runtime image, scientific dependencies, and the related feature
+  flags. Installing Redis or saving a task does not substitute for any of
+  these. Once enabled, the matching entry in the research workspace saves the
+  same research task first, and the user then starts planning.
+- **Restricted results are shown honestly.** A real Union3 acceptance run
+  reached the refusal loop and kept a `WITHHELD` result because environment
+  conditions were not met. That shows limits are recorded and enforced; it
+  does not mean a trusted research release, a passed human review, or a
+  qualified evidence pack. The server allowing a restricted report to be read
+  does not endorse its scientific claims or publication eligibility. Evidence
+  is in the completion records.
+- Turning every chat tool into a task, automatic research plans from arbitrary
+  natural language, and unconfigured CMB or other external scientific
+  environments are outside what the four current task adapters promise.
 
-## 目前的能力边界
+## Quick start
 
-- **普通 AI 聊天需要可用模型服务**：可在「账户」页面配置自己的密钥，或使用已经配置好的后端模型／受支持的本地 CLI。安装器不购买服务，也不复制旧项目的密钥。锚点比较与固定 DESI 任务不需要付费模型调用。
-- **本项目已有独立 Redis**：Redis 8.2.9 已按固定源码校验值编译到 `.local/bin/`，安装收据保存在同一目录。它不是系统服务。启动器使用专用端口 6392 和本项目运行目录，不借用旧项目的 Redis。新安装缺少 Redis 时，轻量数据库任务仍可工作，依赖 Redis/Celery 的后台任务不可用；安装方法见下文。
-- **计算完成不等于可发表**：DESI DR2 当前流程保持探索性状态。BAO-only 无法独立确定 H₀；独立链、收敛、有效样本量、先验、系统误差及模型充分性等原有门槛没有降低。事实检查通过，也不能把探索性计算升级成正式结论。
-- **Newton–SFR 只复现已冻结的研究**：固定 2,003 个目标，重放原分组测试，不接受任意新星系目录。紧凑引力网络从理想位置轨迹学习，SFR 是真实 SDSS 目录推断值；两种误差不能混用。原实验没有证实新增潮汐改善 SFR 预测，数值复算通过也不等于正式复现审查或发表资格。
-- **正式 Union3 默认关闭**：`RESEARCH_TASKS_UNION3_ENABLED` 不会因安装而自动开启。启用前仍需满足原来源哈希、已登记工作流、队列、Worker 身份与可信运行镜像、科学依赖及相关功能开关。安装 Redis 或保存任务，并不能代替这些条件。启用后，科研工作区的对应入口会先保存同一研究任务，再由用户开始计划。
-- **受限结果也可以被如实展示**：真实 Union3 验收已经走到因环境条件不足而保留 `WITHHELD` 的拒绝闭环。这证明限制会被记录和执行，不代表已完成可信科研发行、通过人工复核，或取得合格证据包。服务端允许阅读受限报告，也不等于认可其科学主张或发表资格；具体证据见完成记录。
-- 所有聊天工具的统一任务化、任意自然语言自动研究计划及未配置的 CMB／其他外部科学环境，仍不属于当前四个任务适配的能力承诺。
+### Requirements
 
-## 架构
+- macOS for the double-click launchers (the terminal commands below are
+  equivalent).
+- Network access for the first install.
+- Node.js 20.19+, 22.12+, or 24+, with npm.
+- Python: either [`uv`](https://docs.astral.sh/uv/), or standalone Python 3.11
+  (main backend) and Python 3.12 (Newton–SFR environment).
 
-```mermaid
-flowchart TD
-    UI[聊天任务卡 / 研究任务页 / 已启用的来源入口] --> API[FastAPI：鉴权与接口]
-    API --> CHAT[聊天运行时：显式依赖与共享回复核验]
-    API --> TASK[研究协调器：计划、步骤、事件与重试]
-    CHAT --> TOOLS[已有科研工具与模型适配]
-    TASK --> TOOLS
-    TASK --> DB[(本项目数据库)]
-    TOOLS --> EVIDENCE[来源、哈希、签名与科学门槛]
-    EVIDENCE --> REPORT[服务端核验放行后的结果回看]
-    DB --> REPORT
-    TOOLS -. 已配置的标准后台任务 .-> WORKER[专用 Redis / Celery / 科学 Worker]
-```
+### Run the app
 
-采用模块化后端，保留现有科研工具，没有拆成多个远程微服务。任务协调器管理计划、进度、重试及关联；原科研模块管理计算与判定。执行状态、科学判定、审查状态和发表资格分别记录，页面不能自行把结果标为通过。
+1. On first install, or after dependencies change, double-click
+   **Setup.command**. The installer prepares separate in-project environments
+   for the main backend and for Newton–SFR, which runs the frozen replay on CPU.
+2. Double-click **Start.command**. When the startup checks finish, your browser
+   opens **http://127.0.0.1:5220**.
+3. Register a new local account in the app, then open **Research tasks**.
+   Accounts, chats, and keys from the original project are not imported.
+4. When you are done, double-click **Stop.command**. It stops only services
+   verified as belonging to this project. Closing the browser or the launcher
+   window does not stop the services.
 
-## 文件和设置
+If this directory already has its environments, you can go straight to
+Start.command. Failure reasons stay in the terminal window. If a port is
+already in use, the launcher does not kill the other program. Run
+Stop.command before reinstalling dependencies.
 
-| 内容 | 本项目位置 |
-| --- | --- |
-| 后端独立环境 | `backend/venv/` |
-| Newton–SFR 独立 CPU 环境 | `backend/newton-venv/` |
-| 冻结星系输入、权重与校验清单 | `backend/data/newton_sfr/` |
-| 前端独立依赖 | `frontend/node_modules/` |
-| 数据库、制品、日志和持久密钥 | `.local/runtime/` |
-| 本地功能开关 | `.local/runtime/settings.env` |
-| 安装缓存 | `.local/setup/` |
-| 本项目 Redis 可执行文件与安装收据 | `.local/bin/` |
-| Redis 固定源码与编译记录 | `.local/vendor/` |
-
-Setup.command 首次只补充本地的 `RESEARCH_TASKS_ENABLED=true`；已有设置，包括显式 `false`，都会保留。其他科学功能开关保持原值。修改开关后重新启动应用。运行器不读取旧项目的 `.env`；密钥首次启动时单独生成，以后沿用。
-
-备份本地数据时应连同 `.local/runtime/secrets.json` 保存并妥善保管；不要只复制数据库后重新生成密钥。安装环境不能通过软链接或硬链接借用另一项目的依赖和运行目录。
-
-终端方式与双击入口等价：
+### Terminal equivalent
 
 ```bash
-python3 scripts/setup-v2.py --check  # 离线预检，不安装或改设置
-python3 scripts/setup-v2.py          # 安装锁定依赖
+python3 scripts/setup-v2.py --check  # offline pre-check; installs nothing, changes no settings
+python3 scripts/setup-v2.py          # install locked dependencies
 backend/venv/bin/python scripts/dev-v2.py start
 backend/venv/bin/python scripts/dev-v2.py status
 backend/venv/bin/python scripts/dev-v2.py stop
 ```
 
-新安装需要后台队列时，可以先停止应用，再安装本项目专用 Redis：
+## Project structure
+
+| Path | Contents |
+| --- | --- |
+| `backend/` | FastAPI app (`app/`), Alembic migrations, Celery worker, tests, frozen data |
+| `frontend/` | Vite + React + TypeScript single-page app |
+| `scripts/` | Setup, launcher, Redis, migration, and verification scripts |
+| `docs/` | Release notes, architecture, science and evidence records |
+| `plan/` | Backlog and execution plans |
+| `deploy/` | Signed local Worker compose file and start script |
+| `keys/` | Public evidence keyring |
+| `Setup.command`, `Start.command`, `Stop.command` | macOS double-click launchers |
+
+Local environments and runtime data stay inside the project:
+
+| Contents | Location |
+| --- | --- |
+| Backend environment | `backend/venv/` |
+| Newton–SFR CPU environment | `backend/newton-venv/` |
+| Frozen galaxy inputs, weights, and checksum manifest | `backend/data/newton_sfr/` |
+| Frontend dependencies | `frontend/node_modules/` |
+| Database, artifacts, logs, and persistent secrets | `.local/runtime/` |
+| Local feature flags | `.local/runtime/settings.env` |
+| Install cache | `.local/setup/` |
+| Project Redis executable and install receipt | `.local/bin/` |
+| Pinned Redis source and build record | `.local/vendor/` |
+
+## Configuration
+
+### Ports
+
+The launcher binds to `127.0.0.1` only:
+
+| Service | Port |
+| --- | --- |
+| Frontend | 5220 |
+| API | 8020 |
+| Redis (optional) | 6392 |
+
+### Feature flags
+
+Local flags live in `.local/runtime/settings.env` as `KEY=value` lines. Only
+explicit `*_ENABLED` flags are accepted there.
+
+- On first run, Setup.command adds only `RESEARCH_TASKS_ENABLED=true`. Any
+  existing value, including an explicit `false`, is kept.
+- Other scientific feature flags keep their current values.
+  `RESEARCH_TASKS_UNION3_ENABLED` stays off unless you set it and meet the
+  conditions in [Capability limits](#capability-limits).
+- Restart the app after changing a flag.
+
+The launcher does not read the original project's `.env`. Secrets are generated
+once on first start and reused afterwards.
+
+### Backups
+
+Back up `.local/runtime/secrets.json` together with the database, and keep it
+safe. Do not copy only the database and regenerate the secrets. Environments
+must not borrow another project's dependencies or runtime directory through
+symlinks or hard links.
+
+## Scripts
+
+| Script | Purpose |
+| --- | --- |
+| `scripts/setup-v2.py` | Install locked dependencies; `--check` runs an offline pre-check |
+| `scripts/dev-v2.py` | `start`, `status`, or `stop` this project's local services |
+| `scripts/setup-redis-v2.py` | Build this project's dedicated Redis |
+| `scripts/migrate-v2-tasks.py` | Inspect rollback readiness or append proven historical task links (read-only by default) |
+| `scripts/verify-v2-tasks.py` | Exercise the running local task API with real scientific tools |
+| `scripts/verify-v2-union3-worker.py` | Run a real task → Redis → Worker → verification-refusal loop locally |
+| `scripts/drill-v2-task-rollback.py` | Rehearse additive migration and rollback in a fresh QA database |
+| `scripts/snapshot-v2-contracts.py` | Freeze committed public source contracts |
+| `scripts/verify_evidence_pack.py` | Standalone offline verifier for Evidence Pack v2 archives |
+| `scripts/stats.sh` | Compute current project counts so docs do not drift |
+
+### Installing Redis
+
+To use background queues on a new install, stop the app, then run:
 
 ```bash
 python3 scripts/setup-redis-v2.py
 ```
 
-此脚本需要网络及 `curl`、`make`、C 编译器；下载固定版本、验证 SHA-256，再编译到本目录。已有匹配安装时只做校验，不修改系统服务。之后按原 Start.command 步骤启动即可。安装队列不会自动开启正式科研功能。
+The script needs network access plus `curl`, `make`, and a C compiler. It
+downloads a pinned version, verifies its SHA-256, and builds it inside this
+directory. If a matching install already exists, it only verifies it. It never
+changes system services. Afterwards, start the app with Start.command as usual.
+Installing the queue does not turn on formal research features.
 
-升级、历史记录关联和应用回退请按[迁移说明](docs/V2_TASK_MIGRATION_NOTES.md)操作。保留新旧记录与匹配执行器，不以旧备份覆盖新增研究数据。
+### Upgrades and migration
 
-开发构建：在 `frontend/` 运行 `VITE_API_URL=http://127.0.0.1:8020 npm run build`。启动入口绑定本机；本次交付没有部署到公网。
+For upgrades, linking historical records, and rolling back, follow the
+[migration notes](docs/V2_TASK_MIGRATION_NOTES.md). Keep both old and new
+records and their matching executors, and never overwrite newer research data
+with an old backup.
 
-## 来源与进一步阅读
+## Deployment
 
-源码基线固定为 `f1479346a1baf7a10ed7b69e68c95b8c7980681e`。2.0 使用单独的 Git 仓库、环境、端口和运行数据，原项目保持不变。原 [Apache 2.0 LICENSE](LICENSE) 原样保留，依赖与数据继续遵循各自许可。
+Standard Astro 2.1 runs locally only. The launchers bind to `127.0.0.1`, and
+this release has not been deployed to the public internet.
 
-- [当前架构及适配范围](docs/V2_ARCHITECTURE.md)
-- [2.1 版本变化与验收记录](docs/V2_1_RELEASE.md)
-- [Newton–SFR 使用说明与科学限制](docs/NEWTON_SFR.md)
-- [本轮完整设计的最终验收与能力边界](docs/V2_COMPLETION_ACCEPTANCE_2026-09-10.md)
-- [本轮实际 Computer Use 测试](docs/V2_COMPLETION_COMPUTER_USE_2026-09-10.md)
-- [实现过程与恢复记录](docs/V2_COMPLETION_RECORD.md)
-- [历史 Alpha 1 验收](docs/V2_ACCEPTANCE.md)
-- [依赖安全记录](docs/V2_DEPENDENCY_NOTES.md)
-- [完整原始设计提案存档](docs/DESIGN_SOURCE_2026-09-10.md)
-- [运行时与聊天边界记录](docs/V2_RUNTIME_PORT_NOTES.md)
-- [任务协调器实现记录](docs/V2_TASK_CORE_NOTES.md)
-- [科学数据与验证边界](docs/V2_SCIENCE_ASSET_NOTES.md)
-- [基线版本的原 README](docs/SOURCE_README.md)：仅供了解继承模块，其部署说明和历史能力陈述不代表 2.1 当前验收状态。
+For a development build of the frontend, run from `frontend/`:
+
+```bash
+VITE_API_URL=http://127.0.0.1:8020 npm run build
+```
+
+[`DEPLOYMENT.md`](DEPLOYMENT.md), `render.yaml`, and `docker-compose.yml` are
+inherited from the original project and describe its target Render topology.
+They are not the deployment state of 2.1.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    UI[Chat task card / Research tasks page / enabled source entries] --> API[FastAPI: auth and endpoints]
+    API --> CHAT[Chat runtime: explicit dependencies and shared reply verification]
+    API --> TASK[Research coordinator: plans, steps, events, retries]
+    CHAT --> TOOLS[Existing research tools and model adapters]
+    TASK --> TOOLS
+    TASK --> DB[(Project database)]
+    TOOLS --> EVIDENCE[Sources, hashes, signatures, scientific gates]
+    EVIDENCE --> REPORT[Result review after server-side verification]
+    DB --> REPORT
+    TOOLS -. configured standard background jobs .-> WORKER[Dedicated Redis / Celery / science Worker]
+```
+
+The backend is modular and keeps the existing research tools; it is not split
+into remote microservices. The task coordinator manages plans, progress,
+retries, and links; the original research modules manage computation and
+judgement. Execution state, scientific verdicts, review state, and publication
+eligibility are recorded separately, and the UI cannot mark a result as passed
+on its own. See [ARCHITECTURE.md](ARCHITECTURE.md) and
+[docs/V2_ARCHITECTURE.md](docs/V2_ARCHITECTURE.md) for details.
+
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Coding
+agents follow [CLAUDE.md](CLAUDE.md), which also lists the scientific
+invariants that must not be relaxed. Report vulnerabilities as described in
+[SECURITY.md](SECURITY.md).
+
+## License and provenance
+
+The source baseline is pinned at `f1479346a1baf7a10ed7b69e68c95b8c7980681e`.
+Version 2 uses its own Git repository, environments, ports, and runtime data;
+the original project is unchanged. The original [Apache 2.0 license](LICENSE)
+is kept as is, and dependencies and data follow their own licenses (see
+[docs/DATA_LICENSES.md](docs/DATA_LICENSES.md)). Citation metadata is in
+[CITATION.cff](CITATION.cff); privacy behaviour is in [PRIVACY.md](PRIVACY.md).
+
+## Further reading
+
+- [Current architecture and adapter scope](docs/V2_ARCHITECTURE.md)
+- [2.1 changes and acceptance record](docs/V2_1_RELEASE.md)
+- [Newton–SFR guide and scientific limits](docs/NEWTON_SFR.md)
+- [Final acceptance and capability boundaries for the full design](docs/V2_COMPLETION_ACCEPTANCE_2026-09-10.md)
+- [Hands-on Computer Use test](docs/V2_COMPLETION_COMPUTER_USE_2026-09-10.md)
+- [Implementation and recovery record](docs/V2_COMPLETION_RECORD.md)
+- [Historical Alpha 1 acceptance](docs/V2_ACCEPTANCE.md)
+- [Dependency security notes](docs/V2_DEPENDENCY_NOTES.md)
+- [Original design proposal archive](docs/DESIGN_SOURCE_2026-09-10.md)
+- [Runtime and chat boundary notes](docs/V2_RUNTIME_PORT_NOTES.md)
+- [Task coordinator implementation notes](docs/V2_TASK_CORE_NOTES.md)
+- [Scientific data and verification boundaries](docs/V2_SCIENCE_ASSET_NOTES.md)
+- [Original README of the baseline](docs/SOURCE_README.md): for background on
+  inherited modules only. Its deployment instructions and historical capability
+  claims do not describe the current acceptance state of 2.1.
