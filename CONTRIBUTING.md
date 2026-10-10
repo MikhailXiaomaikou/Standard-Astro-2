@@ -18,7 +18,16 @@ Developer Certificate of Origin described in `docs/DCO.md`.
 
 ## Local setup
 
-Use Python 3.11 and Node 20 or newer:
+Use Python 3.11 for the backend, Python 3.12 for the Newton–SFR environment
+(or `uv`, which provides both), and Node.js 20.19+, 22.12+, or 24+. The
+installer checks these versions and builds every environment inside the
+checkout:
+
+```bash
+python3 scripts/setup-v2.py
+```
+
+To set up the backend and frontend by hand instead:
 
 ```bash
 cd backend
@@ -30,7 +39,7 @@ cd ../frontend
 npm ci
 ```
 
-Run the backend and frontend as described in `README.md`. Never commit `.env`,
+Run the app as described in `README.md`. Never commit `.env`,
 provider credentials, database URLs, unpublished data, or generated local
 artifacts.
 
