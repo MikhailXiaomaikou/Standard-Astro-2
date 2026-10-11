@@ -541,7 +541,7 @@ async def _warmup_cii_caches() -> None:
 
 app = FastAPI(
     title="Standard Astro 2.1",
-    version="2.1.0",
+    version="2.1.1",
     description="AI-native platform for professional astronomers — data discovery, analysis & pipelines",
     lifespan=lifespan,
 )
@@ -773,7 +773,7 @@ if settings.zero_caller_routers_enabled:
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "version": "2.1.0"}
+    return {"status": "ok", "version": "2.1.1"}
 
 
 @app.get("/metrics")

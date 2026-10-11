@@ -63,7 +63,7 @@ export default function SideNav({
           {!collapsed && (
             <span className="shell-brand-text">
               <span className="shell-brand-name">Standard Astro</span>
-              <span className="shell-brand-version">2.1</span>
+              <span className="shell-brand-version">2.1.1</span>
             </span>
           )}
         </NavLink>
