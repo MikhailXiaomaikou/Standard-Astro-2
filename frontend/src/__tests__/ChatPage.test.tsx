@@ -312,7 +312,7 @@ describe("ChatPage", () => {
     fireEvent.change(input, { target: { value: "检查本轮证据" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "发送消息" })).toBeEnabled());
     fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
-    expect(await screen.findByText(/本轮未产生有工具证据支持的科学结论/)).toHaveTextContent("不能从本轮失败的对话推断任何科学结果。");
+    expect(await screen.findByText(/本轮没有得出工具证据支持的科学结论/)).toHaveTextContent("不能从本轮失败的对话推断任何科学结果。");
     expect(screen.queryByText(/All configured AI backends failed/)).not.toBeInTheDocument();
   });
 

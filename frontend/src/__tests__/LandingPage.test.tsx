@@ -7,7 +7,10 @@
  * that still exists, so a card click never turns into a silent no-op.
  */
 import { describe, it, expect } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { TOC } from "../pages/Landing/LandingPage";
+import EvidenceChain from "../pages/Landing/EvidenceChain";
+import { ALL_LANGS, I18nProvider } from "../i18n";
 import { NAV_BY_PATH } from "../routes";
 
 describe("LandingPage TOC cards", () => {
@@ -18,6 +21,20 @@ describe("LandingPage TOC cards", () => {
         NAV_BY_PATH[card.to],
         `card "${card.title}" links to ${card.to}, which is not a registered route`,
       ).toBeDefined();
+    }
+  });
+});
+
+describe("EvidenceChain translations", () => {
+  it.each(ALL_LANGS)("resolves dynamic labels and details in %s", (lang) => {
+    localStorage.setItem("astro_lang", lang);
+    render(<I18nProvider><EvidenceChain /></I18nProvider>);
+    for (const tab of screen.getAllByRole("tab")) {
+      expect(tab).not.toHaveTextContent("home.chain.");
+      fireEvent.click(tab);
+      const panel = screen.getByRole("tabpanel");
+      expect(panel).not.toHaveTextContent("home.chain.");
+      expect(panel).toHaveTextContent(/\S/);
     }
   });
 });

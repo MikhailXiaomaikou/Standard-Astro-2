@@ -36,7 +36,7 @@ const FAQ_DATA: FaqItem[] = [
     },
     a: {
       en: "During the provenance-v2 rollout, the active searchable sources are SIMBAD, Gaia, VizieR, NED, 2MASS, and ALMA Science Archive observation metadata. Other connectors remain visible but are marked under maintenance until their archive-version provenance is upgraded. ALMA currently provides observation metadata; derived line luminosities and FWHM values need a cited line-measurement table or literature search.",
-      zh: "在 provenance-v2 推出期间，当前可用的数据源是 SIMBAD、Gaia、VizieR、NED、2MASS，以及 ALMA Science Archive 的观测元数据。其他 connector 仍会显示，但会标记为维护中，直到补齐 archive-version provenance。ALMA 当前提供观测元数据；派生的谱线光度和 FWHM 需要有引用支撑的谱线测量表或文献检索。",
+      zh: "在 provenance-v2 溯源规范升级期间，可搜索的数据源包括 SIMBAD、Gaia、VizieR、NED、2MASS，以及 ALMA Science Archive 的观测元数据。其他数据连接仍会显示，但会标为“维护中”，直到补齐数据档案版本的溯源记录。ALMA 目前提供观测元数据；要获得派生的谱线光度和 FWHM，需使用注明引用来源的谱线测量表，或检索相关文献。",
     },
   },
   {
@@ -56,7 +56,7 @@ const FAQ_DATA: FaqItem[] = [
     },
     a: {
       en: "Export a chat session from the chat header as Markdown, HTML, Jupyter Notebook, LaTeX or BibTeX. Some result cards add their own downloads, such as selected search-table rows as CSV or VOTable, or MCMC chain files. Exportability does not imply scientific publication readiness; validation status is preserved separately.",
-      zh: "可在聊天页顶部将聊天会话导出为 Markdown、HTML、Jupyter Notebook、LaTeX 或 BibTeX。部分结果卡片另有下载项，例如把搜索表格中勾选的行下载为 CSV 或 VOTable，或下载 MCMC 链文件。可导出不等于科学上可发表，验证状态会单独保留。",
+      zh: "在聊天页顶部，可将对话导出为 Markdown、HTML、Jupyter Notebook、LaTeX 或 BibTeX。部分结果卡片也提供下载，例如将搜索表格中勾选的行下载为 CSV 或 VOTable，或下载 MCMC 链文件。能导出不代表结果已达到论文发表要求，验证状态会单独保留。",
     },
   },
   {
@@ -76,7 +76,7 @@ const FAQ_DATA: FaqItem[] = [
     },
     a: {
       en: "Partly. The AI Assistant writes and runs ADQL queries against Gaia, SIMBAD, VizieR and CADC, and calls registered tools to analyze spectra, fit line relations and run cosmology likelihoods — all from a natural language request. Python execution is off by default and cannot be enabled on production deployments.",
-      zh: "部分可以。AI 助手可以针对 Gaia、SIMBAD、VizieR 和 CADC 编写并运行 ADQL 查询，并调用已登记的工具分析光谱、拟合谱线关系和运行宇宙学似然——全部通过自然语言请求完成。Python 执行默认关闭，且在生产部署中无法启用。",
+      zh: "部分可以。用自然语言提出需求，AI 助手就能针对 Gaia、SIMBAD、VizieR 和 CADC 编写并运行 ADQL 查询，也能调用已登记的工具分析光谱、拟合谱线关系和计算宇宙学似然。Python 执行默认关闭，且在生产部署中无法启用。",
     },
   },
   {
@@ -86,7 +86,7 @@ const FAQ_DATA: FaqItem[] = [
     },
     a: {
       en: "Sign in, then drag and drop a FITS or CSV file into the AI chat. FITS spectra are analyzed with the spectrum-analysis tool; a CSV of your own measurements is fitted with the line luminosity–FWHM tool.",
-      zh: "登录后，将 FITS 或 CSV 文件拖放到 AI 聊天窗口。FITS 光谱由光谱分析工具处理；您自己测量的 CSV 表会用谱线光度–FWHM 关系工具拟合。",
+      zh: "登录后，将 FITS 或 CSV 文件拖入 AI 聊天窗口。FITS 光谱由光谱分析工具处理；包含您自己测量数据的 CSV 表，可用谱线光度–FWHM 关系工具拟合。",
     },
   },
   {
@@ -96,7 +96,7 @@ const FAQ_DATA: FaqItem[] = [
     },
     a: {
       en: "ADQL (Astronomical Data Query Language) is an SQL-like language for querying astronomical databases via TAP services. Use it when you need complex queries with joins, filters, or aggregations that go beyond simple name/coordinate searches — just ask the AI Assistant to write and run the query for you.",
-      zh: "ADQL（天文数据查询语言）是一种类似 SQL 的语言，用于通过 TAP 服务查询天文数据库。当您需要超越简单名称/坐标搜索的复杂查询（如联接、筛选或聚合）时使用——直接让 AI 助手为您编写并运行查询即可。",
+      zh: "ADQL（天文数据查询语言）是一种类似 SQL 的语言，用于通过 TAP 服务查询天文数据库。如果按名称或坐标搜索还不够，需要关联多个表、筛选数据或汇总统计，就可以使用 ADQL。直接让 AI 助手为您编写并运行查询即可。",
     },
   },
   {
@@ -106,7 +106,7 @@ const FAQ_DATA: FaqItem[] = [
     },
     a: {
       en: "Yes. You can share a read-only or forkable research session, comment on it, and preserve its validation evidence. Long jobs and artifacts remain owner-scoped until access is explicitly granted.",
-      zh: "可以。您可以分享只读或可分叉的研究会话、添加评论，并保留其中的验证证据。长任务和研究产物在显式授权前仍归账户所有。",
+      zh: "可以。您可以将研究对话分享为只读，或允许他人复制后继续研究，也可以添加评论并保留验证证据。耗时任务和研究成果在您明确授权前，仍仅限所属账号访问。",
     },
   },
 ];
@@ -124,66 +124,66 @@ const TUTORIALS: Tutorial[] = [
     title: { en: "DESI DR1 BAO Numerical Baseline", zh: "DESI DR1 BAO 数值基线" },
     desc: {
       en: "Load the registered DESI measurement vector and covariance, inspect their hashes, and run the flat-ΛCDM regression path.",
-      zh: "加载已注册的 DESI 测量向量与协方差，检查其哈希，并运行平直 ΛCDM 回归路径。",
+      zh: "加载已注册的 DESI 测量向量与协方差，核对数据哈希，然后运行平直 ΛCDM 回归流程。",
     },
     outcome: {
       en: "You'll get a reproducible numerical check plus an explicit preliminary—not publication-ready—gate decision.",
-      zh: "您将得到可复现的数值检查，以及明确的“初步、不可发表”门槛结论。",
+      zh: "您将得到可复现的数值检查结果，并明确看到状态为“初步结果，未达到论文发表要求”。",
     },
   },
   {
     title: { en: "Pantheon+SH0ES Identifiability Audit", zh: "Pantheon+SH0ES 可识别性审计" },
     desc: {
       en: "Verify the official selection, calibrator fields, fitted absolute-magnitude nuisance, covariance shape and vendored artifact hash.",
-      zh: "核验官方样本选择、标定星字段、绝对星等滋扰参数拟合、协方差形状与本地数据产物哈希。",
+      zh: "核验官方样本筛选、标定对象字段、作为干扰参数拟合的绝对星等、协方差矩阵的形状，以及随程序提供的数据文件哈希。",
     },
     outcome: {
       en: "You'll learn why generic (z, μ, σ) rows cannot identify H0 and what the calibrated path adds.",
-      zh: "您将理解为何普通 (z, μ, σ) 数据无法识别 H0，以及标定路径补充了什么。",
+      zh: "您将理解为何仅凭普通的 (z, μ, σ) 数据无法确定 H0，以及加入标定后能补充哪些信息。",
     },
   },
   {
     title: { en: "Planck Likelihood Fidelity Review", zh: "Planck 似然保真度审查" },
     desc: {
       en: "Compare compressed CMB summaries with the staged full TT/TE/EE, low-ℓ and lensing likelihood path and its nuisance parameters.",
-      zh: "比较压缩 CMB 摘要与分阶段完整 TT/TE/EE、低多极矩和 lensing 似然路径及其滋扰参数。",
+      zh: "比较压缩后的 CMB 汇总数据与分阶段提供的完整 TT/TE/EE、低多极矩和引力透镜似然流程，并检查相关干扰参数。",
     },
     outcome: {
       en: "You'll produce a claim-scope matrix rather than treating a compressed prior as a full-likelihood reproduction.",
-      zh: "您将生成结论适用范围矩阵，而不会把压缩先验误称为完整似然复现。",
+      zh: "您将得到一张结论适用范围对照表，区分压缩先验与完整似然复现。",
     },
   },
   {
     title: { en: "BAO Dataset Independence Matrix", zh: "BAO 数据独立性矩阵" },
     desc: {
       en: "Compare DESI, SDSS and eBOSS products by redshift coverage, source identity, known overlap and declared independence group.",
-      zh: "按红移覆盖、来源身份、已知重叠和声明的独立数据组比较 DESI、SDSS 与 eBOSS 数据产物。",
+      zh: "比较 DESI、SDSS 与 eBOSS 数据的红移覆盖范围、来源、已知重叠部分，以及声明的独立性分组。",
     },
     outcome: {
       en: "Unsafe co-additions are rejected with a machine-readable explanation before sampling begins.",
-      zh: "不安全的数据合并会在采样开始前被拒绝，并给出机器可读的原因。",
+      zh: "存在风险的数据合并会在采样前被拒绝，并返回可由程序读取的原因。",
     },
   },
   {
     title: { en: "Strict Four-chain Diagnostics", zh: "严格四链诊断" },
     desc: {
       en: "Inspect four independent chains with rank-normalized R-hat, bulk ESS, finite within-chain variation and retained chain identity.",
-      zh: "使用秩归一化 R-hat、bulk ESS、有限逐链方差和保留的链身份检查四条独立链。",
+      zh: "使用秩归一化 R-hat 和 bulk ESS 检查四条独立链，同时检查各链内方差是否有限，并保留每条链的标识。",
     },
     outcome: {
       en: "Intervals remain suppressed unless every required parameter passes R-hat < 1.01 and ESS ≥ 400.",
-      zh: "除非所有关键参数都满足 R-hat < 1.01 且 ESS ≥ 400，否则区间结果会被抑制。",
+      zh: "所有必检参数都必须满足 R-hat < 1.01 且 ESS ≥ 400。未通过这项质量检查的区间结果不会提供，也不能作为有效结果引用。",
     },
   },
   {
-    title: { en: "Private-to-public Paper Gate", zh: "从私有到公开的论文门禁" },
+    title: { en: "Private-to-public Paper Gate", zh: "论文公开前的发布检查" },
     desc: {
       en: "Generate a draft from a cosmology session, inspect its content-bound validation hash, edit it, and revalidate before publishing.",
-      zh: "从宇宙学会话生成草稿，检查绑定内容的验证哈希，编辑后重新验证，再尝试公开。",
+      zh: "从宇宙学研究对话生成草稿，检查与草稿内容绑定的验证哈希。编辑后须重新验证，才能尝试公开发布。",
     },
     outcome: {
       en: "A failed draft stays private and visibly watermarked; any edit revokes its previous public validation.",
-      zh: "验证失败的草稿会保持私有并带醒目水印；任何编辑都会撤销此前的公开验证。",
+      zh: "验证失败的草稿会保持私有，并带有醒目水印；任何编辑都会使此前通过的公开发布验证失效。",
     },
   },
 ];
@@ -215,7 +215,7 @@ export default function HelpPage() {
         <p style={{ color: "var(--color-text-secondary)", maxWidth: 820 }}>
           {tx(
             "Everything you need to run auditable observational-cosmology workflows on Standard Astro.",
-            "在 Standard Astro 上运行可审计观测宇宙学工作流所需的一切。",
+            "了解如何在 Standard Astro 上开展可审计的观测宇宙学分析。",
             lang,
           )}
         </p>
@@ -267,17 +267,17 @@ function QuickStartTab({ lang }: { lang: Lang }) {
     {
       icon: "2",
       en: "Use the AI Assistant to ask questions in natural language — it can query archives, run ADQL queries, and run registered cosmology likelihoods for you.",
-      zh: "使用 AI 助手用自然语言提问——它可以为您查询档案库、运行 ADQL 查询并运行已注册的宇宙学似然。",
+      zh: "用自然语言向 AI 助手提问，它可以为您检索数据档案、运行 ADQL 查询，并计算已注册的宇宙学似然。",
     },
     {
       icon: "3",
       en: "Try a Research Template: click one of the preset research projects and watch the AI walk you through a complete analysis.",
-      zh: "尝试研究模板：点击预设研究项目之一，观看 AI 引导您完成完整分析。",
+      zh: "试用研究模板：选择一个预设研究项目，跟随 AI 的引导完成分析。",
     },
     {
       icon: "4",
       en: "Export a chat as Markdown, HTML, Jupyter Notebook, LaTeX or BibTeX. Exportability does not imply publication readiness; validation status is preserved separately.",
-      zh: "将聊天导出为 Markdown、HTML、Jupyter Notebook、LaTeX 或 BibTeX。可导出不等于可发表，验证状态会单独保留。",
+      zh: "将对话导出为 Markdown、HTML、Jupyter Notebook、LaTeX 或 BibTeX。能导出不代表结果已达到论文发表要求，验证状态会单独保留。",
     },
   ];
 
@@ -353,7 +353,7 @@ function QuickStartTab({ lang }: { lang: Lang }) {
           title={tx("Papers", "论文草稿", lang)}
           desc={tx(
             "Turn a chat session into a paper draft: the session's analysis is validated first, then a LaTeX draft with citations is generated and managed on the Papers page.",
-            "把聊天会话变成论文草稿：先对会话中的分析做校验，然后生成带引用的 LaTeX 草稿，在论文页面管理。",
+            "将研究对话整理成论文草稿：先验证对话中的分析，再生成带引用的 LaTeX 草稿，并在论文页面管理。",
             lang,
           )}
         />
@@ -361,7 +361,7 @@ function QuickStartTab({ lang }: { lang: Lang }) {
           title={tx("AI Assistant", "AI 助手", lang)}
           desc={tx(
             "The assistant runs registered tools — archive search, ADQL, spectrum analysis, line-relation fitting, cosmology likelihoods and literature search — and returns results as tool cards. Python execution is off by default.",
-            "助手调用已登记的工具——档案检索、ADQL、光谱分析、谱线关系拟合、宇宙学似然和文献检索——并以工具卡片返回结果。Python 执行默认关闭。",
+            "助手通过已登记的工具检索数据档案和文献、运行 ADQL 查询、分析光谱、拟合谱线关系或计算宇宙学似然，结果会显示在工具卡片中。Python 执行默认关闭。",
             lang,
           )}
         />
@@ -369,7 +369,7 @@ function QuickStartTab({ lang }: { lang: Lang }) {
           title={tx("Exports", "导出", lang)}
           desc={tx(
             "Chats export as Jupyter notebook, Markdown, HTML, LaTeX or BibTeX; selected rows of a search table download as CSV or VOTable. Being exportable does not make a result publication-ready.",
-            "聊天可导出为 Jupyter notebook、Markdown、HTML、LaTeX 或 BibTeX；搜索表格中勾选的行可下载为 CSV 或 VOTable。可导出不等于可发表。",
+            "对话可导出为 Jupyter notebook、Markdown、HTML、LaTeX 或 BibTeX；搜索表格中勾选的行可下载为 CSV 或 VOTable。能导出不代表结果已达到论文发表要求。",
             lang,
           )}
         />
@@ -411,7 +411,7 @@ function TutorialsTab({ lang }: { lang: Lang }) {
       <p style={{ color: "var(--color-text-secondary)", margin: 0, maxWidth: 720 }}>
         {tx(
           "Each template guides you through a complete analysis using real data. Click a template in the AI Assistant to begin.",
-          "每个模板使用真实数据引导您完成完整分析。在 AI 助手中点击模板即可开始。",
+          "每个模板都会引导您使用真实数据完成分析。在 AI 助手中选择模板即可开始。",
           lang,
         )}
       </p>
@@ -476,7 +476,7 @@ function GlossaryTab({
         onChange={(e) => setFilter(e.target.value)}
         placeholder={tx(
           "Filter terms (e.g. redshift, parallax, FITS)...",
-          "筛选术语（如红移、视差、FITS）...",
+          "搜索术语（如红移、视差、FITS）…",
           lang,
         )}
         style={{
@@ -495,7 +495,7 @@ function GlossaryTab({
       <p style={{ margin: 0, color: "var(--color-text-tertiary)", fontSize: "0.82rem" }}>
         {tx(
           `Showing ${entries.length} of ${GLOSSARY.length} terms`,
-          `显示 ${entries.length} / ${GLOSSARY.length} 个术语`,
+          `当前显示 ${entries.length} 个，共 ${GLOSSARY.length} 个术语`,
           lang,
         )}
       </p>
@@ -659,8 +659,8 @@ const SHORTCUTS: Shortcut[] = [
     keys: "Enter",
     desc: { en: "Send message (Chat) / Execute command (Command palette)", zh: "发送消息（聊天）/ 执行命令（命令面板）" },
   },
-  { keys: "Shift + Enter", desc: { en: "New line in chat input", zh: "在聊天输入中换行" } },
-  { keys: "Tab", desc: { en: "Navigate between interactive elements", zh: "在交互元素之间导航" } },
+  { keys: "Shift + Enter", desc: { en: "New line in chat input", zh: "在聊天输入框中换行" } },
+  { keys: "Tab", desc: { en: "Navigate between interactive elements", zh: "在可操作的界面元素之间切换" } },
   { keys: "Arrow Up / Down", desc: { en: "Navigate command palette results", zh: "浏览命令面板结果" } },
 ];
 

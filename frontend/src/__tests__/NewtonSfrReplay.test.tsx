@@ -92,10 +92,10 @@ describe("frozen Newton–SFR replay", () => {
   it("provides Chinese labels for the replay and its scientific limits", () => {
     localStorage.setItem("astro_lang", "zh");
     render(taskView());
-    expect(screen.getByRole("table", { name: "分组留出测试集对比" })).toBeVisible();
-    expect(screen.getByText("未达到预先设定的主要改善标准。")).toBeVisible();
+    expect(screen.getByRole("table", { name: "按组留出的测试集对比" })).toBeVisible();
+    expect(screen.getByText("未达到预先设定的主要改进标准。")).toBeVisible();
     expect(screen.getAllByText("加入神经网络引力指标")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "下载重新计算的预测 · CSV" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "下载重算预测结果 · CSV" })).toBeVisible();
     expect(document.body.textContent).not.toContain("tasks.newton.");
   });
   it("routes successful direct tool results to the same bounded view with downloads", () => {
