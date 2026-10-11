@@ -52,19 +52,19 @@ describe("account settings language and key explanation", () => {
   it("translates every default section and accurately explains backend storage and local transport", async () => {
     renderAccount();
     await waitFor(() => expect(screen.queryByText("正在读取已保存的密钥…")).not.toBeInTheDocument());
-    for (const name of ["账户", "设置", "AI 提供方密钥", "隐私与删除", "坐标转换", "研究操作记录"]) {
+    for (const name of ["账户", "设置", "AI 服务密钥", "隐私与删除", "坐标转换", "研究操作记录"]) {
       expect(screen.getByRole("heading", { name })).toBeInTheDocument();
     }
     for (const name of ["设置与 API 密钥", "研究档案", "自定义工具"]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
     }
     const notice = screen.getByRole("note");
-    expect(notice).toHaveTextContent("按账户加密保存");
-    expect(notice).toHaveTextContent("浏览器只会收到遮罩值");
+    expect(notice).toHaveTextContent("加密后保存在你的账户下");
+    expect(notice).toHaveTextContent("浏览器只会收到隐藏了部分字符的密钥");
     expect(notice).toHaveTextContent("在账户设置中删除");
-    expect(notice).toHaveTextContent("本地 HTTP 不提供 TLS 传输加密");
+    expect(notice).toHaveTextContent("本地 HTTP 不提供 TLS 加密");
     expect(notice).not.toHaveTextContent("默认仅保存在你的浏览器");
-    expect(screen.getByRole("combobox", { name: "模型" })).toHaveTextContent("启用思考，使用高推理强度");
+    expect(screen.getByRole("combobox", { name: "模型" })).toHaveTextContent("开启思考模式，推理强度设为高");
     expect(screen.getByRole("link", { name: "隐私说明" })).toHaveAttribute("href", "/privacy");
     expect(screen.getByText("尚无操作记录。")).toBeInTheDocument();
 
@@ -114,7 +114,7 @@ describe("account settings language and key explanation", () => {
     const consent = screen.getByRole("checkbox");
     expect(consent).not.toBeChecked();
     fireEvent.click(consent);
-    expect(await screen.findByText("已启用可选的产品使用统计。不包含研究内容，事件将在 7 天后过期。")).toBeInTheDocument();
+    expect(await screen.findByText("已开启使用统计。统计不包含研究内容，记录将在 7 天后到期。")).toBeInTheDocument();
     expect(api.updatePrivacyPreferences).toHaveBeenNthCalledWith(1, true);
     fireEvent.click(screen.getByRole("button", { name: "English test switch" }));
     expect(screen.getByText("Optional product analytics enabled. Research content is excluded and events expire after 7 days.")).toBeInTheDocument();
@@ -122,7 +122,7 @@ describe("account settings language and key explanation", () => {
     expect(await screen.findByText("Product analytics disabled. Existing analytics events were deleted.")).toBeInTheDocument();
     expect(api.updatePrivacyPreferences).toHaveBeenNthCalledWith(2, false);
     fireEvent.click(screen.getByRole("button", { name: "Chinese test switch" }));
-    expect(screen.getByText("已关闭产品使用统计，并删除已有的统计事件。")).toBeInTheDocument();
+    expect(screen.getByText("已关闭使用统计，并删除已有的统计记录。")).toBeInTheDocument();
   });
 
   it("keeps deletion confirmation and reauthentication requirements while translating the warning", async () => {
@@ -160,7 +160,7 @@ describe("account settings language and key explanation", () => {
   it("translates account loading before mounting private settings", () => {
     auth.loading = true;
     renderAccount();
-    expect(screen.getByText("正在读取账户…")).toBeInTheDocument();
+    expect(screen.getByText("正在加载账户信息…")).toBeInTheDocument();
     expect(api.getApiKeys).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "English test switch" }));
     expect(screen.getByText("Loading account…")).toBeInTheDocument();

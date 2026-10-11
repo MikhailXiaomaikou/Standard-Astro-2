@@ -596,8 +596,8 @@ describe("Research workspace pages", () => {
 
     expect(await screen.findByRole("tab", { name: "概览" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "来源" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "主张" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "运行" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "待核验结论" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "运行记录" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "证据包" })).toBeInTheDocument();
     expect(screen.getByText("这是复现，不是新发现")).toBeInTheDocument();
   });

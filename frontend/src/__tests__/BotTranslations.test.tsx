@@ -21,7 +21,7 @@ describe("Research Bot translations", () => {
 
   it.each([
     ["en", "Research Bot"],
-    ["zh", "研究 Bot"],
+    ["zh", "研究机器人"],
     ["fr", "Bot de recherche"],
     ["es", "Bot de investigación"],
   ] as const)("provides the navigation label in %s", (language, expected) => {

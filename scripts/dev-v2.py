@@ -61,7 +61,7 @@ FIXED_ENV = {
     "PUBLIC_APP_URL": "http://127.0.0.1:5220",
     "VITE_API_URL": "http://127.0.0.1:8020",
     "ASTRO_SETTINGS_FILE": str(RUNTIME / "settings.env"),
-    "STANDARD_ASTRO_RELEASE": "2.1.0-local",
+    "STANDARD_ASTRO_RELEASE": "2.1.1-local",
     "COBAYA_PACKAGES_PATH": str(ROOT / "backend" / "data" / "cobaya_packages"),
     "PYTHONUNBUFFERED": "1",
     "NETRC": os.devnull,

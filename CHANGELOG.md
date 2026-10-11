@@ -6,6 +6,17 @@ This file summarizes product-facing and scientific-infrastructure changes.
 Low-level refactors, test-only edits, and temporary local diagnostics do not
 need entries unless they change user-visible behavior or research validity.
 
+## 2.1.1 — 2026-10-11
+
+- Rewrote over 500 Chinese interface strings for natural phrasing and consistent
+  terminology across research tasks, chat, account settings, help and privacy.
+- Restored two missing homepage evidence-chain translations; dynamic labels and
+  descriptions now resolve in all four supported languages.
+- Preserved scientific restrictions, frozen-model replay scope, privacy timing,
+  numerical thresholds and existing interpolation parameters.
+- Updated the application package, API health version, local release marker and
+  sidebar version badge to 2.1.1. No database migration is required.
+
 ## Unreleased
 
 ### Lightweight verification v0.2 hardening (2026-08-03 → 2026-08-07)
