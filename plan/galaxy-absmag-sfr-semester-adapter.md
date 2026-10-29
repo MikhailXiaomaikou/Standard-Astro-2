@@ -1,7 +1,9 @@
 # Galaxy absolute magnitude vs SFR — undergraduate semester adapter (2026-10-02)
 
 Roadmap entry in the CLAUDE.md format: user, observable pass condition, time
-box, affected guardrail. Status: implemented on `claude/serene-brown-l8qhg0`.
+box, affected guardrail. Implemented on `claude/serene-brown-l8qhg0`; the
+2026-10-29 delivery integrates the reviewed repairs with the 2.1.1 main branch
+while preserving the separate frozen Newton–SFR replay.
 
 ## User and need
 
@@ -11,7 +13,7 @@ box, affected guardrail. Status: implemented on `claude/serene-brown-l8qhg0`.
 - **Need**: run the project inside Standard Astro 2.0 so the plan, every
   analysis run, its inputs, its limits and the report stay together as a
   versioned research task, instead of loose notebooks.
-- **Scope note**: the handbook keeps the platform cosmology-only. This adapter
+- **Scope note**: the handbook keeps the chat tools cosmology-focused. This adapter
   adds no new scientific domain code paths beyond one bounded statistics tool
   over a user-uploaded catalog; galaxy evolution is treated here as a
   coursework application of the existing evidence and task rules, not as a new

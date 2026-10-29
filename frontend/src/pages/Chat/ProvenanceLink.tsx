@@ -75,7 +75,7 @@ export function ProvenanceLink({ result }: { result?: Record<string, unknown> })
         </span>
       )}
       {state.kind === "recorded" && (
-        <span style={{ marginLeft: 6, color: "#1b5e20" }}>
+        <span style={{ marginLeft: 6, color: "var(--ok)" }}>
           {t("chat.provenance.recorded").replace("{n}", String(state.nodeCount))}
           {" · "}
           <a
@@ -92,7 +92,7 @@ export function ProvenanceLink({ result }: { result?: Record<string, unknown> })
         </span>
       )}
       {state.kind === "error" && (
-        <span style={{ marginLeft: 6, color: "#b00020" }}>
+        <span style={{ marginLeft: 6, color: "var(--danger)" }}>
           {t("chat.provenance.error")}
         </span>
       )}

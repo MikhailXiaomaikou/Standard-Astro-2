@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BrowserRouter } from "react-router-dom";
 
 const api = vi.hoisted(() => ({
@@ -139,6 +139,17 @@ describe("ClaimAuditPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Verify stored pack" }));
     expect(await screen.findByText("Signature and contents verified")).toBeInTheDocument();
     expect(api.verifyEvidencePack).toHaveBeenCalledWith(withheldAudit.evidence_pack.pack_id);
+  });
+
+  it("reports a failed history refresh instead of dropping the rejection", async () => {
+    renderPage();
+    await screen.findAllByText(withheldAudit.claim_text);
+
+    api.listClaimAudits.mockRejectedValueOnce(new Error("The server answered with an unexpected format."));
+    const history = screen.getByRole("heading", { name: "Research history" }).closest("section") as HTMLElement;
+    fireEvent.click(within(history).getByRole("button", { name: "Refresh" }));
+
+    expect(await screen.findByText(/unexpected format/)).toBeInTheDocument();
   });
 
   it("warns when the parser did not cover the complete claim", async () => {

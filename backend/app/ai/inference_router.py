@@ -147,6 +147,10 @@ class InferenceError(RuntimeError):
     pass
 
 
+class LocalCliAuthenticationError(InferenceError):
+    """The selected local CLI reported a recognized sign-in failure."""
+
+
 def _thinking_mode_enabled(profile: ModelProfile | None) -> bool:
     """True when the profile sends DeepSeek's `thinking: {type: enabled}` payload.
 
@@ -1009,8 +1013,9 @@ class LocalBackend(OpenAICompatibleBackend):
         Mirror of the Codex bridge with the Claude CLI's isolation flags:
         the CLI is a pure completion endpoint — its own tools are disabled
         (`--tools ""`, platform tools go through the JSON bridge), no user or
-        project settings are loaded (`--setting-sources ""`), no session is
-        persisted, and it runs from an empty temporary Git sandbox. Anthropic
+        project customizations or MCP servers are loaded (`--safe-mode` and
+        `--setting-sources ""`), no session is persisted, and it runs from an
+        empty temporary Git sandbox. Anthropic
         API-key variables are stripped from the child environment so the CLI
         authenticates with its subscription login — that is the point of
         this backend.
@@ -1035,6 +1040,7 @@ class LocalBackend(OpenAICompatibleBackend):
                 cmd = [
                     cli_path,
                     "--print",
+                    "--safe-mode",
                     "--output-format",
                     "json",
                     "--tools",
@@ -1066,22 +1072,28 @@ class LocalBackend(OpenAICompatibleBackend):
                     ) from exc
                 except OSError as exc:
                     raise InferenceError(f"Claude CLI could not be started: {exc}")
-                if proc.returncode != 0:
-                    err = stderr.decode("utf-8", errors="replace").strip()
-                    raise InferenceError(f"Claude CLI exited with {proc.returncode}: {err[:500]}")
                 raw_text = stdout.decode("utf-8", errors="replace")
                 try:
                     envelope = json.loads(raw_text)
                 except json.JSONDecodeError:
+                    envelope = None
+                if (
+                    isinstance(envelope, dict)
+                    and envelope.get("type") == "result"
+                    and envelope.get("is_error") is True
+                    and envelope.get("result") == "Failed to authenticate: OAuth session expired and could not be refreshed"
+                ):
+                    raise LocalCliAuthenticationError("Claude CLI authentication requires sign-in.")
+                if proc.returncode != 0:
+                    err = stderr.decode("utf-8", errors="replace").strip()
+                    raise InferenceError(f"Claude CLI exited with {proc.returncode}: {err[:500]}")
+                if not isinstance(envelope, dict):
                     last_text = raw_text
+                elif envelope.get("is_error"):
+                    message = str(envelope.get("result") or "Claude CLI returned an error")
+                    raise InferenceError(message[:500])
                 else:
-                    if not isinstance(envelope, dict):
-                        last_text = raw_text
-                    elif envelope.get("is_error"):
-                        message = str(envelope.get("result") or "Claude CLI returned an error")
-                        raise InferenceError(message[:500])
-                    else:
-                        last_text = str(envelope.get("result") or "")
+                    last_text = str(envelope.get("result") or "")
                 if (
                     attempt == 0
                     and tools

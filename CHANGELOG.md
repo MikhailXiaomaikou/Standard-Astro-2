@@ -6,7 +6,32 @@ This file summarizes product-facing and scientific-infrastructure changes.
 Low-level refactors, test-only edits, and temporary local diagnostics do not
 need entries unless they change user-visible behavior or research validity.
 
+## 2.1.1 — 2026-10-11
+
+- Rewrote over 500 Chinese interface strings for natural phrasing and consistent
+  terminology across research tasks, chat, account settings, help and privacy.
+- Restored two missing homepage evidence-chain translations; dynamic labels and
+  descriptions now resolve in all four supported languages.
+- Preserved scientific restrictions, frozen-model replay scope, privacy timing,
+  numerical thresholds and existing interpolation parameters.
+- Updated the application package, API health version, local release marker and
+  sidebar version badge to 2.1.1. No database migration is required.
+
 ## Unreleased
+
+### Galaxy coursework workflow delivery (2026-10-29)
+
+- Integrated the uploaded-catalog workflow with the current Newton–SFR replay
+  and Observatory interface; both remain separate research-task choices.
+- Preserved exploratory statistics and declared catalog provenance in reports,
+  required valid extinction for derived magnitudes, and excluded user metadata
+  from numeric claim evidence without promoting exploratory results.
+- Accepted safe uploaded CSV names with spaces or uppercase extensions and
+  preserved current form edits during uploads. Replacing a catalog now blocks
+  both initial and revised plan saves until the new upload completes.
+- Rejected constant-magnitude primary samples, explicitly skipped constant
+  subsets, kept fit output JSON-finite, and treated negative SFR uncertainties
+  as missing while retaining and counting their otherwise valid rows.
 
 ### Galaxy absolute magnitude vs SFR task workflow (2026-10-02)
 
@@ -25,6 +50,13 @@ need entries unless they change user-visible behavior or research validity.
 - Task UI: workflow option, catalog upload picker, result view and bilingual
   copy. Guide: `docs/research/GALAXY_ABSMAG_SFR_SEMESTER_GUIDE.zh-CN.md`;
   roadmap entry: `plan/galaxy-absmag-sfr-semester-adapter.md`.
+- Fixed report exports to retain the catalog source note, descriptive
+  correlations, fitted slopes and intervals, and their sample/selection/method
+  context in explicitly exploratory sections without changing claim eligibility.
+- Deriving absolute magnitudes now requires Galactic extinction values:
+  missing columns fail closed and missing/sentinel cells are excluded and
+  counted instead of silently becoming zero. Explicit zero and catalog-supplied
+  absolute magnitudes remain supported.
 
 
 ### Lightweight verification v0.2 hardening (2026-08-03 → 2026-08-07)

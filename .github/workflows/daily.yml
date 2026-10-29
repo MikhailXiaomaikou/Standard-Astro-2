@@ -207,7 +207,9 @@ jobs:
     # outage (e.g. SIMBAD 503) can redden this job without any code
     # regression. Pure pytest, no LLM key needed.
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Live TAP waits plus the unchanged BLS bootstrap can exceed 20 minutes.
+    # Keep every test and assertion; allow a bounded window for the full suite.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -219,13 +221,25 @@ jobs:
         run: |
           cd backend
           pip install --require-hashes -r requirements.lock
+      - name: Initialize integration database
+        run: |
+          cd backend
+          # Direct session/storage integration tests need a real migrated DB.
+          # Use the runner's existing temporary directory instead of relying
+          # on an ignored application-runtime directory in a clean checkout.
+          export DATABASE_URL="sqlite+aiosqlite:///$RUNNER_TEMP/daily-integration.sqlite3"
+          export LOCAL_STORAGE_DIR="$RUNNER_TEMP/daily-integration-artifacts"
+          echo "DATABASE_URL=$DATABASE_URL" >> "$GITHUB_ENV"
+          echo "LOCAL_STORAGE_DIR=$LOCAL_STORAGE_DIR" >> "$GITHUB_ENV"
+          python -m alembic upgrade head
+          python -m alembic check
       - name: Run integration tests
         run: |
           cd backend
           # Disable coverage gate: integration is a small slice (~44 cases) so
           # its coverage (~19%) trivially fails pytest.ini's 45% threshold,
           # which is calibrated for the unit-test suite in backend-test.
-          python -m pytest tests/ -v --tb=short -m "integration and not slow" --no-cov
+          python -m pytest tests/ -v --tb=short -m "integration and not slow" --no-cov --durations=20 -o faulthandler_timeout=600
       - name: Audit citation-pool reachability
         # 2026-06-13 (P3b): audit_registry runs per-PR, but the citation-pool
         # reachability audit (the SPECIFICITY side that guards against

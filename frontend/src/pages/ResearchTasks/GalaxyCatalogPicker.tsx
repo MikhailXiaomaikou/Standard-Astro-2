@@ -19,19 +19,25 @@ export default function GalaxyCatalogPicker({ value, onChange, disabled }: {
   const [uploadError, setUploadError] = useState("");
   const [uploadedName, setUploadedName] = useState("");
   const alive = useRef(false);
+  const uploadPending = useRef(false);
+  const latestValue = useRef(value);
+  useEffect(() => { latestValue.current = value; }, [value]);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
   async function handleFile(event: ChangeEvent<HTMLInputElement>) {
     const input = event.target;
     const file = input.files?.[0];
-    if (!file) return;
-    setUploading(true); setUploadError("");
+    if (!file || uploadPending.current) return;
+    uploadPending.current = true;
+    setUploading(true); setUploadError(""); setUploadedName("");
+    onChange({ ...latestValue.current, user_file: "" });
     try {
       const uploaded = await uploadGeneralFile(file);
-      if (alive.current) { onChange({ ...value, user_file: uploaded.path }); setUploadedName(uploaded.filename); }
+      if (alive.current) { onChange({ ...latestValue.current, user_file: uploaded.path }); setUploadedName(uploaded.filename); }
     } catch {
       if (alive.current) setUploadError(t("tasks.galaxy.upload_failed"));
     } finally {
+      uploadPending.current = false;
       if (alive.current) setUploading(false);
       input.value = "";
     }
@@ -48,7 +54,7 @@ export default function GalaxyCatalogPicker({ value, onChange, disabled }: {
     {uploading && <p className="tasks-muted" role="status">{t("tasks.galaxy.uploading")}</p>}
     {uploadError && <p className="tasks-error" role="alert">{uploadError}</p>}
     {uploadedName && !uploading && <p className="tasks-muted" role="status">{t("tasks.galaxy.uploaded")}: {uploadedName}</p>}
-    <label><span>{t("tasks.galaxy.user_file")}</span><input value={value.user_file} required pattern="uploads/.+\.csv" disabled={disabled} placeholder={t("tasks.galaxy.user_file_placeholder")} onChange={(event) => onChange({ ...value, user_file: event.target.value.trim() })} /></label>
+    <label><span>{t("tasks.galaxy.user_file")}</span><input value={value.user_file} required pattern="uploads/.+\.[cC][sS][vV]" disabled={disabled || uploading} placeholder={t("tasks.galaxy.user_file_placeholder")} onChange={(event) => onChange({ ...value, user_file: event.target.value.trim() })} /></label>
     <div className="task-input-pair">
       <label><span>{t("tasks.galaxy.redshift_min")}</span><input type="number" min={0} max={0.3} step="0.001" required disabled={disabled} value={numberOrEmpty(value.redshift_min)} onChange={(event) => onChange({ ...value, redshift_min: event.target.valueAsNumber })} /></label>
       <label><span>{t("tasks.galaxy.redshift_max")}</span><input type="number" min={0.001} max={0.3} step="0.001" required disabled={disabled} value={numberOrEmpty(value.redshift_max)} onChange={(event) => onChange({ ...value, redshift_max: event.target.valueAsNumber })} /></label>

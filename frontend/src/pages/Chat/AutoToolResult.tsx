@@ -7,6 +7,8 @@ import CosmologyLikelihoodPanel from "../../components/chat/CosmologyLikelihoodP
 import ResearchProgramPanel from "../../components/chat/ResearchProgramPanel";
 import DefaultToolResultPanel from "../../components/chat/DefaultToolResultPanel";
 import ScalarVerificationReceiptCard from "../../components/chat/ScalarVerificationReceiptCard";
+import NewtonSfrReplayPanel from "../../components/chat/NewtonSfrReplayPanel";
+import { useI18n } from "../../i18n";
 
 /* Fullscreen image/plot modal */
 function FullscreenModal({ src, onClose }: { src: string; onClose: () => void }) {
@@ -170,19 +172,23 @@ function compactStderrWarnings(text: string): { text: string; folded: boolean; o
 }
 
 export function AutoToolResult({ toolName, result }: { toolName: string; result: Record<string, unknown> }) {
+  const { t } = useI18n();
+  if (toolName === "replay_newton_sfr" && (result.text_release === "withheld" || result.text_release === "pending")) {
+    return <p>{t("tasks.channel.withheld")}</p>;
+  }
   const resultStatus = String(result.__tool_status__ || result.analysis_status || "").toUpperCase();
   if (resultStatus === "UNAVAILABLE") {
     const message = typeof result.user_facing_message === "string" && result.user_facing_message.trim()
       ? result.user_facing_message
       : typeof result.error === "string" && result.error.trim()
         ? result.error
-        : "This source is temporarily unavailable while its provenance metadata is being upgraded.";
+        : "This source or tool is not available in this installation.";
     const alternatives = Array.isArray(result.available_alternatives)
       ? (result.available_alternatives as unknown[]).filter((item): item is string => typeof item === "string")
       : [];
     return (
       <div className="tool-unavailable-message">
-        <strong>Source under maintenance</strong>
+        <strong>Tool or source unavailable</strong>
         <div>{message}</div>
         {alternatives.length > 0 && (
           <div>Available alternatives: {alternatives.join(", ")}</div>
@@ -197,6 +203,11 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
 
   if (result.error) {
     return <div style={{ color: "var(--color-red)", fontSize: "0.8rem" }}>Error: {String(result.error)}</div>;
+  }
+
+  if (toolName === "replay_newton_sfr") {
+    return result.success === true && result.newton_sfr && typeof result.newton_sfr === "object" && !Array.isArray(result.newton_sfr)
+      ? <NewtonSfrReplayPanel result={result} showReport /> : <p>{t("tasks.newton.unverified")}</p>;
   }
 
   // Search results
@@ -264,7 +275,7 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
       : null;
     return (
       <div style={{ fontSize: "0.78rem", color: "var(--color-text-secondary)", lineHeight: 1.45 }}>
-        <div style={{ color: "#2e7d32", fontWeight: 600 }}>
+        <div style={{ color: "var(--ok)", fontWeight: 600 }}>
           ✓ {successMessage}: {rowCount} rows, {cols.length} columns
           {serviceName ? ` · ${serviceName}` : ""}
         </div>
@@ -273,8 +284,8 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
             style={{
               padding: "6px 10px",
               margin: "4px 0",
-              background: "rgba(255, 200, 0, 0.15)",
-              borderLeft: "3px solid #e8a800",
+              background: "color-mix(in srgb, var(--warn) 15%, transparent)",
+              borderLeft: "3px solid var(--warn)",
               fontSize: "0.75rem",
               lineHeight: 1.4,
               color: "var(--color-text-primary, #1a1a1a)",
@@ -413,8 +424,8 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
                 <div
                   style={{
                     display: "inline-block",
-                    background: "#b00020",
-                    color: "white",
+                    background: "var(--danger)",
+                    color: "var(--surface)",
                     fontWeight: 700,
                     fontSize: "0.7rem",
                     padding: "1px 6px",
@@ -702,7 +713,7 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
                 borderRadius: 3,
                 border: "1px solid var(--color-red)",
                 color: "var(--color-red)",
-                background: "rgba(255, 69, 58, 0.08)",
+                background: "color-mix(in srgb, var(--danger) 8%, transparent)",
                 textTransform: "uppercase",
                 letterSpacing: "0.04em",
               }}
@@ -768,7 +779,7 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
               padding: "0.7rem 0.9rem",
               border: "1px dashed var(--color-scrollbar)",
               borderRadius: 6,
-              background: "rgba(160, 101, 0, 0.06)",
+              background: "color-mix(in srgb, var(--warn) 6%, transparent)",
               fontSize: "0.82rem",
               color: "var(--color-text-secondary)",
               margin: "0.4rem 0",
@@ -844,7 +855,7 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
         </div>
         {warnings.length > 0 && (
           <details style={{ marginTop: 4, fontSize: "0.75rem" }}>
-            <summary style={{ color: "#a06500", cursor: "pointer" }}>⚠ {warnings.length} warning{warnings.length === 1 ? "" : "s"}</summary>
+            <summary style={{ color: "var(--warn)", cursor: "pointer" }}>⚠ {warnings.length} warning{warnings.length === 1 ? "" : "s"}</summary>
             <ul style={{ margin: "4px 0 0 0", paddingLeft: 18 }}>
               {warnings.map((w, i) => <li key={i}>{w}</li>)}
             </ul>
@@ -937,7 +948,7 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
           </>)}
         </div>
         <div style={{ fontSize: "0.7rem", color: "var(--color-text-tertiary)" }}>method: {method}</div>
-        {note && <div style={{ fontSize: "0.7rem", color: "#a06500", marginTop: 3 }}>⚠ {note}</div>}
+        {note && <div style={{ fontSize: "0.7rem", color: "var(--warn)", marginTop: 3 }}>⚠ {note}</div>}
       </div>
     );
   }

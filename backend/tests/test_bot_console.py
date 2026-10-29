@@ -77,8 +77,9 @@ async def test_all_console_endpoints_require_authentication(app_client) -> None:
         await app_client.get("/api/automation/research/status"),
         await app_client.get("/api/automation/research/report"),
         await app_client.post("/api/automation/research/trigger"),
+        await app_client.get("/api/automation/bot/providers"),
     ]
-    assert [response.status_code for response in responses] == [401, 401, 401, 401]
+    assert [response.status_code for response in responses] == [401, 401, 401, 401, 401]
 
 
 @pytest.mark.asyncio
@@ -111,7 +112,8 @@ async def test_local_origin_can_reach_console(
 ) -> None:
     _, token = test_user
 
-    async def fake_chat(_messages):
+    async def fake_chat(_messages, provider="codex"):
+        assert provider == "codex"
         return "local answer"
 
     monkeypatch.setattr(console, "chat_with_sol", fake_chat)
@@ -122,7 +124,7 @@ async def test_local_origin_can_reach_console(
     )
 
     assert response.status_code == 200
-    assert response.json() == {"reply": "local answer", "model": TEST_MODEL_ID}
+    assert response.json() == {"reply": "local answer", "model": TEST_MODEL_ID, "provider": "codex"}
 
 
 @pytest.mark.asyncio
@@ -202,6 +204,7 @@ async def test_sol_service_forces_model_and_disables_tools(
 ) -> None:
     captured: dict = {}
     monkeypatch.setenv("OPENAI_CLI_MODEL", "not-the-requested-model")
+    monkeypatch.setattr(console, "_probe_cli", lambda provider: None)
 
     async def fake_complete(self, messages, **kwargs):
         captured["messages"] = messages
@@ -240,6 +243,7 @@ async def test_sol_service_rejects_non_cli_profile_before_backend_call(
 ) -> None:
     monkeypatch.setenv("BOT_CONSOLE_MODEL_PROFILE", "local:default")
     monkeypatch.setenv("LOCAL_MODEL_ENABLED", "1")
+    monkeypatch.setattr(console, "_probe_cli", lambda provider: None)
 
     async def fail_if_called(*_args, **_kwargs):
         raise AssertionError("generic local backend must not be called")
@@ -258,7 +262,7 @@ async def test_sol_failure_response_is_redacted(
     _, token = test_user
     private_detail = "telegram-secret /Users/private/codex"
 
-    async def fail(_messages):
+    async def fail(_messages, provider="codex"):
         raise console.SolUnavailable(private_detail)
 
     monkeypatch.setattr(console, "chat_with_sol", fail)
@@ -324,6 +328,7 @@ async def test_status_returns_structured_safe_fields_only(
         "report_name": report_name,
         "notification_status": "sent",
         "can_trigger": False,
+        "trigger_unavailable_reason": None,
     }
     assert str(tmp_path) not in response.text
     assert "must-not-leak" not in response.text
@@ -694,3 +699,396 @@ async def test_trigger_is_unavailable_on_unsupported_platform(
     )
 
     assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["status", "report", "trigger"])
+@pytest.mark.parametrize("root_kind", ["unset", "missing", "file"])
+async def test_unconfigured_research_returns_a_safe_actionable_error(
+    endpoint, root_kind, app_client, test_user, monkeypatch, tmp_path,
+) -> None:
+    _, token = test_user
+    monkeypatch.delenv("COSMO_SECOND_ORDER_ROOT", raising=False)
+    if root_kind != "unset":
+        private_path = tmp_path / "private-research-root"
+        if root_kind == "file":
+            private_path.write_text("not a pipeline directory")
+        monkeypatch.setenv("COSMO_SECOND_ORDER_ROOT", str(private_path))
+
+    method = app_client.post if endpoint == "trigger" else app_client.get
+    response = await method(
+        f"/api/automation/research/{endpoint}", headers=_auth_headers(token),
+    )
+
+    assert response.status_code == 503
+    detail = response.json()["detail"]
+    assert detail["code"] == "research_not_configured"
+    assert detail["message"] == "The local research pipeline is not configured or its configured directory is unavailable."
+    assert str(tmp_path) not in response.text
+    assert "private-research-root" not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "runner_condition, expected_code",
+    [
+        ("missing_label", "research_not_configured"),
+        ("unsupported", "research_runner_unavailable"),
+        ("unloaded", "research_runner_unavailable"),
+        ("print_error", "research_runner_unavailable"),
+    ],
+)
+async def test_status_disables_unavailable_runner_but_preserves_report_access(
+    runner_condition, expected_code, app_client, test_user, monkeypatch, tmp_path,
+) -> None:
+    _, token = test_user
+    _prepare_research_root(tmp_path, state={"status": "pending"}, report_name="2026-07-11.md")
+    monkeypatch.setenv("COSMO_SECOND_ORDER_ROOT", str(tmp_path))
+    monkeypatch.setattr(console, "_run_bot_status_check", lambda: False)
+    if runner_condition == "missing_label":
+        monkeypatch.delenv("RESEARCH_LAUNCHD_LABEL")
+    if runner_condition == "unsupported":
+        monkeypatch.setattr(console, "_launchd_supported", lambda: False)
+    calls = []
+
+    def probe(arguments):
+        calls.append(arguments)
+        assert arguments[1] == "print"
+        if runner_condition == "print_error":
+            raise OSError("private launchctl error /Users/private/research")
+        return subprocess.CompletedProcess(arguments, 113)
+
+    monkeypatch.setattr(console, "_run_launchctl", probe)
+    response = await app_client.get(
+        "/api/automation/research/status", headers=_auth_headers(token),
+    )
+    report = await app_client.get(
+        "/api/automation/research/report", headers=_auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "pending"
+    assert response.json()["can_trigger"] is False
+    assert response.json()["trigger_unavailable_reason"] == expected_code
+    assert response.json()["report_available"] is True
+    assert report.status_code == 200
+    assert "Evidence." in report.json()["markdown"]
+    assert len(calls) == (0 if runner_condition in {"missing_label", "unsupported"} else 1)
+    assert str(tmp_path) not in response.text
+    assert TEST_RESEARCH_LABEL not in response.text
+    assert "private launchctl error" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_ready_research_runner_can_start_without_notification_bot(
+    app_client, test_user, monkeypatch, tmp_path,
+) -> None:
+    _, token = test_user
+    _prepare_research_root(tmp_path, state={"status": "pending"})
+    monkeypatch.setenv("COSMO_SECOND_ORDER_ROOT", str(tmp_path))
+    monkeypatch.setattr(console, "_run_bot_status_check", lambda: False)
+    calls = []
+
+    def probe(arguments):
+        calls.append(arguments)
+        return subprocess.CompletedProcess(arguments, 0)
+
+    monkeypatch.setattr(console, "_run_launchctl", probe)
+    response = await app_client.get(
+        "/api/automation/research/status", headers=_auth_headers(token),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["can_trigger"] is True
+    assert response.json()["trigger_unavailable_reason"] is None
+    assert response.json()["bot_online"] is False
+    assert calls == [["/bin/launchctl", "print", f"gui/{os.getuid()}/{TEST_RESEARCH_LABEL}"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("research_status", ["running", "completed"])
+async def test_non_triggerable_status_does_not_probe_research_runner(
+    research_status, app_client, test_user, monkeypatch, tmp_path,
+) -> None:
+    _, token = test_user
+    _prepare_research_root(
+        tmp_path, state={"status": research_status, "notification": {"status": "sent"}},
+    )
+    monkeypatch.setenv("COSMO_SECOND_ORDER_ROOT", str(tmp_path))
+    monkeypatch.setattr(console, "_run_bot_status_check", lambda: False)
+
+    def fail_if_called(_arguments):
+        raise AssertionError("completed or running research must not probe the runner")
+
+    monkeypatch.setattr(console, "_run_launchctl", fail_if_called)
+    response = await app_client.get(
+        "/api/automation/research/status", headers=_auth_headers(token),
+    )
+    assert response.status_code == 200
+    assert response.json()["can_trigger"] is False
+    assert response.json()["trigger_unavailable_reason"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "runner_condition, expected_code",
+    [
+        ("missing_label", "research_not_configured"),
+        ("unsupported", "research_runner_unavailable"),
+        ("unloaded", "research_runner_unavailable"),
+        ("print_error", "research_runner_unavailable"),
+        ("kickstart_error", "research_runner_unavailable"),
+        ("kickstart_failure", "research_runner_unavailable"),
+    ],
+)
+async def test_trigger_failure_exposes_only_a_safe_error_code(
+    runner_condition, expected_code, app_client, test_user, monkeypatch, tmp_path,
+) -> None:
+    _, token = test_user
+    _prepare_research_root(tmp_path, state={"status": "pending"})
+    monkeypatch.setenv("COSMO_SECOND_ORDER_ROOT", str(tmp_path))
+    if runner_condition == "missing_label":
+        monkeypatch.delenv("RESEARCH_LAUNCHD_LABEL")
+    if runner_condition == "unsupported":
+        monkeypatch.setattr(console, "_launchd_supported", lambda: False)
+    calls = []
+
+    def fake_launchctl(arguments):
+        calls.append(arguments)
+        command = arguments[1]
+        if runner_condition == f"{command}_error":
+            raise OSError("private launchctl error /Users/private/research")
+        code = 113 if (
+            (command == "print" and runner_condition == "unloaded")
+            or (command == "kickstart" and runner_condition == "kickstart_failure")
+        ) else 0
+        return subprocess.CompletedProcess(arguments, code)
+
+    monkeypatch.setattr(console, "_run_launchctl", fake_launchctl)
+    response = await app_client.post(
+        "/api/automation/research/trigger", headers=_auth_headers(token),
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == expected_code
+    assert len(calls) == (
+        0 if runner_condition in {"missing_label", "unsupported"}
+        else 2 if runner_condition.startswith("kickstart") else 1
+    )
+    assert str(tmp_path) not in response.text
+    assert TEST_RESEARCH_LABEL not in response.text
+    assert "private launchctl error" not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["status", "report", "trigger"])
+async def test_unexpected_research_failure_remains_redacted(
+    endpoint, app_client, test_user, monkeypatch,
+) -> None:
+    _, token = test_user
+
+    def fail():
+        raise console.ResearchUnavailable("private /Users/operator/research secret error")
+
+    async def async_fail():
+        fail()
+
+    service = {"status": "research_status", "report": "research_report", "trigger": "trigger_research"}[endpoint]
+    monkeypatch.setattr(console, service, fail if endpoint == "report" else async_fail)
+    method = app_client.post if endpoint == "trigger" else app_client.get
+    response = await method(
+        f"/api/automation/research/{endpoint}", headers=_auth_headers(token),
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"] == {
+        "code": "research_unavailable",
+        "message": "The local research system is temporarily unavailable.",
+    }
+    assert "/Users/" not in response.text
+    assert "secret error" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_provider_list_is_available_without_weekly_research_configuration(app_client, test_user, monkeypatch):
+    monkeypatch.delenv("COSMO_SECOND_ORDER_ROOT", raising=False)
+    monkeypatch.setenv("CLAUDE_CLI_ENABLED", "0")
+    monkeypatch.setenv("OPENAI_CLI_ENABLED", "0")
+    response = await app_client.get("/api/automation/bot/providers", headers=_auth_headers(test_user[1]))
+    assert response.status_code == 200
+    providers = response.json()["providers"]
+    assert [item["id"] for item in providers] == ["codex", "claude"]
+    assert all(item["available"] is False and item["unavailable_reason"] == "cli_disabled" for item in providers)
+
+
+@pytest.mark.asyncio
+async def test_arbitrary_bot_provider_is_rejected_before_execution(app_client, test_user, monkeypatch):
+    async def fail(*args, **kwargs):
+        raise AssertionError("unregistered provider must never run")
+    monkeypatch.setattr(console, "chat_with_sol", fail)
+    response = await app_client.post("/api/automation/bot/chat", headers=_auth_headers(test_user[1]), json={
+        "messages": [{"role": "user", "content": "hello"}], "provider": "arbitrary-shell-command",
+    })
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_selected_disabled_claude_does_not_fall_back_to_codex(app_client, test_user, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CLI_ENABLED", "0")
+    async def fail(*args, **kwargs):
+        raise AssertionError("disabled Claude must not call any backend")
+    monkeypatch.setattr(console.LocalBackend, "complete", fail)
+    response = await app_client.post("/api/automation/bot/chat", headers=_auth_headers(test_user[1]), json={
+        "messages": [{"role": "user", "content": "hello"}], "provider": "claude",
+    })
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "cli_disabled"
+    assert response.json()["detail"]["provider"] == "claude"
+
+
+@pytest.mark.parametrize("provider, output, error_output, returncode, reason", [
+    ("codex", "", "Logged in using ChatGPT\n", 0, None),
+    ("codex", "Logged in using ChatGPT\n", "", 0, None),
+    ("codex", "", "Not logged in\n", 1, "cli_not_authenticated"),
+    ("codex", "unknown status", "private /Users/operator/account", 0, "cli_probe_failed"),
+    ("claude", '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"private@example.invalid"}', "", 0, None),
+    ("claude", '{"loggedIn":true,"authMethod":"claude.ai"}', "", 0, None),
+    ("claude", '{"loggedIn":true,"authMethod":"api_key"}', "", 0, "cli_probe_failed"),
+    ("claude", '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock"}', "", 0, "cli_probe_failed"),
+    ("claude", '{"loggedIn":true}', "", 0, "cli_probe_failed"),
+    ("claude", '{"loggedIn":false}', "", 1, "cli_not_authenticated"),
+    ("claude", '{"loggedIn":"yes"}', "", 0, "cli_probe_failed"),
+    ("claude", '[]', "", 0, "cli_probe_failed"),
+    ("claude", 'invalid JSON', "", 0, "cli_probe_failed"),
+    ("claude", '{"loggedIn":true}', "", 1, "cli_probe_failed"),
+])
+def test_cli_readiness_uses_bounded_read_only_probe_and_safe_environment(
+    monkeypatch, provider, output, error_output, returncode, reason,
+):
+    monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "private-anthropic-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "private-openai-key")
+    monkeypatch.setenv("DATABASE_URL", "private-database")
+    monkeypatch.setattr(console.shutil, "which", lambda command, **kwargs: f"/fixture/{command}")
+    calls = []
+
+    def probe(arguments, **kwargs):
+        calls.append(arguments)
+        assert arguments == [f"/fixture/{provider}", "login" if provider == "codex" else "auth", "status"]
+        assert kwargs["stdin"] is subprocess.DEVNULL
+        assert kwargs["shell"] is False and kwargs["timeout"] == 5
+        assert kwargs["env"] == console._cli_child_env()
+        assert not {"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "DATABASE_URL"} & kwargs["env"].keys()
+        assert Path(kwargs["cwd"]).is_dir()
+        assert not list(Path(kwargs["cwd"]).iterdir())
+        return subprocess.CompletedProcess(arguments, returncode, stdout=output, stderr=error_output)
+
+    monkeypatch.setattr(console.subprocess, "run", probe)
+    assert console._probe_cli(provider) == reason
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_missing_cli_is_distinct_from_unverifiable_login(monkeypatch, provider):
+    monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
+    monkeypatch.setattr(console.shutil, "which", lambda *args, **kwargs: None)
+    def fail(*args, **kwargs):
+        raise AssertionError("missing executable must not spawn")
+    monkeypatch.setattr(console.subprocess, "run", fail)
+    assert console._probe_cli(provider) == "cli_not_installed"
+
+
+@pytest.mark.parametrize("error, reason", [
+    (subprocess.TimeoutExpired("fixture", 5), "cli_probe_failed"),
+    (PermissionError("private path"), "cli_probe_failed"),
+    (FileNotFoundError("private path"), "cli_not_installed"),
+])
+def test_cli_probe_errors_are_classified_without_private_output(monkeypatch, error, reason):
+    monkeypatch.setattr(console.shutil, "which", lambda *args, **kwargs: "/fixture/codex")
+    def fail(*args, **kwargs):
+        raise error
+    monkeypatch.setattr(console.subprocess, "run", fail)
+    assert console._probe_cli("codex") == reason
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider, profile_id, model", [
+    ("codex", "local:openai-cli", "codex-config-default"),
+    ("claude", "local:claude-cli", "claude-config-default"),
+])
+async def test_chat_uses_exact_selected_cli_and_reports_its_identity(
+    app_client, test_user, monkeypatch, provider, profile_id, model,
+):
+    monkeypatch.delenv("BOT_CONSOLE_MODEL_ID")
+    monkeypatch.delenv("OPENAI_CLI_MODEL", raising=False)
+    monkeypatch.delenv("CLAUDE_CLI_MODEL", raising=False)
+    probed = []
+    def ready(selected):
+        probed.append(selected)
+        return None
+    monkeypatch.setattr(console, "_probe_cli", ready)
+    captured = []
+    async def complete(self, messages, **kwargs):
+        captured.append(kwargs)
+        return {"content": "local fixture reply", "tool_calls": []}
+    monkeypatch.setattr(console.LocalBackend, "complete", complete)
+    response = await app_client.post("/api/automation/bot/chat", headers=_auth_headers(test_user[1]), json={
+        "messages": [{"role": "user", "content": "hello"}], "provider": provider,
+    })
+    assert response.json() == {"reply": "local fixture reply", "provider": provider, "model": model}
+    assert probed == [provider]
+    assert len(captured) == 1
+    assert captured[0]["model_profile"].id == profile_id
+    assert captured[0]["model_profile"].resolved_model_id == model
+    assert captured[0]["tools"] is None
+    assert captured[0]["system"] == console._BOT_SYSTEM_PROMPT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exception, code", [
+    (console.LocalCliAuthenticationError("private auth detail"), "cli_not_authenticated"),
+    (RuntimeError("private /Users/operator/token"), "cli_request_failed"),
+])
+async def test_selected_cli_request_errors_are_safe_without_fallback(app_client, test_user, monkeypatch, exception, code):
+    monkeypatch.setattr(console, "_probe_cli", lambda provider: None)
+    calls = []
+    async def complete(self, messages, **kwargs):
+        calls.append(kwargs["model_profile"].id)
+        raise exception
+    monkeypatch.setattr(console.LocalBackend, "complete", complete)
+    response = await app_client.post("/api/automation/bot/chat", headers=_auth_headers(test_user[1]), json={
+        "messages": [{"role": "user", "content": "hello"}], "provider": "claude",
+    })
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == code
+    assert response.json()["detail"]["provider"] == "claude"
+    assert "private" not in response.text and "/Users/" not in response.text
+    assert calls == ["local:claude-cli"]
+
+
+@pytest.mark.asyncio
+async def test_provider_metadata_does_not_expose_cli_account_fields(app_client, test_user, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
+    monkeypatch.setattr(console.shutil, "which", lambda command, **kwargs: f"/fixture/{command}")
+    def probe(arguments, **kwargs):
+        output = '{"loggedIn":true,"authMethod":"claude.ai","email":"private@example.invalid","token":"private-token"}' if arguments[1] == "auth" else "Logged in using ChatGPT"
+        return subprocess.CompletedProcess(arguments, 0, stdout=output, stderr="")
+    monkeypatch.setattr(console.subprocess, "run", probe)
+    response = await app_client.get("/api/automation/bot/providers", headers=_auth_headers(test_user[1]))
+    assert response.status_code == 200
+    assert all(item["available"] is True for item in response.json()["providers"])
+    assert "private" not in response.text
+    assert response.json()["providers"][1]["model"] == "claude-config-default"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("environment, origin, expected", [
+    ("production", "http://127.0.0.1:5173", 404),
+    ("dev", "https://hosted.example", 403),
+])
+async def test_provider_probe_retains_local_only_guard(app_client, test_user, monkeypatch, environment, origin, expected):
+    monkeypatch.setenv("ENV", environment)
+    def fail(provider):
+        raise AssertionError("probe must not run before local authorization")
+    monkeypatch.setattr(console, "_probe_cli", fail)
+    response = await app_client.get("/api/automation/bot/providers", headers=_auth_headers(test_user[1], origin=origin))
+    assert response.status_code == expected

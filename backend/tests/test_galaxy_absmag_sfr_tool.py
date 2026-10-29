@@ -19,6 +19,7 @@ nothing here is observational evidence. Locks:
 """
 from __future__ import annotations
 
+import json
 import uuid
 
 import numpy as np
@@ -135,6 +136,113 @@ def test_generic_profile_uses_catalog_absolute_magnitudes_without_redshift_cut(t
     assert "absmag_vs_log_ssfr" not in out["relations"]
     assert "no_k_correction_applied" not in out["publication_gate"]["reasons"]
     assert out["catalog"]["resolved_columns"] == {"absmag_r": "ABSMAG_R", "log_sfr": "LOG_SFR"}
+
+
+def test_constant_absolute_magnitude_fails_without_nonfinite_results(tmp_path, monkeypatch):
+    content = "absmag_r,log_sfr\n" + "\n".join(f"-20,{i / 100}" for i in range(60)) + "\n"
+    path = put_csv(tmp_path, monkeypatch, "uploads/u1/constant.csv", content)
+    out = analyze_galaxy_absmag_sfr({"user_file": path, "catalog_profile": "generic_absmag_csv", "n_bootstrap": 200})
+    json.dumps(out, allow_nan=False)
+    assert out["success"] is False and out["error_class"] == "constant_absolute_magnitude"
+    assert out["publication_ready"] is False and "relations" not in out
+
+
+def test_constant_magnitude_subset_is_explicitly_skipped(tmp_path, monkeypatch):
+    lines = ["absmag_r,log_sfr,log_mstar"]
+    lines += [f"-20,{i / 100},10" for i in range(40)]
+    lines += [f"{-22 + i / 100},{-2 + i / 100},12" for i in range(40)]
+    path = put_csv(tmp_path, monkeypatch, "uploads/u1/constant_subset.csv", "\n".join(lines) + "\n")
+    out = analyze_galaxy_absmag_sfr({"user_file": path, "catalog_profile": "generic_absmag_csv", "n_bootstrap": 200})
+    json.dumps(out, allow_nan=False)
+    assert out["success"] is True
+    subset = out["subsets"]["star_forming"]
+    assert subset["n"] == 40 and "constant" in subset["skipped"]
+    assert "linear_fit" not in subset
+    assert out["subsets"]["quiescent"]["linear_fit"]["ols_slope"] is not None
+
+
+def test_negative_sfr_uncertainties_are_missing_without_rejecting_rows(tmp_path, monkeypatch):
+    content = "absmag_r,log_sfr,log_sfr_err\n" + "\n".join(
+        f"{-22 + i / 10},{i / 100},{-0.5 if i < 40 else 0.2}" for i in range(60)
+    ) + "\n"
+    path = put_csv(tmp_path, monkeypatch, "uploads/u1/errors.csv", content)
+    out = analyze_galaxy_absmag_sfr({"user_file": path, "catalog_profile": "generic_absmag_csv", "n_bootstrap": 200})
+    assert out["success"] is True and out["catalog"]["n_analysed"] == 60
+    assert out["sample"]["log_sfr_err_median"] == pytest.approx(0.2)
+    assert out["catalog"]["invalid_sfr_uncertainty_rows"] == 40
+    assert any("uncertaint" in text and "40" in text for text in out["limitations"])
+    json.dumps(out, allow_nan=False)
+
+
+def test_derived_magnitudes_require_extinction_column(tmp_path, monkeypatch):
+    rows = [line.split(",") for line in synthetic_sdss_rows(60).splitlines()]
+    content = "\n".join(",".join(row[:3] + row[4:]) for row in rows) + "\n"
+    path = put_csv(tmp_path, monkeypatch, "uploads/u1/no_extinction.csv", content)
+    out = analyze_galaxy_absmag_sfr({"user_file": path, "n_bootstrap": 200})
+    assert out["success"] is False and out["error_class"] == "missing_columns"
+    assert "extinction_r" in out["error"]
+    assert out["publication_ready"] is False and out["__do_not_claim__"] is True
+    assert "relations" not in out and "sample" not in out
+
+
+@pytest.mark.parametrize("missing_extinction", ["", "-9999", "nan", "inf", "-inf", "not-a-number", "99"])
+def test_missing_extinction_rows_are_excluded_and_counted(tmp_path, monkeypatch, missing_extinction):
+    content = synthetic_sdss_rows(60)
+    valid_path = put_csv(tmp_path, monkeypatch, "uploads/u1/valid_extinction.csv", content)
+    expected = analyze_galaxy_absmag_sfr({"user_file": valid_path, "n_bootstrap": 200})
+    row = content.splitlines()[1].split(",")
+    row[0], row[3] = "900003", missing_extinction
+    path = put_csv(tmp_path, monkeypatch, "uploads/u1/missing_extinction.csv", content + ",".join(row) + "\n")
+    out = analyze_galaxy_absmag_sfr({"user_file": path, "n_bootstrap": 200})
+    assert out["success"] is True
+    assert out["catalog"]["n_rows_in_file"] == 63
+    assert out["catalog"]["n_after_cuts"] == out["catalog"]["n_analysed"] == 60
+    assert out["catalog"]["rejected_rows"]["missing_extinction"] == 1
+    assert out["relations"] == expected["relations"]
+    assert "missing extinction" in out["method"]["extinction_policy"]
+    assert any("missing extinction" in item for item in out["limitations"])
+
+
+def test_missing_extinction_can_make_sample_too_small(tmp_path, monkeypatch):
+    rows = synthetic_sdss_rows(30).splitlines()
+    row = rows[1].split(",")
+    row[3] = "-9999"
+    rows[1] = ",".join(row)
+    path = put_csv(tmp_path, monkeypatch, "uploads/u1/too_few_corrected.csv", "\n".join(rows) + "\n")
+    out = analyze_galaxy_absmag_sfr({"user_file": path, "n_bootstrap": 200})
+    assert out["success"] is False and out["error_class"] == "sample_too_small"
+    assert "missing_extinction" in out["error"]
+    assert "relations" not in out and "sample" not in out
+
+
+def test_explicit_zero_extinction_is_valid(tmp_path, monkeypatch):
+    from app.services.cosmology import build_cosmology_from_preset
+
+    zs = np.linspace(0.021, 0.049, 60)
+    content = "z,modelMag_r,sfr_tot_p50,extinction_r\n" + "\n".join(
+        f"{z:.6f},16.5,{index / 100:.2f},0" for index, z in enumerate(zs)
+    ) + "\n"
+    # A truncated row has no extinction value and must not be interpreted as zero.
+    path = put_csv(tmp_path, monkeypatch, "uploads/u1/zero_extinction.csv", content + "0.03,16.5,0.2\n")
+    out = analyze_galaxy_absmag_sfr({"user_file": path, "n_bootstrap": 200})
+    expected = 16.5 - build_cosmology_from_preset("planck18").distmod(zs).value
+    assert out["success"] is True and out["sample"]["n"] == 60
+    assert out["catalog"]["rejected_rows"]["missing_extinction"] == 1
+    assert out["sample"]["absmag_r"]["min"] == pytest.approx(float(expected.min()), abs=1e-3)
+    assert out["sample"]["absmag_r"]["max"] == pytest.approx(float(expected.max()), abs=1e-3)
+
+
+@pytest.mark.parametrize("profile", ["sdss_mpajhu_csv", "generic_absmag_csv"])
+def test_catalog_absolute_magnitudes_do_not_require_extinction(tmp_path, monkeypatch, profile):
+    content = "z,absmag_r,log_sfr\n" + "\n".join(
+        f"0.03,{-23 + index / 20:.3f},{index / 100:.2f}" for index in range(60)
+    ) + "\n"
+    path = put_csv(tmp_path, monkeypatch, "uploads/u1/catalog_absmag.csv", content)
+    out = analyze_galaxy_absmag_sfr({"user_file": path, "catalog_profile": profile, "n_bootstrap": 200})
+    assert out["success"] is True and out["sample"]["n"] == 60
+    assert out["method"]["cosmology_preset"] is None
+    assert "taken verbatim" in out["method"]["absolute_magnitude"]
+    assert out["catalog"]["rejected_rows"]["missing_extinction"] == 0
 
 
 @pytest.mark.parametrize("inputs, error_class", [

@@ -503,7 +503,18 @@ export default function ClaimAuditPage() {
           <section className="claim-history">
             <div className="claim-history-heading">
               <h2>Research history</h2>
-              <button className="btn-secondary" disabled={busy} onClick={() => { void loadList(); }}>Refresh</button>
+              <button
+                className="btn-secondary"
+                disabled={busy}
+                onClick={() => {
+                  setError(null);
+                  loadList().catch((refreshError: unknown) => {
+                    setError(errorMessage(refreshError, "Could not load Claim Audit history."));
+                  });
+                }}
+              >
+                Refresh
+              </button>
             </div>
             {audits.length === 0 ? (
               <p className="claim-muted">No Claim Audits yet.</p>

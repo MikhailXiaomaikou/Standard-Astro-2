@@ -29,16 +29,19 @@ def galaxy_command(path: str, **overrides) -> TaskCreate:
                       workflow="galaxy_absmag_sfr", inputs=inputs, idempotency_key="galaxy-test-key-0001")
 
 
-async def upload_catalog(factory, owner, monkeypatch, *, rows: int = 150) -> str:
+async def upload_catalog(factory, owner, monkeypatch, *, rows: int = 150, filename: str = "galaxies.csv") -> str:
     from app.models import database
     from app.services import code_executor
 
     monkeypatch.setattr(code_executor, "register_user_session", lambda *_a: None)
     monkeypatch.setattr(database, "async_session", factory)
-    path = f"uploads/{str(owner.id)[:8]}/galaxies.csv"
-    storage.upload_fits(path, synthetic_sdss_rows(rows, seed=21).encode("utf-8"))
+    path = f"uploads/{str(owner.id)[:8]}/{filename}"
+    content = synthetic_sdss_rows(rows, seed=21).splitlines()
+    content[0] += ",unused H0 73.81234"
+    content[1:] = [row + ",text" for row in content[1:]]
+    storage.upload_fits(path, ("\n".join(content) + "\n").encode("utf-8"))
     async with factory() as db:
-        db.add(DataFile(user_id=owner.id, source="upload", object_id="galaxies.csv", fits_path=path, metadata_={}))
+        db.add(DataFile(user_id=owner.id, source="upload", object_id=filename, fits_path=path, metadata_={}))
         await db.commit()
     return path
 
@@ -55,6 +58,12 @@ def test_plan_is_fixed_and_server_owned():
 
 @pytest.mark.parametrize("inputs", [
     {"user_file": "data/astro.db"},
+    {"user_file": "uploads/a/../secret.csv"},
+    {"user_file": "uploads/a/./secret.csv"},
+    {"user_file": "/uploads/a/secret.csv"},
+    {"user_file": "uploads/a/secret\\\\file.csv"},
+    {"user_file": "uploads/a/secret\nfile.csv"},
+    {"user_file": "uploads/a/galaxies.csv.exe"},
     {"user_file": "uploads/a/b.csv", "redshift_min": 0.05, "redshift_max": 0.05},
     {"user_file": "uploads/a/b.csv", "n_bootstrap": 123},
     {"user_file": "uploads/a/b.csv", "max_rows": 99999},
@@ -66,10 +75,20 @@ def test_strict_inputs_reject_free_form_or_out_of_range_choices(inputs):
         TaskCreate(title="t", goal="g", workflow="galaxy_absmag_sfr", inputs=inputs, idempotency_key="galaxy-test-key-0002")
 
 
+@pytest.mark.parametrize("filename", ["galaxy sample.csv", "GALAXIES.CSV"])
+def test_uploaded_csv_names_are_accepted_in_create_and_plan(filename):
+    path = f"uploads/abcd1234/{filename}"
+    command = galaxy_command(path)
+    assert command.inputs.user_file == path
+    plan = PlanCreate(expected_version=1, inputs=command.inputs.model_dump())
+    assert plan.inputs.user_file == path
+
+
 @pytest.mark.asyncio
-async def test_end_to_end_run_releases_an_exploratory_read_only_record(task_store, monkeypatch):
+@pytest.mark.parametrize("filename", ["galaxies.csv", "galaxy sample.CSV"])
+async def test_end_to_end_run_releases_an_exploratory_read_only_record(task_store, monkeypatch, filename):
     factory, owner, _ = task_store
-    path = await upload_catalog(factory, owner, monkeypatch)
+    path = await upload_catalog(factory, owner, monkeypatch, filename=filename)
     async with factory() as db:
         task = await tasks.create_task(db, owner.id, galaxy_command(path))
         assert task.budget_limits["max_attempts"] >= 4
@@ -97,10 +116,31 @@ async def test_end_to_end_run_releases_an_exploratory_read_only_record(task_stor
         assert any(node["type"] == "dataset" and node["key"].startswith("user_galaxy_catalog:") for node in graph["evidence_graph"]["nodes"])
         assert results["verify_facts"]["publication_ready"] is True  # scope statement only, no numbers
         report = results["export_report"]
+        from app.services.claim_validator import validate_claims
+
+        assert validate_claims("The distance is 73.81234 Mpc.", [
+            {"tool": "analyze_galaxy_absmag_sfr", "result": relation},
+            {"tool": "export_research_report", "result": report},
+        ]).ok is False
         assert report["publication_ready"] is False
         assert report["markdown"].startswith("# M_r vs SFR semester study")
         assert "user_declared_catalog_provenance_unverified" in report["markdown"]
         assert "analyze_galaxy_absmag_sfr" in report["markdown"]
+        assert report["tool_results_source"] == "server_turn_record"
+        assert report["datasets"][0]["declared_source_note"] == "synthetic fixture for tests"
+        for field in ("markdown", "paper_draft_markdown"):
+            document = report[field]
+            assert "### Exploratory catalog statistics (not publication-ready)" in document
+            assert "synthetic fixture for tests" in document
+            assert "redshift_min=0.02" in document and "redshift_max=0.05" in document
+            assert "n_analysed=150" in document
+            assert "random_seed=20261002" in document and "n_bootstrap=200" in document
+            for key in ("pearson_r", "spearman_rho", "kendall_tau"):
+                value = relation["relations"]["absmag_vs_log_sfr"]["correlation"][key]
+                assert f"{key}={value}" in document
+            slope = relation["relations"]["absmag_vs_log_sfr"]["linear_fit"]["ols_slope"]
+            assert f"ols_slope={slope}" in document and "ols_slope_ci_16_84=" in document
+        assert report["markdown"].split("## Draft Scientific Claim\n")[1].strip() == "none eligible"
         assert "## Failed Attempts" in report["markdown"]
         failures = report["markdown"].split("## Failed Attempts")[1].split("\n## ")[0]
         assert "analyze_galaxy_absmag_sfr" not in failures

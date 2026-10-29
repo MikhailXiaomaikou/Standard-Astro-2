@@ -1,0 +1,36 @@
+{
+  "x_mean": [
+    -20.051892845726634
+  ],
+  "x_scale": [
+    0.6553736043925367
+  ],
+  "poly_mean": [
+    3.007873297577322e-15,
+    1.0000000000000002
+  ],
+  "poly_scale": [
+    1.0000000000000002,
+    1.3373921752536013
+  ],
+  "poly_keep": [
+    true,
+    true
+  ],
+  "y_mean": -0.06467468159844633,
+  "y_scale": 0.38669031670794524,
+  "coefficients": [
+    2.136136119405232e-18,
+    -0.6716280077635173,
+    -0.05842578759164681
+  ],
+  "alpha": 100.0,
+  "n_train": 1416,
+  "sum_squared_objective": true,
+  "unpenalized_intercept": true,
+  "feature_group": "B",
+  "features": [
+    "Mr"
+  ],
+  "validation_mae_dex": 0.20656962517154367
+}

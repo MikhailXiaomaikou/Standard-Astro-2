@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ResearchTask } from "../api/researchTasks";
 import ResearchTasksPage from "../pages/ResearchTasks/ResearchTasksPage";
 import TaskResultView from "../pages/ResearchTasks/TaskResultView";
+import { newtonSfrTranslations } from "../i18n/newtonSfr";
 
 const mock = vi.hoisted(() => ({ user: { id: "owner-1" } as { id: string } | null, enabled: true, translate: (key: string) => key,
   list: vi.fn(), get: vi.fn(), events: vi.fn(), result: vi.fn(), create: vi.fn(), command: vi.fn(), plan: vi.fn(), upload: vi.fn() }));
@@ -59,6 +60,58 @@ describe("persistent research workbench", () => {
     const first = mock.create.mock.calls[0][0], second = mock.create.mock.calls[1][0];
     expect(first.idempotency_key).toBe(second.idempotency_key);
     expect(second).toMatchObject({ workflow: "desi_dr2_bao_lcdm", inputs: { dataset: "desi_dr2_bao", model: "lcdm", n_samples: 4000 } });
+  });
+  it("creates a fixed Newton–SFR replay without carrying parameters from another workflow", async () => {
+    render(app("/tasks"));
+    fireEvent.change(await screen.findByLabelText("tasks.name"), { target: { value: "Frozen gravity comparison" } });
+    fireEvent.change(screen.getByLabelText("tasks.goal"), { target: { value: "Reproduce the saved SDSS experiment" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "tasks.seed" }), { target: { value: "123" } });
+    fireEvent.change(screen.getByLabelText("tasks.workflow"), { target: { value: "newton_sfr_replay" } });
+    expect(screen.getByText("tasks.newton.inputs_body")).toBeVisible();
+    expect(screen.getByText("tasks.newton.scope")).toBeVisible();
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("tasks.baseline")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("combobox")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+    await waitFor(() => expect(mock.create).toHaveBeenCalledWith(expect.objectContaining({ workflow: "newton_sfr_replay", inputs: { study: "sdss_newton_sfr_20261004" } })));
+    expect(mock.create.mock.calls[0][0]).not.toHaveProperty("workspace_id");
+  });
+  it("restores editable inputs after switching away from a frozen replay", async () => {
+    render(app("/tasks"));
+    const workflow = await screen.findByLabelText("tasks.workflow");
+    fireEvent.change(workflow, { target: { value: "newton_sfr_replay" } });
+    fireEvent.change(workflow, { target: { value: "h0_anchor_comparison" } });
+    expect(screen.getByLabelText("tasks.baseline")).toHaveValue("planck18");
+    expect(screen.queryByText("tasks.newton.inputs_body")).not.toBeInTheDocument();
+  });
+  it("keeps the frozen replay runnable without offering meaningless plan edits", async () => {
+    mock.get.mockResolvedValue(task({ workflow: "newton_sfr_replay", plans: [{ ...task().plans[0], inputs: { study: "sdss_newton_sfr_20261004" } }] }));
+    render(app());
+    expect(await screen.findByText("tasks.newton.fixed_plan")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "tasks.revise" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "tasks.start" }));
+    await waitFor(() => expect(mock.command).toHaveBeenCalledWith("task-a", "start", 2));
+  });
+  it("distinguishes successful numerical replay checks from an unperformed formal reproduction review", async () => {
+    mock.translate = (key) => newtonSfrTranslations[key]?.en ?? key;
+    const saved = task({ workflow: "newton_sfr_replay", status: "completed", text_release: "released", scientific_summary: {
+      status: "exploratory", source_kind: "tool_result", source_id: "replay-job", scientific_verdict: null, review_status: null,
+      machine_support_eligible: false, reproduction_ready: false, publication_ready: false, reasons: [],
+    } });
+    mock.get.mockResolvedValue(saved);
+    mock.result.mockResolvedValue({ task_id: "task-a", plan_version: 1, job_id: "replay-job", read_only: true,
+      new_turn_claim_trust: false, text_release: "released", publication_ready: false, scientific_status: "exploratory", result: {
+        newton_sfr: { primary_success: false, counts: {}, model_rows: [], verification: { all_frozen_hashes_match: true,
+          predictions_match_frozen: true, metrics_match_frozen: true, bootstrap_matches_frozen: true, no_graph_split_leakage: true } },
+      } });
+    render(app());
+    expect(await screen.findByText(/Formal reproduction review: not performed/)).toBeVisible();
+    expect(screen.getByText("This workflow checks the numerical replay of the frozen experiment. See the verification results below.")).toBeVisible();
+    expect(screen.getByText(/tasks.channel.publication: tasks.channel.no/)).toBeVisible();
+    expect(screen.queryByText(/tasks.channel.reproduction:/)).not.toBeInTheDocument();
+    expect(await screen.findAllByText("Verified")).toHaveLength(3);
+    expect(saved.scientific_summary?.reproduction_ready).toBe(false);
+    expect(saved.scientific_summary?.publication_ready).toBe(false);
   });
   it("allows clearing and re-entering the largest supported seed without submitting an empty value", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -313,6 +366,75 @@ describe("galaxy absolute magnitude vs SFR workflow", () => {
     expect(create).toBeDisabled();
     fireEvent.click(create);
     expect(mock.create).not.toHaveBeenCalled();
+  });
+  it("preserves current parameters when an upload finishes after edits", async () => {
+    let completeUpload!: (value: { filename: string; path: string }) => void;
+    mock.upload.mockReturnValue(new Promise((resolve) => { completeUpload = resolve; }));
+    const create = await openGalaxyComposer();
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.upload"), { target: { files: [new File(["absmag_r,log_sfr\n-20,0.1"], "catalog.csv")] } });
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.catalog_profile"), { target: { value: "generic_absmag_csv" } });
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.redshift_max"), { target: { value: "0.08" } });
+    fireEvent.change(screen.getByLabelText("tasks.seed"), { target: { value: "20261029" } });
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.source_note"), { target: { value: "Updated while uploading" } });
+    completeUpload({ filename: "catalog.csv", path: "uploads/owner-1/catalog.csv" });
+    await waitFor(() => expect(screen.getByLabelText("tasks.galaxy.user_file")).toHaveValue("uploads/owner-1/catalog.csv"));
+    expect(screen.getByLabelText("tasks.galaxy.catalog_profile")).toHaveValue("generic_absmag_csv");
+    expect(screen.getByLabelText("tasks.galaxy.redshift_max")).toHaveValue(0.08);
+    expect(screen.getByLabelText("tasks.seed")).toHaveValue(20261029);
+    expect(screen.getByLabelText("tasks.galaxy.source_note")).toHaveValue("Updated while uploading");
+    fireEvent.click(create);
+    await waitFor(() => expect(mock.create).toHaveBeenCalledTimes(1));
+    expect(mock.create.mock.calls[0][0].inputs).toMatchObject({ catalog_profile: "generic_absmag_csv", redshift_max: 0.08,
+      random_seed: 20261029, source_note: "Updated while uploading", user_file: "uploads/owner-1/catalog.csv" });
+  });
+  it("accepts uploaded CSV names containing spaces and uppercase extensions", async () => {
+    mock.upload.mockResolvedValue({ filename: "galaxy sample.CSV", path: "uploads/owner-1/abc_galaxy sample.CSV" });
+    const create = await openGalaxyComposer();
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.upload"), { target: { files: [new File(["absmag_r,log_sfr\n-20,0.1"], "galaxy sample.CSV")] } });
+    await waitFor(() => expect(screen.getByLabelText("tasks.galaxy.user_file")).toHaveValue("uploads/owner-1/abc_galaxy sample.CSV"));
+    expect(screen.getByLabelText("tasks.galaxy.user_file")).toBeValid();
+    expect(create).toBeEnabled();
+    fireEvent.click(create);
+    await waitFor(() => expect(mock.create).toHaveBeenCalledTimes(1));
+    expect(mock.create.mock.calls[0][0].inputs.user_file).toBe("uploads/owner-1/abc_galaxy sample.CSV");
+  });
+  it.each(["create", "revise"])("waits for a replacement catalog upload before %s saves", async (mode) => {
+    let completeUpload!: (value: { filename: string; path: string }) => void;
+    mock.upload.mockReturnValue(new Promise((resolve) => { completeUpload = resolve; }));
+    const previous = { user_file: "uploads/owner-1/previous.csv", catalog_profile: "sdss_mpajhu_csv" as const,
+      redshift_min: 0.02, redshift_max: 0.05, ssfr_split_log10: -11, n_bootstrap: 1000 as const,
+      random_seed: 20260503, max_rows: 20000 as const, source_note: "Previous catalog" };
+    if (mode === "create") {
+      await openGalaxyComposer();
+      fireEvent.change(screen.getByLabelText("tasks.galaxy.user_file"), { target: { value: previous.user_file } });
+    } else {
+      const saved = task({ workflow: "galaxy_absmag_sfr", plans: [{ ...task().plans[0], inputs: previous }] });
+      mock.get.mockResolvedValue(saved); mock.plan.mockResolvedValue(saved);
+      render(app());
+      fireEvent.click(await screen.findByRole("button", { name: "tasks.revise" }));
+    }
+    const save = screen.getByRole("button", { name: mode === "create" ? "tasks.create" : "tasks.save_plan" });
+    expect(save).toBeEnabled();
+    const path = screen.getByLabelText("tasks.galaxy.user_file");
+    const upload = screen.getByLabelText("tasks.galaxy.upload");
+    fireEvent.change(upload, { target: { files: [new File(["absmag_r,log_sfr\n-20,0.1"], "replacement.csv")] } });
+    expect(path).toHaveValue("");
+    expect(path).toBeDisabled();
+    expect(upload).toBeDisabled();
+    expect(save).toBeDisabled();
+    fireEvent.click(save);
+    expect(mock.create).not.toHaveBeenCalled();
+    expect(mock.plan).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("tasks.galaxy.source_note"), { target: { value: "Replacement catalog" } });
+    completeUpload({ filename: "replacement.csv", path: "uploads/owner-1/replacement.csv" });
+    await waitFor(() => expect(path).toHaveValue("uploads/owner-1/replacement.csv"));
+    expect(path).toBeEnabled();
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    const request = mode === "create" ? mock.create : mock.plan;
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    const inputs = mode === "create" ? request.mock.calls[0][0].inputs : request.mock.calls[0][2];
+    expect(inputs).toMatchObject({ user_file: "uploads/owner-1/replacement.csv", source_note: "Replacement catalog" });
   });
   it("renders the exploratory relation, its subsets and its limits", () => {
     const relation = {

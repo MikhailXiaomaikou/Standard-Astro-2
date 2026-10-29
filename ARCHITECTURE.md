@@ -205,13 +205,13 @@ keys, and no debug endpoints unless explicitly enabled.
 
 ## 2. Frontend Architecture
 
-Entrypoint: [`src/App.tsx`](./frontend/src/App.tsx). Routes are declared here; the two-row **journal-masthead** holds the primary nav plus a chip-style 4-language switcher (EN / 中文 / FR / ES), theme toggle, and user menu. The M3 trim (2026-05-18) removed the Data Browser / Pipeline / ADQL pages and their nav tabs. `/settings`, `/alerts`, and `/anomalies` now redirect to surviving parents; `/research` is active again as the Research Workspace surface.
+Entrypoint: [`src/App.tsx`](./frontend/src/App.tsx). Routes are declared here and render inside [`AppShell`](./frontend/src/components/shell/AppShell.tsx) (Observatory edition, 2026-10): a collapsible side rail grouped into Workbench / Library / Workspace, a top bar with breadcrumb, Ctrl/Cmd-K search, 4-language menu (EN / 中文 / FR / ES), night/daylight theme toggle, help drawer and account menu, plus a live `/health` status pill. Rail entries come from `routes.ts` (shared with the command palette and onboarding tour) and honour runtime-config feature flags. Each route renders inside `RouteErrorBoundary`, which resets on navigation. The M3 trim (2026-05-18) removed the Data Browser / Pipeline / ADQL pages and their nav tabs. `/settings`, `/alerts`, and `/anomalies` now redirect to surviving parents; `/research` is active again as the Research Workspace surface.
 
 ### Pages and route families
 
 | Page | Purpose |
 |---|---|
-| `Landing` | Journal-style hero + stat strip + TOC grid + editorial rail |
+| `Landing` | Star-chart hero with an ask bar (pre-fills, never sends, an assistant draft), live instrument card from `/health` + `/api/config`, start cards, evidence-chain and result-tier explorers |
 | `Chat` | AI assistant with persistent sidebar (claude.ai style); thinking timeline, action cards, honest-abstention bubble — the primary surface |
 | `ClaimAudit` | Dark-launched claim/evidence audit workflow |
 | `Foundry` | Dark-launched candidate-workflow review and activation surface |
@@ -231,7 +231,8 @@ Entrypoint: [`src/App.tsx`](./frontend/src/App.tsx). Routes are declared here; t
 - [`src/components/viz/*`](./frontend/src/components/viz) — PlotBuilder (Plotly publication-grade; Fit checkbox now shows ✓ / "(not supported)" per chart type) and AladinViewer. (SpectrumViewer / LightCurveViewer / ImageCutoutViewer / MCMCDiagnostics were removed 2026-06-11 — dead code orphaned from every route by the M3 page trim.)
 - [`src/components/chat/*`](./frontend/src/components/chat) — MarkdownText, chat sidebar, figure-expand modal, DataSourcesPanel, AckButton, CosmologyMCMCPanel, CosmologyLikelihoodPanel, `ScalarVerificationReceiptCard`, and the general `EvidenceReceiptCard`.
 - [`src/i18n/index.tsx`](./frontend/src/i18n/index.tsx) — 4-language flat dictionary; ~200+ keys.
-- [`src/styles/journal.css`](./frontend/src/styles/journal.css) — 2 k-line Journal-Edition stylesheet overriding chat / pipeline / browse / ADQL / sessions / account to the newspaper palette; loaded **after** `App.css` so same-specificity rules win the cascade.
+- [`src/index.css`](./frontend/src/index.css) — Observatory design tokens for both themes; legacy `--color-*` and journal aliases map onto them. [`src/styles/`](./frontend/src/styles) (`primitives`, `shell`, `chat`, `pages`) restyles the live selectors and loads **after** `App.css` so same-specificity rules win the cascade. Status hues (`--ok`, `--warn`, `--danger`, `--info`) carry the FAILED / EMPTY / UNAVAILABLE / SYNTHETIC semantics in both themes.
+- [`src/api/client.ts`](./frontend/src/api/client.ts) validators (`expectArray`, `expectItems`, `UnexpectedResponseError`) reject 200 responses that lack the fields a page reads during render, so a version-skewed backend produces an error state instead of a crashed route.
 
 ### Chat UI specifics
 
@@ -374,7 +375,7 @@ Reviewer cycle on 5 reproduction papers surfaced ~20 real issues. PART H fixes c
 
 - **First Send click fix** (`ChatPage.tsx:4107`). Send button onClick now passes `input` explicitly (`handleSend(input)`) instead of relying on closure. Eliminates the stale-closure race that caused the first click to silently drop.
 
-- **User message text color** (`styles/journal.css:1102`). `.chat-message.user .chat-message-content` was inheriting `color: #fff` from App.css (paired with burgundy bg in the old theme); Journal overrides the bg to paper-cream but not the color → white-on-cream unreadable. Explicit `color: var(--ink)` fix.
+- **User message text color** (`styles/chat.css`). `.chat-message.user .chat-message-content` inherits `color: #fff` from App.css; the Observatory layer sets both the bubble surface and `color: var(--text)` so the bubble stays readable in both themes.
 
 ### Render cold-start recovery (post-G fix)
 

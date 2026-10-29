@@ -183,7 +183,7 @@ def verify(output: Path, source_cache: Path, *, api_port=8126, redis_port=6425, 
                     raise RuntimeError(f"{method} {path}: {response.status_code}; {response.text[:250]}")
                 return response.json()
             identity = request("GET", "/openapi.json")
-            assert identity["info"]["title"] == "Standard Astro 2.0"
+            assert identity["info"]["title"] == "Standard Astro 2.1"
             login = request("POST", "/api/auth/register", expected=201,
                             json={"username": "union3_qa_" + uuid.uuid4().hex[:10], "password": secrets.token_urlsafe(24)})
             client.headers["Authorization"] = "Bearer " + login["access_token"]

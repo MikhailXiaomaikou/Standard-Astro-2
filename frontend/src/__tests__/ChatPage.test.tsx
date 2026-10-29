@@ -312,7 +312,7 @@ describe("ChatPage", () => {
     fireEvent.change(input, { target: { value: "检查本轮证据" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "发送消息" })).toBeEnabled());
     fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
-    expect(await screen.findByText(/本轮未产生有工具证据支持的科学结论/)).toHaveTextContent("不能从本轮失败的对话推断任何科学结果。");
+    expect(await screen.findByText(/本轮没有得出工具证据支持的科学结论/)).toHaveTextContent("不能从本轮失败的对话推断任何科学结果。");
     expect(screen.queryByText(/All configured AI backends failed/)).not.toBeInTheDocument();
   });
 
@@ -1313,8 +1313,8 @@ describe("ChatPage", () => {
     fireEvent.change(textarea, { target: { value: "query SDSS" } });
     fireEvent.click(sendBtn);
 
-    await screen.findByText("Maintenance");
-    expect(screen.getByText("Source under maintenance")).toBeInTheDocument();
+    await screen.findByText("Unavailable");
+    expect(screen.getByText("Tool or source unavailable")).toBeInTheDocument();
     expect(screen.getByText(/Available alternatives: vizier, gaia, simbad, ned, 2mass, alma/)).toBeInTheDocument();
     expect(screen.queryByText("❌ Failed")).not.toBeInTheDocument();
     expect(screen.queryByText(/Error: Connector/)).not.toBeInTheDocument();
@@ -1540,7 +1540,7 @@ describe("ChatPage saved evidence flows", () => {
     expect(await screen.findByText(reply.content)).toBeInTheDocument();
     expect(screen.getByText(/chat.validation.badge_blocked/)).toBeInTheDocument();
     expect(screen.getByText(/chat.validation.truncated/)).toBeInTheDocument();
-    expect(screen.getByText("Recorded tool output")).toBeInTheDocument();
+    expect(await screen.findByText("Recorded tool output")).toBeInTheDocument();
     await waitFor(() => {
       const stored = JSON.parse(localStorage.getItem(historyKey) || "[]");
       expect(stored.at(-1)).toMatchObject(reply);

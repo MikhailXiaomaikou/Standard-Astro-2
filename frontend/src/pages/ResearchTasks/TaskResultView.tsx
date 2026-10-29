@@ -1,5 +1,6 @@
 import type { TaskResult } from "../../api/researchTasks";
 import MarkdownText from "../../components/chat/MarkdownText";
+import NewtonSfrReplayPanel from "../../components/chat/NewtonSfrReplayPanel";
 import { useI18n } from "../../i18n";
 
 function record(value: unknown): Record<string, unknown> {
@@ -81,6 +82,7 @@ export default function TaskResultView({ result }: { result: TaskResult }) {
   return <div className="task-result task-section">
     <div className="task-title-row"><h3>{t("tasks.result")} · {t("tasks.plan")} {result.plan_version}</h3><button type="button" className="btn-secondary" onClick={() => downloadTaskFile(JSON.stringify(result, null, 2), `standard-astro-2-${result.task_id}-v${result.plan_version}.json`, "application/json")}>{t("tasks.download")}</button></div>
     <p className="task-scope">{t("tasks.result_scope")}</p>
+    {Object.keys(record(result.result.newton_sfr)).length > 0 && <NewtonSfrReplayPanel result={result.result} />}
     {matrix && <MatrixDiagnostics matrix={matrix} />}
     {galaxy && <GalaxyRelationView relation={galaxy} />}
     {Object.keys(comparison).length > 0 && <>

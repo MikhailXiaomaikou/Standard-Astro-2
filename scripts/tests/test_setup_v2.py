@@ -1,9 +1,11 @@
 """Offline safety checks for the independent installer; no package installation."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -20,7 +22,9 @@ class SetupIsolationTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
         self.patch = patch.multiple(setup, ROOT=self.root, VENV=self.root / "backend/venv",
-                                    PYTHON=self.root / "backend/venv/bin/python", CACHE=self.root / ".local/setup")
+                                    PYTHON=self.root / "backend/venv/bin/python", CACHE=self.root / ".local/setup",
+                                    NEWTON_VENV=self.root / "backend/newton-venv",
+                                    NEWTON_PYTHON=self.root / "backend/newton-venv/bin/python")
         self.patch.start()
         self.addCleanup(self.patch.stop)
 
@@ -106,6 +110,118 @@ class SetupIsolationTests(unittest.TestCase):
             self.assertEqual(setup.main(), 0)
         run.assert_not_called()
         self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_default_install_prepares_scientific_runtime(self):
+        runtime = self.root / ".local/runtime"
+        launcher = SimpleNamespace(
+            RUNTIME=runtime, local_settings=lambda: {},
+            initialize_paths=lambda: runtime.mkdir(parents=True),
+            read_state=lambda: {"services": {}}, owned_process=lambda *_: False,
+        )
+        with patch.object(setup, "check_node", return_value="npm"), \
+                patch.object(setup, "check_venv", return_value=True), \
+                patch.object(setup.shutil, "which", return_value="uv"), \
+                patch.object(setup, "load_launcher", return_value=launcher), \
+                patch.object(setup, "run"), \
+                patch.object(setup, "prepare_newton_environment") as prepare, \
+                patch.object(setup.sys, "argv", ["setup-v2.py"]):
+            self.assertEqual(setup.main(), 0)
+        prepare.assert_called_once_with("uv", None)
+
+    def test_existing_complete_newton_environment_is_reused(self):
+        with patch.object(setup, "check_newton_venv", return_value=True), \
+                patch.object(setup, "newton_dependencies_ready", return_value=True), \
+                patch.object(setup, "run") as run:
+            setup.prepare_newton_environment("uv", None)
+        run.assert_not_called()
+
+    def test_missing_newton_packages_are_installed_only_in_science_environment(self):
+        with patch.object(setup, "check_newton_venv", return_value=True), \
+                patch.object(setup, "newton_dependencies_ready", side_effect=[False, True]), \
+                patch.object(setup, "run") as run:
+            setup.prepare_newton_environment("uv", None)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertTrue(any(str(setup.NEWTON_PYTHON) in command for command in commands))
+        self.assertFalse(any(str(setup.PYTHON) in command for command in commands))
+        self.assertTrue(any(str(self.root / "backend/requirements-newton-sfr.txt") in command for command in commands))
+        self.assertTrue(any(command[command.index("--torch-backend") + 1] == "cpu"
+                            for command in commands if "--torch-backend" in command))
+
+    def test_fresh_science_environment_is_created_with_python_312(self):
+        with patch.object(setup, "check_newton_venv", side_effect=[False, True]), \
+                patch.object(setup, "newton_dependencies_ready", return_value=True), \
+                patch.object(setup, "run") as run:
+            setup.prepare_newton_environment("uv", None)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands[0], ["uv", "--no-config", "venv", "--no-project",
+                                      "--python", "3.12", str(setup.NEWTON_VENV)])
+        self.assertFalse(any(str(setup.PYTHON) in command for command in commands))
+
+    def test_linux_pip_fallback_uses_cpu_source_and_isolated_configuration(self):
+        (self.root / "backend").mkdir()
+        (self.root / "backend/requirements-newton-sfr.txt").write_text("torch==2.14.1\n")
+        with patch.object(setup, "check_newton_venv", return_value=True), \
+                patch.object(setup, "newton_dependencies_ready", side_effect=[False, True]), \
+                patch.object(setup.sys, "platform", "linux"), \
+                patch.object(setup, "run") as run:
+            setup.prepare_newton_environment(None, None)
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertTrue(any("Configuration(isolated=True)" in " ".join(command) for command in commands))
+        cpu_install = next(command for command in commands if "--index-url" in command)
+        self.assertEqual(cpu_install[cpu_install.index("--index-url") + 1],
+                         "https://download.pytorch.org/whl/cpu")
+        self.assertIn("torch==2.14.1", cpu_install)
+        self.assertTrue(all(command[0] == str(setup.NEWTON_PYTHON) for command in commands))
+
+    def test_science_environment_rejects_shared_system_packages(self):
+        setup.NEWTON_PYTHON.parent.mkdir(parents=True)
+        setup.NEWTON_PYTHON.touch()
+        (setup.NEWTON_VENV / "pyvenv.cfg").write_text("include-system-site-packages = true\n")
+        info = {"version": [3, 12], "prefix": str(setup.NEWTON_VENV), "base_prefix": "/base"}
+        with patch.object(setup, "python_info", return_value=info):
+            with self.assertRaisesRegex(setup.SetupError, "共享系统包"):
+                setup.check_newton_venv()
+
+    def test_science_environment_rejects_another_projects_prefix(self):
+        setup.NEWTON_PYTHON.parent.mkdir(parents=True)
+        setup.NEWTON_PYTHON.touch()
+        info = {"version": [3, 12], "prefix": "/another-project/venv", "base_prefix": "/base"}
+        with patch.object(setup, "python_info", return_value=info):
+            with self.assertRaisesRegex(setup.SetupError, "不会覆盖"):
+                setup.check_newton_venv()
+
+    def test_science_dependency_probe_rejects_wrong_versions_and_import_failure(self):
+        (self.root / "backend").mkdir()
+        versions = {"numpy": "2.5.3", "pandas": "3.0.6", "torch": "2.14.1",
+                    "astropy": "8.0.1", "pyarrow": "25.0.1"}
+        (self.root / "backend/requirements-newton-sfr.txt").write_text(
+            "\n".join(f"{name}=={version}" for name, version in versions.items()))
+        with patch.object(setup, "run", return_value=json.dumps(versions)):
+            self.assertTrue(setup.newton_dependencies_ready())
+        with patch.object(setup, "run", return_value=json.dumps({**versions, "torch": "0.0.0"})):
+            self.assertFalse(setup.newton_dependencies_ready())
+        with patch.object(setup, "run", side_effect=subprocess.CalledProcessError(1, ["python"])):
+            self.assertFalse(setup.newton_dependencies_ready())
+
+    def test_check_mode_fails_for_an_existing_incomplete_science_environment(self):
+        with patch.object(setup, "check_node", return_value="npm"), \
+                patch.object(setup, "check_venv", return_value=True), \
+                patch.object(setup, "check_newton_venv", return_value=True), \
+                patch.object(setup, "newton_dependencies_ready", return_value=False), \
+                patch.object(setup.shutil, "which", return_value="uv"), \
+                patch.object(setup, "load_launcher", return_value=SimpleNamespace(local_settings=lambda: {})), \
+                patch.object(setup, "run") as run, \
+                patch.object(setup.sys, "argv", ["setup-v2.py", "--check"]):
+            self.assertEqual(setup.main(), 1)
+        run.assert_not_called()
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_installation_does_not_succeed_with_missing_scientific_imports(self):
+        with patch.object(setup, "check_newton_venv", return_value=True), \
+                patch.object(setup, "newton_dependencies_ready", return_value=False), \
+                patch.object(setup, "run"):
+            with self.assertRaises(setup.SetupError):
+                setup.prepare_newton_environment("uv", None)
 
 
 if __name__ == "__main__":

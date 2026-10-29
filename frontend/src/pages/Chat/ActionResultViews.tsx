@@ -139,15 +139,15 @@ function CitationModal({ objectName, onClose }: { objectName: string; onClose: (
           <button className="btn-secondary btn-small" onClick={onClose}>Close</button>
         </div>
         {loading && <p>Loading references from NASA ADS...</p>}
-        {error && <p style={{ color: "#f87171" }}>{error}</p>}
+        {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
         {!loading && refs.length === 0 && !error && <p>No references found.</p>}
         {refs.map((ref) => (
-          <div key={ref.bibcode} style={{ marginBottom: 12, padding: 8, background: "rgba(255,255,255,0.05)", borderRadius: 6 }}>
+          <div key={ref.bibcode} style={{ marginBottom: 12, padding: 8, background: "color-mix(in srgb, var(--text) 4%, transparent)", borderRadius: 6 }}>
             <div style={{ fontWeight: 600, fontSize: "0.85rem" }}>{ref.title}</div>
-            <div style={{ fontSize: "0.75rem", color: "rgba(255,255,255,0.6)", marginTop: 2 }}>
+            <div style={{ fontSize: "0.75rem", color: "var(--text-2)", marginTop: 2 }}>
               {ref.authors.slice(0, 3).join(", ")}{ref.authors.length > 3 ? " et al." : ""} ({ref.year})
             </div>
-            <div style={{ fontSize: "0.72rem", color: "rgba(255,255,255,0.4)", marginTop: 2 }}>
+            <div style={{ fontSize: "0.72rem", color: "var(--text-3)", marginTop: 2 }}>
               {ref.bibcode}
               {ref.doi && <span> | doi:{ref.doi}</span>}
             </div>
@@ -598,26 +598,26 @@ export function ActionResult({ result }: { result: Record<string, unknown> }) {
     const warnings = (d?.warnings as string[]) || [];
     return (
       <div className="chat-action-result">
-        <div style={{ padding: "0.5rem", background: "rgba(79,195,247,0.08)", borderRadius: 6, marginBottom: "0.5rem" }}>
-          <strong style={{ color: "#4fc3f7" }}>{String(d?.name || "")}</strong>
-          {d?.description ? <span style={{ color: "#aaa", marginLeft: 8 }}>{String(d.description)}</span> : null}
+        <div style={{ padding: "0.5rem", background: "color-mix(in srgb, var(--info) 8%, transparent)", borderRadius: 6, marginBottom: "0.5rem" }}>
+          <strong style={{ color: "var(--info)" }}>{String(d?.name || "")}</strong>
+          {d?.description ? <span style={{ color: "var(--text-3)", marginLeft: 8 }}>{String(d.description)}</span> : null}
         </div>
-        <div style={{ fontSize: "0.85rem", color: "#e0e0e0" }}>
+        <div style={{ fontSize: "0.85rem", color: "var(--text)" }}>
           {dag?.nodes?.map((n, i) => (
             <span key={n.id}>
-              {i > 0 && <span style={{ color: "#666", margin: "0 0.3rem" }}> → </span>}
-              <span style={{ background: "#2a3a4a", padding: "2px 6px", borderRadius: 4 }}>{n.type}</span>
+              {i > 0 && <span style={{ color: "var(--text-3)", margin: "0 0.3rem" }}> → </span>}
+              <span style={{ background: "var(--surface-3)", padding: "2px 6px", borderRadius: 4 }}>{n.type}</span>
             </span>
           ))}
         </div>
         {warnings.length > 0 && (
-          <div style={{ color: "#ffa726", fontSize: "0.75rem", marginTop: "0.3rem" }}>
+          <div style={{ color: "var(--warn)", fontSize: "0.75rem", marginTop: "0.3rem" }}>
             {warnings.join("; ")}
           </div>
         )}
         {typeof d?.template_id === "string" && (
-          <div style={{ fontSize: "0.75rem", color: "#777", marginTop: "0.3rem" }}>
-            Saved as template. <a href="/pipeline" style={{ color: "#4fc3f7" }}>Open in Pipeline Editor</a>
+          <div style={{ fontSize: "0.75rem", color: "var(--text-3)", marginTop: "0.3rem" }}>
+            Saved as template. <a href="/pipeline" style={{ color: "var(--info)" }}>Open in Pipeline Editor</a>
           </div>
         )}
       </div>
@@ -629,18 +629,18 @@ export function ActionResult({ result }: { result: Record<string, unknown> }) {
     const mods = (d?.modifications as Array<Record<string, unknown>>) || [];
     return (
       <div className="chat-action-result">
-        <div style={{ fontSize: "0.85rem", color: "#e0e0e0" }}>
+        <div style={{ fontSize: "0.85rem", color: "var(--text)" }}>
           <strong>Pipeline modifications:</strong>
           <ul style={{ margin: "0.3rem 0", paddingLeft: "1.2rem" }}>
             {mods.map((m, i) => (
               <li key={i} style={{ marginBottom: "0.2rem" }}>
-                <span style={{ color: "#4fc3f7" }}>{String(m.action)}</span>
+                <span style={{ color: "var(--info)" }}>{String(m.action)}</span>
                 {m.node_id ? <> on <code>{String(m.node_id)}</code></> : null}
                 {m.node ? <> — <code>{String((m.node as Record<string, unknown>).type)}</code></> : null}
               </li>
             ))}
           </ul>
-          {d?.explanation ? <p style={{ color: "#aaa", fontSize: "0.8rem" }}>{String(d.explanation)}</p> : null}
+          {d?.explanation ? <p style={{ color: "var(--text-3)", fontSize: "0.8rem" }}>{String(d.explanation)}</p> : null}
         </div>
       </div>
     );
@@ -650,9 +650,9 @@ export function ActionResult({ result }: { result: Record<string, unknown> }) {
     const d = result.data as Record<string, unknown>;
     return (
       <div className="chat-action-result">
-        <div style={{ padding: "0.5rem", background: "rgba(255,167,38,0.08)", borderRadius: 6, fontSize: "0.85rem" }}>
-          <strong style={{ color: "#ffa726" }}>AI Review Comment</strong>
-          <p style={{ color: "#e0e0e0", margin: "0.3rem 0 0" }}>{String(d?.comment || "")}</p>
+        <div style={{ padding: "0.5rem", background: "color-mix(in srgb, var(--warn) 8%, transparent)", borderRadius: 6, fontSize: "0.85rem" }}>
+          <strong style={{ color: "var(--warn)" }}>AI Review Comment</strong>
+          <p style={{ color: "var(--text)", margin: "0.3rem 0 0" }}>{String(d?.comment || "")}</p>
         </div>
       </div>
     );

@@ -499,6 +499,8 @@ class TestInferenceRouting:
         # settings, no persisted session, empty temporary Git sandbox.
         cmd = captured["cmd"]
         assert "--print" in cmd
+        assert "--safe-mode" in cmd
+        assert "--bare" not in cmd
         assert cmd[cmd.index("--output-format") + 1] == "json"
         assert cmd[cmd.index("--tools") + 1] == ""
         assert cmd[cmd.index("--setting-sources") + 1] == ""
@@ -512,6 +514,88 @@ class TestInferenceRouting:
         assert "S3_SECRET_ACCESS_KEY" not in child_env
         assert "JSON bridge" in captured["stdin"]
         assert "search_objects" in captured["stdin"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("exit_code", [0, 1])
+    async def test_claude_cli_expired_oauth_is_typed_without_stderr(self, monkeypatch, exit_code):
+        from app.ai.inference_router import LocalBackend, LocalCliAuthenticationError
+        from app.ai.model_profiles import resolve_model_profile
+
+        class FakeProc:
+            returncode = exit_code
+
+            async def communicate(self, stdin):
+                return (
+                    b'{"type":"result","subtype":"success","is_error":true,"result":"Failed to authenticate: OAuth session expired and could not be refreshed"}',
+                    b"",
+                )
+
+        async def fake_spawn(*cmd, **kwargs):
+            return FakeProc()
+
+        monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
+        monkeypatch.setattr("app.ai.inference_router.asyncio.create_subprocess_exec", fake_spawn)
+        with pytest.raises(LocalCliAuthenticationError, match="^Claude CLI authentication requires sign-in\\.$"):
+            await LocalBackend().complete(
+                [{"role": "user", "content": "hello"}],
+                model_profile=resolve_model_profile("local", "local:claude-cli"),
+            )
+
+    @pytest.mark.asyncio
+    async def test_claude_cli_success_with_authentication_words_remains_a_completion(self, monkeypatch):
+        from app.ai.inference_router import LocalBackend
+        from app.ai.model_profiles import resolve_model_profile
+
+        class FakeProc:
+            returncode = 0
+
+            async def communicate(self, stdin):
+                return (
+                    b'{"type":"result","is_error":false,"result":"Failed to authenticate: OAuth session expired and could not be refreshed"}',
+                    b"",
+                )
+
+        async def fake_spawn(*cmd, **kwargs):
+            return FakeProc()
+
+        monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
+        monkeypatch.setattr("app.ai.inference_router.asyncio.create_subprocess_exec", fake_spawn)
+        result = await LocalBackend().complete(
+            [{"role": "user", "content": "hello"}],
+            model_profile=resolve_model_profile("local", "local:claude-cli"),
+        )
+        assert result["content"] == "Failed to authenticate: OAuth session expired and could not be refreshed"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("envelope", [
+        {"type": "result", "is_error": True, "result": "OAuth provider failed for another reason"},
+        {"type": "other", "is_error": True, "result": "Failed to authenticate: OAuth session expired and could not be refreshed"},
+        {"type": "result", "is_error": "true", "result": "Failed to authenticate: OAuth session expired and could not be refreshed"},
+    ])
+    async def test_claude_cli_unknown_errors_are_not_authentication_failures(self, monkeypatch, envelope):
+        import json
+
+        from app.ai.inference_router import InferenceError, LocalBackend, LocalCliAuthenticationError
+        from app.ai.model_profiles import resolve_model_profile
+
+        class FakeProc:
+            returncode = 1
+
+            async def communicate(self, stdin):
+                return json.dumps(envelope).encode(), b""
+
+        async def fake_spawn(*cmd, **kwargs):
+            return FakeProc()
+
+        monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
+        monkeypatch.setattr("app.ai.inference_router.asyncio.create_subprocess_exec", fake_spawn)
+        with pytest.raises(InferenceError) as raised:
+            await LocalBackend().complete(
+                [{"role": "user", "content": "hello"}],
+                model_profile=resolve_model_profile("local", "local:claude-cli"),
+            )
+        assert not isinstance(raised.value, LocalCliAuthenticationError)
+        assert envelope["result"] not in str(raised.value)
 
     @pytest.mark.asyncio
     async def test_local_backend_rejects_claude_cli_error_envelope(self, monkeypatch):

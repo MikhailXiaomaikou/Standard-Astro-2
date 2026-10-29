@@ -56,6 +56,15 @@ class LauncherIsolationTests(unittest.TestCase):
                 with self.assertRaises(launcher.IsolationError):
                     launcher.build_environment(False)
 
+    def test_bot_control_uses_only_the_independent_frontend_origins(self):
+        with patch.dict(os.environ, {"LOCAL_CONTROL_ORIGINS": "http://127.0.0.1:5173,https://public.example"}):
+            env = launcher.build_environment(False)
+        self.assertEqual(
+            env.get("LOCAL_CONTROL_ORIGINS"),
+            "http://127.0.0.1:5220,http://localhost:5220",
+        )
+        self.assertEqual(env["LOCAL_CONTROL_ORIGINS"], env["CORS_ORIGINS"])
+
     def test_local_redis_is_preferred_and_shared_binary_is_rejected(self):
         binary = launcher.ROOT / ".local/bin/redis-server"
         binary.parent.mkdir(parents=True)
@@ -103,6 +112,40 @@ class LauncherIsolationTests(unittest.TestCase):
         path.write_text("DATABASE_URL=sqlite+aiosqlite:////old/astro.db\n")
         with self.assertRaises(launcher.IsolationError):
             launcher.build_environment(False)
+
+    def test_cli_commands_are_resolved_without_inheriting_command_overrides(self):
+        with (
+            patch.dict(os.environ, {"OPENAI_CLI_COMMAND": "/old/project/codex", "CLAUDE_CLI_COMMAND": "/old/project/claude"}),
+            patch.object(launcher.shutil, "which", side_effect=lambda name, **kwargs: f"/installed/bin/{name}"),
+        ):
+            env = launcher.build_environment(False)
+        self.assertEqual(env.get("OPENAI_CLI_COMMAND"), "/installed/bin/codex")
+        self.assertEqual(env.get("CLAUDE_CLI_COMMAND"), "/installed/bin/claude")
+        self.assertNotIn("OPENAI_CLI_ENABLED", env)
+        self.assertNotIn("CLAUDE_CLI_ENABLED", env)
+
+    def test_bundled_codex_is_found_when_finder_path_has_no_codex(self):
+        bundled = launcher.ROOT / "Applications/ChatGPT.app/codex"
+        bundled.parent.mkdir(parents=True)
+        bundled.write_text("#!/bin/sh\nexit 0\n")
+        bundled.chmod(0o755)
+        with (
+            patch.object(launcher.shutil, "which", return_value=None),
+            patch.object(launcher, "CODEX_BUNDLED_PATHS", (bundled,), create=True),
+        ):
+            env = launcher.build_environment(False)
+            self.assertEqual(env.get("OPENAI_CLI_COMMAND"), str(bundled))
+            bundled.chmod(0o644)
+            self.assertNotIn("OPENAI_CLI_COMMAND", launcher.build_environment(False))
+
+    def test_cli_enablement_is_project_local_and_explicit(self):
+        (launcher.RUNTIME / "settings.env").write_text("OPENAI_CLI_ENABLED=1\nCLAUDE_CLI_ENABLED=1\n")
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "old-key", "ANTHROPIC_API_KEY": "old-key"}):
+            env = launcher.build_environment(False)
+        self.assertEqual(env["OPENAI_CLI_ENABLED"], "1")
+        self.assertEqual(env["CLAUDE_CLI_ENABLED"], "1")
+        self.assertNotIn("OPENAI_API_KEY", env)
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
 
     def test_stop_never_signals_an_unowned_live_process(self):
         child = subprocess.Popen(["sleep", "30"])

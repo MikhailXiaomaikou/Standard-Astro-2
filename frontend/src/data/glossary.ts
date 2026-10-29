@@ -19,12 +19,12 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Astronomical Unit / AU",
     en: "The average distance from the Earth to the Sun, about 150 million km. Used for distances within the solar system.",
-    zh: "天文单位，地球到太阳的平均距离，约 1.5 亿公里，用于太阳系内距离。",
+    zh: "天文单位，地球到太阳的平均距离，约 1.5 亿公里，用于表示太阳系内的距离。",
   },
   {
     term: "Megaparsec / Mpc",
     en: "One million parsecs. Used to measure distances between galaxies and galaxy clusters.",
-    zh: "百万秒差距，用于星系和星系团之间的距离。",
+    zh: "百万秒差距，用于表示星系和星系团之间的距离。",
   },
 
   // ── Coordinate & Motion ──
@@ -36,7 +36,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Declination",
     en: "The celestial equivalent of latitude, measured in degrees from -90 (south pole) to +90 (north pole).",
-    zh: "赤纬，天球坐标中类似于纬度的量，以度为单位，范围 -90 到 +90。",
+    zh: "赤纬，天球坐标中类似于纬度的量，以度为单位，范围为 -90 到 +90。",
   },
   {
     term: "Proper Motion",
@@ -51,7 +51,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Parallax",
     en: "The apparent shift in a star's position when viewed from different points in Earth's orbit. Closer stars show larger parallax.",
-    zh: "视差，从地球轨道不同位置观测时恒星位置的视变化。距离越近视差越大。",
+    zh: "视差，从地球轨道的不同位置观测时，恒星在天空中的位置看起来发生的偏移。距离越近，视差越大。",
   },
 
   // ── Brightness ──
@@ -63,7 +63,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Apparent Magnitude",
     en: "How bright an object appears from Earth. The Sun is -26.7, the faintest naked-eye stars are about +6.",
-    zh: "视星等，天体从地球上看的亮度。太阳为 -26.7，肉眼可见最暗恒星约 +6 等。",
+    zh: "视星等，表示从地球上看到的天体亮度。太阳为 -26.7，肉眼可见的最暗恒星约为 +6 等。",
   },
   {
     term: "Absolute Magnitude",
@@ -90,7 +90,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Spectral Type",
     en: "A classification of stars by their surface temperature (O, B, A, F, G, K, M from hottest to coolest). The Sun is a G2 star.",
-    zh: "光谱型，按恒星表面温度分类（O、B、A、F、G、K、M 从高到低）。太阳是 G2 型。",
+    zh: "光谱型，按恒星表面温度划分的类别（从高到低为 O、B、A、F、G、K、M）。太阳是 G2 型。",
   },
   {
     term: "Effective Temperature",
@@ -137,12 +137,12 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Red Giant",
     en: "An aging star that has exhausted core hydrogen and expanded to many times its original size, with a cool, reddish surface.",
-    zh: "红巨星，耗尽核心氢后膨胀到原来数十倍大小的老年恒星，表面温度低呈红色。",
+    zh: "红巨星，核心中的氢耗尽后，膨胀到原来数十倍大小的晚期恒星，表面温度较低，呈红色。",
   },
   {
     term: "White Dwarf",
     en: "The dense, Earth-sized remnant of a low-mass star after it sheds its outer layers. No longer undergoing fusion.",
-    zh: "白矮星，低质量恒星抛掉外层后留下的致密残骸，大小接近地球，不再发生核聚变。",
+    zh: "白矮星，低质量恒星抛出外层物质后留下的致密残骸，大小接近地球，不再发生核聚变。",
   },
   {
     term: "Neutron Star",
@@ -157,7 +157,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Supernova",
     en: "A catastrophic explosion of a massive star at the end of its life, briefly outshining an entire galaxy.",
-    zh: "超新星，大质量恒星生命末期的灾变性爆发，短暂时间内亮度可超过整个星系。",
+    zh: "超新星，大质量恒星生命末期的剧烈爆发，亮度可短暂超过整个星系。",
   },
   {
     term: "Nova",
@@ -172,12 +172,12 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Cepheid",
     en: "A type of pulsating variable star whose period is directly related to its luminosity, making it a key distance indicator.",
-    zh: "造父变星，一类脉动变星，其周期与光度直接相关，是重要的距离指示器。",
+    zh: "造父变星，一类脉动变星，其周期与光度直接相关，是测量距离的重要依据。",
   },
   {
     term: "RR Lyrae",
     en: "Pulsating variable stars found in old stellar populations. Like Cepheids, they serve as standard candles for distance measurement.",
-    zh: "天琴座 RR 型变星，存在于老年星族中的脉动变星，与造父变星类似可作为距离标准烛光。",
+    zh: "天琴座 RR 型变星，存在于老年星族中的脉动变星。与造父变星类似，可作为测量距离的标准烛光。",
   },
 
   // ── Large-Scale Structures ──
@@ -199,7 +199,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Nebula",
     en: "A cloud of gas and dust in space. Some nebulae are star-forming regions; others are remnants of dying stars.",
-    zh: "星云，太空中的气体和尘埃云。有些是恒星形成区域，有些是垂死恒星的残骸。",
+    zh: "星云，太空中的气体和尘埃云。有些是恒星形成区域，有些是恒星生命末期留下的残骸。",
   },
   {
     term: "Star Cluster",
@@ -221,19 +221,19 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Color-Magnitude Diagram",
     en: "An observational version of the HR diagram using color index (e.g. B-V) instead of temperature and apparent/absolute magnitude.",
-    zh: "颜色-星等图，赫罗图的观测版本，用色指数（如 B-V）代替温度，用视/绝对星等表示亮度。",
+    zh: "颜色-星等图，赫罗图的观测形式，用色指数（如 B-V）代替温度，用视星等或绝对星等表示亮度。",
   },
   {
     term: "BPT Diagram",
     en: "A diagnostic plot using emission-line ratios to classify galaxies as star-forming, AGN (Seyfert), or LINER.",
-    zh: "BPT 图，利用发射线比值将星系分类为恒星形成、AGN（赛弗特）或 LINER 的诊断图。",
+    zh: "BPT 图，利用发射线比值区分恒星形成星系、AGN（赛弗特）或 LINER 的诊断图。",
   },
 
   // ── Observational Techniques ──
   {
     term: "Photometry",
     en: "Measuring an object's brightness through filters. Different filters (e.g. u, g, r, i, z) isolate specific wavelength ranges.",
-    zh: "测光，通过滤光片测量天体亮度。不同滤光片（如 u、g、r、i、z）分离特定波长范围。",
+    zh: "测光，通过滤光片测量天体亮度。不同滤光片（如 u、g、r、i、z）选取不同波长范围的光。",
   },
   {
     term: "Spectroscopy",
@@ -265,12 +265,12 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "E(B-V)",
     en: "Color excess — the difference between observed and intrinsic B-V color, quantifying the amount of reddening by dust.",
-    zh: "色余，观测 B-V 色指数与固有值之差，量化尘埃红化程度。",
+    zh: "色余，观测到的 B-V 色指数与其固有值之差，用于衡量尘埃造成的红化程度。",
   },
   {
     term: "Angular Resolution",
     en: "The smallest angle between two objects that a telescope can distinguish. Smaller values mean sharper images.",
-    zh: "角分辨率，望远镜能分辨两个天体的最小角距。数值越小图像越清晰。",
+    zh: "角分辨率，望远镜能将两个天体区分开来的最小角距。数值越小，图像越清晰。",
   },
   {
     term: "Seeing",
@@ -304,7 +304,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Cosmological Redshift",
     en: "Redshift caused by the expansion of the universe itself stretching light waves as they travel across cosmic distances.",
-    zh: "宇宙学红移，由宇宙膨胀本身拉伸光波引起的红移，发生在光穿越宇宙尺度距离时。",
+    zh: "宇宙学红移，光在宇宙中远距离传播时，因宇宙膨胀而使波长被拉长的现象。",
   },
   {
     term: "Hubble Constant",
@@ -348,7 +348,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Cross-match",
     en: "Finding the same astronomical object across different catalogs by matching sky positions within a tolerance radius.",
-    zh: "交叉匹配，通过在容差半径内匹配天球位置来在不同星表中找到同一天体。",
+    zh: "交叉匹配，在允许的位置偏差范围内匹配天球坐标，从而在不同星表中找到同一天体。",
   },
   {
     term: "Cone Search",
@@ -358,7 +358,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Catalog",
     en: "A systematic list of astronomical objects with measured properties like position, brightness, and redshift.",
-    zh: "星表，记录天体位置、亮度、红移等测量属性的系统化列表。",
+    zh: "星表，系统记录天体位置、亮度、红移等测量信息的列表。",
   },
 
   // ── Time-Series Analysis ──
@@ -370,7 +370,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Phase Folding",
     en: "Wrapping a light curve at a known period so that all cycles overlap, revealing the repeating pattern more clearly.",
-    zh: "相位折叠，将光变曲线按已知周期折叠使所有周期重叠，更清晰地显示重复模式。",
+    zh: "相位折叠，将光变曲线按已知周期叠放在一起，使重复变化的规律更清晰。",
   },
   {
     term: "Period",
@@ -397,14 +397,14 @@ export const GLOSSARY: GlossaryEntry[] = [
   {
     term: "Lorentzian",
     en: "A line profile with broader wings than a Gaussian, arising from the natural lifetime of atomic energy levels.",
-    zh: "洛伦兹分布，比高斯分布具有更宽翼部的线型，源于原子能级的自然寿命。",
+    zh: "洛伦兹分布，一种两翼比高斯分布更宽的谱线形状，源于原子能级的自然寿命。",
   },
 
   // ── Galaxy Classification ──
   {
     term: "Seyfert Galaxy",
     en: "A spiral galaxy with a very bright, compact nucleus powered by an AGN. Classified into Type 1 (broad lines) and Type 2 (narrow lines).",
-    zh: "赛弗特星系，具有由 AGN 驱动的非常明亮致密核心的旋涡星系，分为 1 型（宽线）和 2 型（窄线）。",
+    zh: "赛弗特星系，一类核心非常明亮、致密的旋涡星系，其核心由 AGN 驱动，分为 1 型（宽线）和 2 型（窄线）。",
   },
   {
     term: "LINER",

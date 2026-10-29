@@ -206,15 +206,15 @@ export default function ResearchHistoryPage() {
         </div>
 
         <div className="workspace-detail" style={{ display: "block" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 12 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 12 }}>
             <h3>Session Timeline</h3>
-            <div style={{ display: "flex", gap: 8 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, minWidth: 0 }}>
               <input
                 className="search-input"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search summaries..."
-                style={{ minWidth: 220 }}
+                style={{ minWidth: 0, flex: "1 1 200px" }}
               />
               <button className="btn-secondary" onClick={() => { void loadAll(query || undefined); }}>
                 Search

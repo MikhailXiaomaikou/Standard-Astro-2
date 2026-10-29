@@ -23,21 +23,21 @@ interface DefaultToolResultPanelProps {
 function statusTone(status: string): { color: string; bg: string; border: string } {
   const key = status.toUpperCase();
   if (key === "COMPLETED" || key === "READY") {
-    return { color: "#166534", bg: "rgba(34,197,94,.10)", border: "#22c55e" };
+    return { color: "var(--ok)", bg: "color-mix(in srgb, var(--ok) 10%, transparent)", border: "color-mix(in srgb, var(--ok) 45%, transparent)" };
   }
   if (key === "FAILED" || key === "ERROR") {
-    return { color: "#7f1d1d", bg: "rgba(239,68,68,.10)", border: "#ef4444" };
+    return { color: "var(--danger)", bg: "color-mix(in srgb, var(--danger) 10%, transparent)", border: "color-mix(in srgb, var(--danger) 45%, transparent)" };
   }
   if (key === "PARTIAL" || key === "EMPTY" || key === "UNAVAILABLE" || key === "EXPLORATORY") {
-    return { color: "#8a5b00", bg: "rgba(255,183,0,.13)", border: "#d99a00" };
+    return { color: "var(--warn)", bg: "color-mix(in srgb, var(--warn) 13%, transparent)", border: "color-mix(in srgb, var(--warn) 45%, transparent)" };
   }
-  return { color: "var(--color-text-tertiary)", bg: "rgba(127,127,127,.08)", border: "var(--color-border)" };
+  return { color: "var(--color-text-tertiary)", bg: "color-mix(in srgb, var(--text) 8%, transparent)", border: "var(--color-border)" };
 }
 
 const PRE_STYLE: CSSProperties = {
   margin: 0,
   padding: 8,
-  background: "rgba(0,0,0,.04)",
+  background: "color-mix(in srgb, var(--text) 4%, transparent)",
   borderRadius: 4,
   fontSize: "0.7rem",
   maxHeight: 280,
@@ -95,7 +95,7 @@ export default function DefaultToolResultPanel({ toolName, result }: DefaultTool
       </div>
 
       {error ? (
-        <div style={{ color: "#7f1d1d", marginBottom: 6 }}>{error}</div>
+        <div style={{ color: "var(--danger)", marginBottom: 6 }}>{error}</div>
       ) : null}
 
       {message ? (
@@ -103,7 +103,7 @@ export default function DefaultToolResultPanel({ toolName, result }: DefaultTool
       ) : null}
 
       {warnings.length > 0 ? (
-        <ul style={{ margin: "0 0 8px 18px", padding: 0, color: "#8a5b00" }}>
+        <ul style={{ margin: "0 0 8px 18px", padding: 0, color: "var(--warn)" }}>
           {warnings.slice(0, 4).map((w) => (
             <li key={w}>⚠ {w}</li>
           ))}

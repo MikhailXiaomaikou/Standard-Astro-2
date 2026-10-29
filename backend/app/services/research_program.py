@@ -1191,7 +1191,7 @@ def export_research_report(
 
     * title, 1 research_question; 3 matrix label/model/dataset_keys, checklist,
       probes, model families; 10 blocking gaps  (plan-derived);
-    * 4 dataset key/display_name/version/source_url and citation
+    * 4 dataset key/display_name/version/source_url/declared_source_note and citation
       label/year/arxiv/doi;
     * 5 method-row tool name and model/sampler/execution_mode/claim_scope/
       chain_tier;
@@ -1202,7 +1202,8 @@ def export_research_report(
       capability-gap component/category/status/details;
     * 8 ready-finding cell label/model/dataset_keys, tool name, parameter names
       and non-numeric parameter values, and the evidence graph's
-      claimable_parameters;
+      claimable_parameters; the separately labelled exploratory galaxy record's
+      catalog/selection/sample/method/relations/subsets/gates/limitations;
     * 9 model-comparison baseline/extended/dataset_keys/preferred/caveat;
     * 10 and 12 publication-gate reason codes and threshold values;
     * 11 manifest tool/status/ready/run_id/seed/version;
@@ -1237,6 +1238,7 @@ def export_research_report(
         isinstance(fact_report, dict) and str(fact_report.get("status") or "") == "blocked"
     )
     ready_findings = _report_ready_findings(tool_results)
+    galaxy_exploratory_lines = _report_galaxy_exploratory_lines(tool_results, fact_blocked=fact_blocked)
     blocked_cells = _report_blocked_cells(tool_results)
     matrix_rows = _report_matrix_rows(tool_results)
     failed_attempts = _report_failed_attempts(tool_results, plan)
@@ -1331,6 +1333,11 @@ def export_research_report(
                     source=source,
                 )
             )
+            if dataset.get("declared_source_note"):
+                source_lines.append(
+                    "  - Source note (user-declared; not independently verified): "
+                    + _report_safe_text(dataset["declared_source_note"])
+                )
     else:
         source_lines.append("- No dataset metadata was present in the supplied tool results.")
     source_lines.extend(["", "### Bibliography"])
@@ -1448,6 +1455,8 @@ def export_research_report(
             "- All numerical findings above are compressed-likelihood preliminary unless a "
             "full external likelihood is explicitly listed."
         )
+    if galaxy_exploratory_lines:
+        finding_lines.extend(["", *galaxy_exploratory_lines])
     claimable_parameters = graph.get("claimable_parameters") if isinstance(graph, dict) else None
     finding_lines.extend([
         "",
@@ -1585,6 +1594,7 @@ def export_research_report(
         matrix_rows=matrix_rows,
         fact_report=fact_report,
         manifest=manifest,
+        galaxy_exploratory_lines=galaxy_exploratory_lines,
     )
     bibtex = _bibtex_from_citations(citations)
     result = {
@@ -2084,6 +2094,100 @@ def _report_draft_claim_lines(
     ]
 
 
+def _report_record_values(record: Any) -> str:
+    """Keep recorded values, including intervals and bins, in safe one-line text."""
+    if not isinstance(record, dict) or not record:
+        return "not recorded"
+    bits: list[str] = []
+    for key, value in record.items():
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, ensure_ascii=False)
+        bits.append(_report_safe_text(key) + "=" + _report_safe_text(value, "not recorded"))
+    return "; ".join(bits)
+
+
+def _report_galaxy_exploratory_lines(
+    tool_results: list[dict[str, Any]], *, fact_blocked: bool
+) -> list[str]:
+    """Render completed catalog statistics separately from claimable findings.
+
+    This is a display adapter for the galaxy tool's ``relations`` schema, not
+    a change to evidence eligibility. Never route these rows through ready
+    findings, the evidence graph's claimable parameters, or draft claims.
+    The dispatcher still selects the authoritative turn record and stamps
+    every artifact on the caller-supplied/unverified fallback path.
+    """
+    # Normalization preserves pre-stamped envelopes, so retained statistics
+    # must not override an explicit non-run, synthetic origin or suppression.
+    refused_states = (
+        _REPORT_NOT_RUN_STATUSES | _REPORT_ERROR_TOOL_STATUSES
+        | _REPORT_FAILED_TOOL_STATUSES | _REPORT_NO_VERDICT_STATUSES
+        | _NON_CLAIMABLE_STATUS_TOKENS
+    )
+    records = [
+        result for item, result in _iter_report_result_items(tool_results)
+        if _tool_name_from_entry(item) == "analyze_galaxy_absmag_sfr"
+        and _result_has_claim_safe_state(result)
+        and not result.get("__internal_suppressed__")
+        and not any(
+            str(result.get(key) or "").strip().upper() in refused_states
+            for key in ("status", "execution_status", "data_origin", "input_data_origin")
+        )
+        and result.get("__tool_status__") == "EXPLORATORY"
+        and result.get("analysis_status") == "EXPLORATORY"
+        and result.get("preliminary_ready") is True
+        and result.get("publication_ready") is False
+        and result.get("claim_scope") == "user_catalog_exploratory_relation"
+        and isinstance(result.get("relations"), dict)
+        and result["relations"]
+    ]
+    if not records:
+        return []
+    lines = [
+        "### Exploratory catalog statistics (not publication-ready)",
+        "These are descriptive statistics of a supplied catalog, not a new measurement or a "
+        "publication-ready claim. Catalog provenance is user-declared; not independently verified. "
+        "Selection, methods, sample sizes and limitations below apply to every coefficient.",
+    ]
+    if fact_blocked:
+        lines.append(
+            "Fact check is BLOCKED for this turn. Values below are unverified, shown for process "
+            "transparency only, and must not be cited as established results."
+        )
+    for result in records:
+        for label, key in (("Catalog", "catalog"), ("Selection", "selection"),
+                           ("Sample", "sample"), ("Method", "method")):
+            lines.append(f"- {label}: " + _report_record_values(result.get(key)))
+        for name, relation in result["relations"].items():
+            if not isinstance(relation, dict):
+                continue
+            lines.extend(["", "#### Relation " + _report_safe_text(name)])
+            for label, key in (("Correlations", "correlation"), ("Linear fit", "linear_fit"),
+                               ("Binned medians", "binned")):
+                lines.append(f"- {label}: " + _report_record_values(relation.get(key)))
+        subsets = result.get("subsets")
+        if isinstance(subsets, dict) and subsets:
+            for name, subset in subsets.items():
+                if not isinstance(subset, dict):
+                    continue
+                lines.extend(["", "#### Subset " + _report_safe_text(name)])
+                lines.append("- Membership: " + _report_record_values({
+                    key: value for key, value in subset.items() if key in {"n", "definition", "skipped"}
+                }))
+                for label, key in (("Correlations", "correlation"), ("Linear fit", "linear_fit"),
+                                   ("Binned medians", "binned")):
+                    if isinstance(subset.get(key), dict):
+                        lines.append(f"- {label}: " + _report_record_values(subset[key]))
+        else:
+            lines.append("- No stellar-mass subset result was recorded.")
+        lines.extend(["", "#### Publication gate and limitations"])
+        lines.append("- Publication gate: " + _report_record_values(result.get("publication_gate")))
+        limitations = result.get("limitations")
+        if isinstance(limitations, list):
+            lines.extend("- " + _report_safe_text(value) for value in limitations)
+    return lines
+
+
 def _report_ready_findings(tool_results: list[dict[str, Any]]) -> list[str]:
     findings: list[str] = []
     for item in tool_results:
@@ -2247,6 +2351,7 @@ def _paper_draft_from_report_parts(
     matrix_rows: list[dict[str, str]],
     fact_report: dict[str, Any],
     manifest: list[dict[str, Any]],
+    galaxy_exploratory_lines: list[str] | None = None,
 ) -> str:
     """Create a conservative paper draft from verified report ingredients."""
     fact_status = (
@@ -2269,6 +2374,12 @@ def _paper_draft_from_report_parts(
                 if dataset.get("source_url")
                 else ""
             )
+            + (
+                " Source note (user-declared; not independently verified): "
+                + _report_safe_text(dataset["declared_source_note"])
+                if dataset.get("declared_source_note")
+                else ""
+            )
             for dataset in datasets
         )
         if datasets
@@ -2284,6 +2395,10 @@ def _paper_draft_from_report_parts(
         )
     else:
         results_text = "\n".join(f"- {finding}" for finding in ready_findings)
+    if galaxy_exploratory_lines:
+        if not ready_findings:
+            results_text = "- No publication-ready numerical finding is recorded. Supplied-catalog statistics are exploratory."
+        results_text += "\n\n" + "\n".join(galaxy_exploratory_lines)
     matrix_text = (
         "\n".join(
             "- {label}: {status}; {outputs}; {diagnostics}".format(**row)
@@ -2328,6 +2443,12 @@ def _paper_draft_from_report_parts(
         "",
         "## Abstract",
         (
+            "This draft records exploratory statistics of a user-supplied galaxy catalog. "
+            "Its source declaration, selection, sample and methods are recorded below; "
+            "the catalog provenance is not independently verified and the statistics are "
+            "not publication-ready. Other recorded analyses retain their original claim scope. "
+            f"Fact verification status is {fact_status}."
+            if galaxy_exploratory_lines else
             "We present an auditable Standard Astro research-mode analysis of the "
             "registered cosmology data combinations selected by the research plan. "
             "The draft reports only current-turn tool-supported claims, marks "
@@ -2347,6 +2468,11 @@ def _paper_draft_from_report_parts(
         "",
         "## 3. Methods",
         (
+            "Galaxy statistics use the catalog, cuts and numerical methods recorded with each "
+            "exploratory relation below. The publication gate and limitations remain in force; "
+            "exporting this draft does not validate the catalog or create scientific evidence. "
+            "Any other analyses retain the methods recorded in the full research report."
+            if galaxy_exploratory_lines else
             "The analysis follows the generated ResearchPlan. Each requested "
             "dataset combination is classified as executable, literature-context, "
             "config-only, or unavailable. Only released likelihood paths and "
@@ -2440,6 +2566,10 @@ def _report_datasets(tool_results: list[dict[str, Any]]) -> list[dict[str, Any]]
                     "version": dataset.get("version") or "",
                     "source_url": dataset.get("source_url") or "",
                     "citations": dataset.get("citations", []),
+                    **({"claim_scope": "context_only"}
+                       if dataset.get("claim_scope") == "context_only" else {}),
+                    **({"declared_source_note": dataset["declared_source_note"]}
+                       if "declared_source_note" in dataset else {}),
                 })
         provenance = result.get("provenance") if isinstance(result.get("provenance"), dict) else {}
         for dataset in provenance.get("datasets", []) if isinstance(provenance.get("datasets"), list) else []:

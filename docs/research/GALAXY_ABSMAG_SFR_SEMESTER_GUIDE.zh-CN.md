@@ -34,14 +34,14 @@ WHERE s.class = 'GALAXY' AND s.zWarning = 0
 | 用途 | 可识别的列名 | 说明 |
 | --- | --- | --- |
 | 红移 | `z`, `redshift` | 必需（SDSS 配置） |
-| 视星等 r | `modelMag_r`, `mag_r`, `cmodelMag_r`, `petroMag_r` | 必需（SDSS 配置），用于推导 M_r |
-| 消光 | `extinction_r` | 可选，有则扣除 |
+| 视星等 r | `modelMag_r`, `mag_r`, `cmodelMag_r`, `petroMag_r` | SDSS 配置未提供 `absmag_r` 时必需，用于推导 M_r |
+| 消光 | `extinction_r`, `a_r`, `ext_r` | 从视星等推导 M_r 时必需；缺少整列则拒绝分析，缺失、非数值或哨兵值所在行会剔除并计数；明确的 0 值有效 |
 | log SFR | `sfr_tot_p50`, `log_sfr` | 必需，MPA-JHU 给的是 log10(SFR/M⊙ yr⁻¹) |
 | SFR 误差 | `sfr_tot_p16` + `sfr_tot_p84` 或 `log_sfr_err` | 可选 |
 | log 恒星质量 | `lgm_tot_p50`, `log_mstar` | 可选，有则计算 sSFR 并分成两组 |
-| 绝对星等 | `absmag_r` | "通用配置"时必需，直接使用、不再推导 |
+| 绝对星等 | `absmag_r` | "通用配置"时必需；SDSS 配置也可提供，直接使用、不再推导 |
 
-3. MPA-JHU 用 −9999 表示缺失，工具会自动丢弃这些行并在结果里统计丢弃原因。
+3. MPA-JHU 用 −9999 表示缺失，工具会自动丢弃这些行并在结果里统计丢弃原因。推导绝对星等时，消光缺失的行记为 `missing_extinction`，不会按 0 处理；若星表已有 `absmag_r`，则直接使用，不额外扣除消光，也不要求消光列。
 
 4. 把查询语句、数据发布版本和日期写进"星表来源说明"。这段文字会原样进入计划和结果，是你报告里"数据"一节的底稿。
 

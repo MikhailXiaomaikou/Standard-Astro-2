@@ -11,8 +11,9 @@ const WORKFLOW_COPY: Record<TaskWorkflow, { method: string; body: string; scope:
   h0_anchor_comparison: { method: "tasks.method", body: "tasks.method_body", scope: "tasks.scope" },
   union3_registered: { method: "tasks.channel.union3", body: "tasks.channel.union3_body", scope: "tasks.channel.union3_scope" },
   galaxy_absmag_sfr: { method: "tasks.galaxy_method", body: "tasks.galaxy_body", scope: "tasks.galaxy_scope" },
+  newton_sfr_replay: { method: "tasks.newton.title", body: "tasks.newton.body", scope: "tasks.newton.scope" },
 };
-const WORKFLOW_ORDER: TaskWorkflow[] = ["desi_dr2_bao_lcdm", "h0_anchor_comparison", "union3_registered", "galaxy_absmag_sfr"];
+const WORKFLOW_ORDER: TaskWorkflow[] = ["desi_dr2_bao_lcdm", "h0_anchor_comparison", "union3_registered", "galaxy_absmag_sfr", "newton_sfr_replay"];
 
 export default function TaskComposer({ initialGoal = "", chatSessionId, ensureSession, onCreated }: {
   initialGoal?: string; chatSessionId?: string | null; ensureSession?: (goal: string) => Promise<string>; onCreated: (task: ResearchTask) => void;

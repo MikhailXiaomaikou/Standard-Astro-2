@@ -1,16 +1,16 @@
 """Local-only bridge for the Bot Console UI.
 
-The browser never talks to Telegram, ``launchctl``, or the Codex CLI directly.
+The browser never talks to Telegram, ``launchctl``, or local CLIs directly.
 This module exposes the two server-side capabilities needed by the local UI:
 
-* a strict, no-tools, no-fallback completion from one pinned local model;
+* a strict, no-tools, no-fallback completion from the selected Codex or Claude Code CLI;
 * read-only research status/report access plus one fixed launchd trigger.
 
 All paths and process arguments are chosen by the server.  Nothing supplied by
 the HTTP client is interpolated into a filesystem path or command line.
 
 Every operator-specific value (pipeline root, launchd job labels, schedule
-text, pinned model) is read from the environment with no personal default, so
+text, model overrides) is read from the environment with no personal default, so
 a self-hoster can point this console at their own local automation without
 editing source.
 """
@@ -25,13 +25,15 @@ import logging
 import os
 import platform
 import re
+import shutil
 import stat
 import subprocess
+import tempfile
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from app.ai.inference_router import LocalBackend
+from app.ai.inference_router import LocalBackend, LocalCliAuthenticationError, _cli_child_env
 from app.ai.model_profiles import resolve_model_profile
 
 
@@ -45,6 +47,20 @@ _MAX_STATE_BYTES = 1_048_576
 _MAX_REPORT_BYTES = 1_048_576
 _MAX_REPORT_CHARS = 200_000
 _SOL_CONCURRENCY = asyncio.Semaphore(1)
+BotProvider = Literal["codex", "claude"]
+CliUnavailableReason = Literal["cli_disabled", "cli_not_installed", "cli_not_authenticated", "cli_probe_failed"]
+CliErrorCode = Literal["cli_disabled", "cli_not_installed", "cli_not_authenticated", "cli_probe_failed", "cli_request_failed"]
+_CLI_PROVIDERS = {
+    "codex": ("Codex", "OPENAI_CLI_ENABLED", "OPENAI_CLI_COMMAND", "codex", "local:openai-cli"),
+    "claude": ("Claude Code", "CLAUDE_CLI_ENABLED", "CLAUDE_CLI_COMMAND", "claude", "local:claude-cli"),
+}
+_CLI_ERROR_MESSAGES = {
+    "cli_disabled": "The selected local CLI is disabled.",
+    "cli_not_installed": "The selected local CLI is not installed or cannot be found.",
+    "cli_not_authenticated": "Sign in to the selected local CLI, then retry.",
+    "cli_probe_failed": "The selected local CLI login status could not be verified.",
+    "cli_request_failed": "The selected local CLI could not complete this request.",
+}
 
 _BOT_SYSTEM_PROMPT = """You are the operator's pinned local model, reachable through this
 astronomy research automation console. Answer directly and concisely; state
@@ -65,13 +81,17 @@ _STATUS_LABELS = {
 }
 
 
-def sol_model() -> str:
-    """The pinned local model id, configurable per self-hosted deployment."""
+def sol_model(provider: BotProvider = "codex") -> str:
+    """Return the selected CLI's model override or its default-model marker."""
 
-    return os.getenv("BOT_CONSOLE_MODEL_ID", "").strip() or "local-console-model"
+    if provider == "codex":
+        return os.getenv("BOT_CONSOLE_MODEL_ID", "").strip() or os.getenv("OPENAI_CLI_MODEL", "").strip() or "codex-config-default"
+    return os.getenv("CLAUDE_CLI_MODEL", "").strip() or "claude-config-default"
 
 
-def _sol_profile() -> str:
+def _sol_profile(provider: BotProvider = "codex") -> str:
+    if provider == "claude":
+        return "local:claude-cli"
     profile = os.getenv("BOT_CONSOLE_MODEL_PROFILE", "").strip() or "local:openai-cli"
     if profile != "local:openai-cli":
         raise SolUnavailable("the Bot Console only supports the local OpenAI CLI")
@@ -105,9 +125,37 @@ class LocalBotConsoleError(RuntimeError):
 class SolUnavailable(LocalBotConsoleError):
     """The pinned local SOL backend is unavailable or failed."""
 
+    def __init__(self, message: str, *, code: CliErrorCode = "cli_request_failed") -> None:
+        super().__init__(message)
+        self.code = code if code in _CLI_ERROR_MESSAGES else "cli_request_failed"
+
+    def public_detail(self, provider: BotProvider) -> dict[str, str]:
+        return {"code": self.code, "message": _CLI_ERROR_MESSAGES[self.code], "provider": provider}
+
+
+ResearchUnavailableCode = Literal[
+    "research_not_configured", "research_runner_unavailable", "research_unavailable",
+]
+_RESEARCH_ERROR_MESSAGES: dict[ResearchUnavailableCode, str] = {
+    "research_not_configured": "The local research pipeline is not configured or its configured directory is unavailable.",
+    "research_runner_unavailable": "The local research runner is unavailable. Check that it is supported and loaded on this machine.",
+    "research_unavailable": "The local research system is temporarily unavailable.",
+}
+
 
 class ResearchUnavailable(LocalBotConsoleError):
     """The local research files or launchd job are unavailable."""
+
+    def __init__(
+        self, message: str, *, code: ResearchUnavailableCode = "research_unavailable",
+    ) -> None:
+        super().__init__(message)
+        self.code = code if code in _RESEARCH_ERROR_MESSAGES else "research_unavailable"
+
+    def public_detail(self) -> dict[str, str]:
+        """Expose a fixed category and message, never private exception text."""
+
+        return {"code": self.code, "message": _RESEARCH_ERROR_MESSAGES[self.code]}
 
 
 def _env_truthy(name: str) -> bool:
@@ -147,21 +195,78 @@ def allowed_local_origins() -> set[str]:
     }
 
 
-async def chat_with_sol(messages: list[dict[str, str]]) -> str:
-    """Return a strict GPT-5.6 SOL completion with no tools or fallback.
+def _probe_cli(provider: BotProvider) -> CliUnavailableReason | None:
+    """Read local login metadata only; never generate text or start login."""
+
+    _, enabled_env, command_env, default_command, _ = _CLI_PROVIDERS[provider]
+    if not local_runtime_enabled() or not _env_truthy(enabled_env):
+        return "cli_disabled"
+    child_env = _cli_child_env()
+    command = os.getenv(command_env, default_command).strip() or default_command
+    executable = shutil.which(command, path=child_env.get("PATH", os.defpath))
+    if not executable:
+        return "cli_not_installed"
+    arguments = [executable, "login", "status"] if provider == "codex" else [executable, "auth", "status"]
+    try:
+        with tempfile.TemporaryDirectory(prefix="standard-astro-cli-status-") as directory:
+            result = subprocess.run(
+                arguments, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                timeout=5, check=False, shell=False, cwd=directory, env=child_env,
+                text=True, encoding="utf-8", errors="replace",
+            )
+    except FileNotFoundError:
+        return "cli_not_installed"
+    except (OSError, subprocess.SubprocessError):
+        return "cli_probe_failed"
+    if len(result.stdout or "") + len(result.stderr or "") > 65_536:
+        return "cli_probe_failed"
+    if provider == "codex":
+        lines = {line.strip().casefold() for line in ((result.stdout or "") + "\n" + (result.stderr or "")).splitlines()}
+        if result.returncode == 0 and "logged in using chatgpt" in lines:
+            return None
+        if "not logged in" in lines:
+            return "cli_not_authenticated"
+        return "cli_probe_failed"
+    try:
+        payload = json.loads(result.stdout or "")
+    except (ValueError, TypeError):
+        return "cli_probe_failed"
+    if isinstance(payload, dict) and payload.get("loggedIn") is False:
+        return "cli_not_authenticated"
+    if (
+        result.returncode == 0 and isinstance(payload, dict)
+        and payload.get("loggedIn") is True and payload.get("authMethod") == "claude.ai"
+        and ("apiProvider" not in payload or payload["apiProvider"] == "firstParty")
+    ):
+        return None
+    return "cli_probe_failed"
+
+
+async def bot_providers() -> list[dict[str, Any]]:
+    providers: tuple[BotProvider, ...] = ("codex", "claude")
+    reasons = await asyncio.gather(*(asyncio.to_thread(_probe_cli, provider) for provider in providers))
+    return [{
+        "id": provider, "name": _CLI_PROVIDERS[provider][0], "model": sol_model(provider),
+        "available": reason is None, "unavailable_reason": reason,
+    } for provider, reason in zip(providers, reasons)]
+
+
+async def chat_with_sol(messages: list[dict[str, str]], provider: BotProvider = "codex") -> str:
+    """Return a selected local CLI completion with no tools or fallback.
 
     Calling ``LocalBackend.complete`` directly intentionally bypasses
     ``InferenceRouter.route`` and its provider fallback chain.  The explicit
-    OPENAI_CLI check also prevents ``LocalBackend`` from falling through to an
+    selected CLI check also prevents ``LocalBackend`` from falling through to an
     OpenAI-compatible local server when the subscription CLI is disabled.
     """
 
-    if not local_runtime_enabled() or not _env_truthy("OPENAI_CLI_ENABLED"):
-        raise SolUnavailable("the local OpenAI CLI bridge is disabled")
+    reason = await asyncio.to_thread(_probe_cli, provider)
+    if reason is not None:
+        raise SolUnavailable("selected local CLI is unavailable", code=reason)
 
     profile = replace(
-        resolve_model_profile("local", _sol_profile()),
-        resolved_model_id=sol_model(),
+        resolve_model_profile("local", _sol_profile(provider)),
+        resolved_model_id=sol_model(provider),
     )
     backend = LocalBackend()
     try:
@@ -174,8 +279,10 @@ async def chat_with_sol(messages: list[dict[str, str]]) -> str:
                 request_timeout=180.0,
                 model_profile=profile,
             )
+    except LocalCliAuthenticationError as exc:
+        raise SolUnavailable("selected local CLI needs login", code="cli_not_authenticated") from exc
     except Exception as exc:
-        logger.warning("Pinned local SOL request failed: %s", exc)
+        logger.warning("Local Bot CLI request failed (%s)", provider)
         raise SolUnavailable("pinned local SOL request failed") from exc
 
     content = str(result.get("content") or "").strip()
@@ -193,15 +300,15 @@ def current_week_id(day: dt.date | None = None) -> str:
 def _cosmo_root() -> Path:
     raw = os.getenv("COSMO_SECOND_ORDER_ROOT", "").strip()
     if not raw:
-        raise ResearchUnavailable("research root is not configured")
-    root = Path(raw).expanduser()
+        raise ResearchUnavailable("research root is not configured", code="research_not_configured")
     try:
-        root = root.resolve(strict=True)
-    except OSError as exc:
+        root = Path(raw).expanduser().resolve(strict=True)
+        is_directory = root.is_dir()
+    except (OSError, RuntimeError, ValueError) as exc:
         logger.info("Research root is unavailable: %s", exc)
-        raise ResearchUnavailable("research root is unavailable") from exc
-    if not root.is_dir():
-        raise ResearchUnavailable("research root is not a directory")
+        raise ResearchUnavailable("research root is unavailable", code="research_not_configured") from exc
+    if not is_directory:
+        raise ResearchUnavailable("research root is not a directory", code="research_not_configured")
     return root
 
 
@@ -378,6 +485,14 @@ async def research_status() -> dict[str, Any]:
     quality = state.get("execution_quality") if isinstance(state, dict) else None
     report = _latest_safe_report(root, state)
     bot_online = await asyncio.to_thread(_run_bot_status_check)
+    can_trigger = _can_trigger(state)
+    trigger_unavailable_reason: ResearchUnavailableCode | None = None
+    if can_trigger:
+        try:
+            await _require_research_runner()
+        except ResearchUnavailable as exc:
+            can_trigger = False
+            trigger_unavailable_reason = exc.code
 
     return {
         "week_id": week_id,
@@ -403,7 +518,8 @@ async def research_status() -> dict[str, Any]:
         "report_available": report is not None,
         "report_name": report.name if report is not None else None,
         "notification_status": _notification_status_value(state),
-        "can_trigger": _can_trigger(state),
+        "can_trigger": can_trigger,
+        "trigger_unavailable_reason": trigger_unavailable_reason,
     }
 
 
@@ -469,6 +585,33 @@ def _run_launchctl(arguments: list[str]) -> subprocess.CompletedProcess[bytes]:
     )
 
 
+async def _require_research_runner() -> str:
+    """Read runner readiness without loading or starting an external job."""
+
+    if not _launchd_supported():
+        raise ResearchUnavailable(
+            "launchd job control is only supported on macOS", code="research_runner_unavailable",
+        )
+    label = _research_launchd_label()
+    if not label:
+        raise ResearchUnavailable(
+            "the weekly launchd job label is not configured", code="research_not_configured",
+        )
+    domain = f"gui/{os.getuid()}/{label}"
+    try:
+        checked = await asyncio.to_thread(_run_launchctl, ["/bin/launchctl", "print", domain])
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("Research launchd readiness check failed: %s", exc)
+        raise ResearchUnavailable(
+            "weekly launchd readiness check failed", code="research_runner_unavailable",
+        ) from exc
+    if checked.returncode != 0:
+        raise ResearchUnavailable(
+            "weekly launchd job is not loaded", code="research_runner_unavailable",
+        )
+    return domain
+
+
 async def trigger_research() -> dict[str, Any]:
     """Idempotently submit the fixed weekly launchd job."""
 
@@ -492,25 +635,19 @@ async def trigger_research() -> dict[str, Any]:
             "message": "This week's research is already complete; it will not be recomputed.",
         }
 
-    if not _launchd_supported():
-        raise ResearchUnavailable("launchd job control is only supported on macOS")
-    label = _research_launchd_label()
-    if not label:
-        raise ResearchUnavailable("the weekly launchd job label is not configured")
-
-    domain = f"gui/{os.getuid()}/{label}"
-    print_cmd = ["/bin/launchctl", "print", domain]
+    domain = await _require_research_runner()
     kickstart_cmd = ["/bin/launchctl", "kickstart", domain]
     try:
-        checked = await asyncio.to_thread(_run_launchctl, print_cmd)
-        if checked.returncode != 0:
-            raise ResearchUnavailable("weekly launchd job is not loaded")
         started = await asyncio.to_thread(_run_launchctl, kickstart_cmd)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.warning("Research launchd trigger failed: %s", exc)
-        raise ResearchUnavailable("weekly launchd trigger failed") from exc
+        raise ResearchUnavailable(
+            "weekly launchd trigger failed", code="research_runner_unavailable",
+        ) from exc
     if started.returncode != 0:
-        raise ResearchUnavailable("weekly launchd trigger returned a failure")
+        raise ResearchUnavailable(
+            "weekly launchd trigger returned a failure", code="research_runner_unavailable",
+        )
 
     return {
         "week_id": week_id,

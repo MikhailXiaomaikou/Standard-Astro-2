@@ -34,6 +34,7 @@ class BotChatMessage(BaseModel):
 
 
 class BotChatRequest(BaseModel):
+    provider: console.BotProvider = "codex"
     messages: list[BotChatMessage] = Field(
         ...,
         min_length=1,
@@ -53,6 +54,19 @@ class BotChatRequest(BaseModel):
 class BotChatResponse(BaseModel):
     reply: str
     model: str
+    provider: console.BotProvider
+
+
+class BotProviderStatus(BaseModel):
+    id: console.BotProvider
+    name: str
+    model: str
+    available: bool
+    unavailable_reason: console.CliUnavailableReason | None
+
+
+class BotProvidersResponse(BaseModel):
+    providers: list[BotProviderStatus]
 
 
 class ResearchStatusResponse(BaseModel):
@@ -71,6 +85,7 @@ class ResearchStatusResponse(BaseModel):
     report_name: str | None
     notification_status: str | None
     can_trigger: bool
+    trigger_unavailable_reason: console.ResearchUnavailableCode | None = None
 
 
 class ResearchReportResponse(BaseModel):
@@ -149,14 +164,22 @@ async def bot_chat(
     del request, _operator
     try:
         reply = await console.chat_with_sol(
-            [message.model_dump() for message in req.messages]
+            [message.model_dump() for message in req.messages], provider=req.provider,
         )
-    except console.SolUnavailable:
+    except console.SolUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The linked local model is temporarily unavailable.",
+            detail=exc.public_detail(req.provider),
         ) from None
-    return BotChatResponse(reply=reply, model=console.sol_model())
+    return BotChatResponse(reply=reply, model=console.sol_model(req.provider), provider=req.provider)
+
+
+@router.get("/bot/providers", response_model=BotProvidersResponse)
+async def get_bot_providers(
+    _operator: User = Depends(require_local_operator),
+) -> BotProvidersResponse:
+    del _operator
+    return BotProvidersResponse(providers=await console.bot_providers())
 
 
 @router.get("/research/status", response_model=ResearchStatusResponse)
@@ -166,10 +189,10 @@ async def get_research_status(
     del _operator
     try:
         payload = await console.research_status()
-    except console.ResearchUnavailable:
+    except console.ResearchUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The local research system is temporarily unavailable.",
+            detail=exc.public_detail(),
         ) from None
     return ResearchStatusResponse.model_validate(payload)
 
@@ -181,10 +204,10 @@ async def get_research_report(
     del _operator
     try:
         payload = console.research_report()
-    except console.ResearchUnavailable:
+    except console.ResearchUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The local research system is temporarily unavailable.",
+            detail=exc.public_detail(),
         ) from None
     if payload is None:
         raise HTTPException(status_code=404, detail="No readable weekly research report yet.")
@@ -200,9 +223,9 @@ async def trigger_research(
     del request, _operator
     try:
         payload = await console.trigger_research()
-    except console.ResearchUnavailable:
+    except console.ResearchUnavailable as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="The research run is not configured or could not be started.",
+            detail=exc.public_detail(),
         ) from None
     return ResearchTriggerResponse.model_validate(payload)

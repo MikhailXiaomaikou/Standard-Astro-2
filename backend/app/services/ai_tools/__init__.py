@@ -594,6 +594,13 @@ TOOLS.extend(_REGISTERED_WORKFLOW_TOOL_SCHEMAS)
 # the chat model; the schema stays in TOOLS so dispatch/registry checks apply.
 TOOLS.extend(_GALAXY_RELATION_TOOL_SCHEMAS)
 
+from app.services.ai_tools.newton_sfr import (  # noqa: E402
+    TOOL_SCHEMAS as _NEWTON_SFR_TOOL_SCHEMAS,
+    execute_newton_sfr,
+)
+
+TOOLS.extend(_NEWTON_SFR_TOOL_SCHEMAS)
+
 
 # ── Tool Executors ──
 
@@ -1018,6 +1025,8 @@ async def _execute_tool_inner(
         )
         if storage_error is not None:
             return storage_error
+        if tool_name == "replay_newton_sfr":
+            return await execute_newton_sfr(tool_input)
         if tool_name == "search_objects":
             return await _exec_search(tool_input, python_session_id)
         elif tool_name == "run_adql":

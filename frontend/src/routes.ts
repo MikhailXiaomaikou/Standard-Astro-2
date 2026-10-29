@@ -1,4 +1,5 @@
-// Single source of truth for navigation routes.
+// Single source of truth for navigation routes (sidebar, command palette,
+// onboarding tour).
 //
 // History: M3 (2026-05) deleted /search, /pipeline, /adql, /workspace pages.
 // Before this constant, CommandPalette.tsx and OnboardingOverlay.tsx kept
@@ -11,7 +12,16 @@
 // source of truth for the actual <Route> definitions; this constant lists
 // the subset that should be discoverable via search/tour.
 
+import type { IconName } from "./components/shell/Icon";
+import type { RuntimeConfig } from "./api/client";
+
 export type NavCategory = "primary" | "secondary";
+/** Sidebar section a destination is listed under. */
+export type NavGroup = "workbench" | "library" | "workspace";
+/** Runtime-config flag that must be true for a destination to be listed. */
+export type NavFeatureFlag = {
+  [K in keyof RuntimeConfig]-?: RuntimeConfig[K] extends boolean | undefined ? K : never
+}[keyof RuntimeConfig];
 
 export interface NavRoute {
   id: string;
@@ -20,6 +30,9 @@ export interface NavRoute {
   descKey?: string;
   categoryKey: string;
   category: NavCategory;
+  group: NavGroup;
+  icon: IconName;
+  requires?: NavFeatureFlag;
   keywords?: string;
   /** Selector used by the onboarding tour to highlight a nav link. */
   tourSelector?: string;
@@ -38,12 +51,18 @@ export const BOT_CONSOLE_ENABLED =
   );
 
 export const NAV_ROUTES: readonly NavRoute[] = [
+  // Workbench — where research happens. Primary entries feed the onboarding tour.
+  {
+    id: "nav-home", path: "/", labelKey: "cmd.home", categoryKey: "cmd.cat_nav",
+    category: "secondary", group: "workbench", icon: "home",
+    keywords: "home start overview landing 首页",
+  },
   {
     id: "nav-tasks", path: "/tasks", labelKey: "nav.tasks",
     descKey: "tasks.subtitle", categoryKey: "cmd.cat_nav", category: "primary",
+    group: "workbench", icon: "tasks", requires: "research_tasks_enabled",
     keywords: "research tasks plans results 研究 任务 计划 结果",
   },
-  // Primary destinations — surfaced in main masthead nav and the onboarding tour.
   {
     id: "nav-chat",
     path: "/chat",
@@ -51,6 +70,8 @@ export const NAV_ROUTES: readonly NavRoute[] = [
     descKey: "onboard.chat_desc",
     categoryKey: "cmd.cat_nav",
     category: "primary",
+    group: "workbench",
+    icon: "chat",
     keywords: "ask question chat assistant",
     tourSelector: 'a[href="/chat"]',
   },
@@ -60,7 +81,21 @@ export const NAV_ROUTES: readonly NavRoute[] = [
     labelKey: "cmd.claim_audit",
     categoryKey: "cmd.cat_nav",
     category: "primary",
+    group: "workbench",
+    icon: "audit",
     keywords: "claim audit evidence provenance verify pack",
+  },
+  {
+    id: "nav-research", path: "/research", labelKey: "cmd.research",
+    categoryKey: "cmd.cat_nav", category: "secondary", group: "workbench",
+    icon: "research", requires: "research_workspace_enabled",
+    keywords: "research workspaces sources workflows 科研 工作区",
+  },
+  {
+    id: "nav-foundry", path: "/foundry", labelKey: "nav.foundry",
+    categoryKey: "cmd.cat_nav", category: "secondary", group: "workbench",
+    icon: "foundry", requires: "foundry_candidate_catalog_enabled",
+    keywords: "workflow foundry candidates capability 工作流",
   },
   ...(BOT_CONSOLE_ENABLED ? [{
     id: "nav-bot",
@@ -69,8 +104,12 @@ export const NAV_ROUTES: readonly NavRoute[] = [
     descKey: "bot.subtitle",
     categoryKey: "cmd.cat_nav",
     category: "primary" as const,
+    group: "workbench" as const,
+    icon: "bot" as const,
     keywords: "bot linked research weekly report automation pipeline",
   }] : []),
+
+  // Library — written and observed material.
   {
     id: "nav-papers",
     path: "/papers",
@@ -78,8 +117,32 @@ export const NAV_ROUTES: readonly NavRoute[] = [
     descKey: "onboard.papers_desc",
     categoryKey: "cmd.cat_nav",
     category: "primary",
+    group: "library",
+    icon: "papers",
     keywords: "papers latex drafts share",
     tourSelector: 'a[href="/papers"]',
+  },
+  {
+    id: "nav-observations",
+    path: "/observations",
+    labelKey: "cmd.observations",
+    categoryKey: "cmd.cat_nav",
+    category: "secondary",
+    group: "library",
+    icon: "observations",
+    keywords: "transient supernova alert anomaly observations",
+  },
+
+  // Workspace — people, settings and help.
+  {
+    id: "nav-team",
+    path: "/team",
+    labelKey: "cmd.team",
+    categoryKey: "cmd.cat_nav",
+    category: "secondary",
+    group: "workspace",
+    icon: "team",
+    keywords: "collaborate share team",
   },
   {
     id: "nav-account",
@@ -88,27 +151,10 @@ export const NAV_ROUTES: readonly NavRoute[] = [
     descKey: "onboard.account_desc",
     categoryKey: "cmd.cat_nav",
     category: "primary",
+    group: "workspace",
+    icon: "account",
     keywords: "config preferences settings research profile api keys",
     tourSelector: 'a[href="/account"]',
-  },
-
-  // Secondary destinations — reachable via Cmd+K and footer links but not
-  // featured in the onboarding tour to keep it concise.
-  {
-    id: "nav-team",
-    path: "/team",
-    labelKey: "cmd.team",
-    categoryKey: "cmd.cat_nav",
-    category: "secondary",
-    keywords: "collaborate share team",
-  },
-  {
-    id: "nav-observations",
-    path: "/observations",
-    labelKey: "cmd.observations",
-    categoryKey: "cmd.cat_nav",
-    category: "secondary",
-    keywords: "transient supernova alert anomaly observations",
   },
   {
     id: "nav-help",
@@ -116,9 +162,17 @@ export const NAV_ROUTES: readonly NavRoute[] = [
     labelKey: "cmd.help",
     categoryKey: "cmd.cat_nav",
     category: "secondary",
+    group: "workspace",
+    icon: "help",
     keywords: "documentation guide help",
   },
 ];
+
+/** Whether a destination is available under the loaded runtime config. */
+export function isNavRouteEnabled(route: NavRoute, config: RuntimeConfig | null): boolean {
+  if (!route.requires) return true;
+  return config?.[route.requires] === true;
+}
 
 /** Routes the onboarding tour should highlight, in order. */
 export const TOUR_ROUTES: readonly NavRoute[] = NAV_ROUTES.filter(

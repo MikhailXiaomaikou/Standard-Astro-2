@@ -1,5 +1,7 @@
 """Tests for the FastAPI HTTP endpoints."""
 
+import socket
+from types import SimpleNamespace
 import uuid
 from unittest.mock import AsyncMock, patch
 
@@ -8,6 +10,30 @@ import pytest
 from app.auth import create_access_token, hash_password
 from app.models.schemas import ChatSession, DataFile, PaperDraft, PipelineRun, RunResult, User
 from app.utils.usernames import username_from_email
+
+
+@pytest.fixture
+def offline_search_contract(monkeypatch):
+    """Keep HTTP contract tests from leaving live catalog work behind."""
+    from app.api import data
+
+    network_attempts = []
+    # Fixtures describe HTTP behavior; these coordinates are not a measured
+    # catalog result. Real source access has separate connector/integration tests.
+    coordinates = AsyncMock(return_value=(10.0, 20.0))
+    cache_get = AsyncMock(return_value=None)
+    cache_set = AsyncMock()
+    monkeypatch.setattr(data, "_resolve_search_coordinates", coordinates)
+    monkeypatch.setattr(data, "cache_get", cache_get)
+    monkeypatch.setattr(data, "cache_set", cache_set)
+
+    def deny_network(*_args, **_kwargs):
+        network_attempts.append("unexpected search contract network connection")
+        raise AssertionError(network_attempts[-1])
+
+    monkeypatch.setattr(socket.socket, "connect", deny_network)
+    yield SimpleNamespace(coordinates=coordinates, cache_get=cache_get, cache_set=cache_set)
+    assert not network_attempts, network_attempts
 
 
 class TestHealthEndpoint:
@@ -241,11 +267,41 @@ class TestPaperDraftPrivacy:
 
 
 class TestDataSearchEndpoint:
-    async def test_search_returns_list(self, app_client):
-        """Search endpoint should return a list (even if connectors error out)."""
-        resp = await app_client.get("/api/data/search", params={"q": "M31"})
+    async def test_search_returns_list(self, app_client, offline_search_contract):
+        """The real endpoint serializes successful source rows without live I/O."""
+        from app.connectors.base import AstroObject
+
+        sources = ["sdss", "gaia", "simbad"]
+        connectors = {
+            source: SimpleNamespace(search=AsyncMock(return_value=[AstroObject(
+                source=source, object_id=f"fixture-{source}", name="HTTP fixture row",
+                ra=10.0 + index, dec=20.0,
+            )]))
+            for index, source in enumerate(sources)
+        }
+        with patch("app.api.data.get_connector", side_effect=connectors.__getitem__) as get_connector:
+            resp = await app_client.get("/api/data/search", params={"q": "M31"})
+
         assert resp.status_code == 200
-        assert isinstance(resp.json(), list)
+        rows = resp.json()
+        assert isinstance(rows, list)
+        assert [
+            {key: row[key] for key in ("source", "object_id", "name", "ra", "dec", "error_type")}
+            for row in rows
+        ] == [
+            {"source": source, "object_id": f"fixture-{source}", "name": "HTTP fixture row",
+             "ra": 10.0 + index, "dec": 20.0, "error_type": None}
+            for index, source in enumerate(sources)
+        ]
+        assert [call.args[0] for call in get_connector.call_args_list] == sources
+        for source, connector in connectors.items():
+            connector.search.assert_awaited_once_with(
+                "M31", ra=10.0 if source != "simbad" else None,
+                dec=20.0 if source != "simbad" else None, radius=0.1,
+            )
+        offline_search_contract.coordinates.assert_awaited_once_with("M31", None, None)
+        assert offline_search_contract.cache_get.await_count == 4
+        assert offline_search_contract.cache_set.await_args.args[1] == rows
 
 
 class TestAlertsEndpoint:
@@ -784,7 +840,7 @@ class TestErrorHandling:
         assert resp.status_code == 400
         assert "Unknown source" in resp.json()["detail"]
 
-    async def test_search_error_includes_error_type(self, app_client):
+    async def test_search_error_includes_error_type(self, app_client, offline_search_contract):
         """Search with a source that fails should include error_type in the result."""
         mock_connector = AsyncMock()
         mock_connector.search = AsyncMock(
@@ -809,6 +865,9 @@ class TestErrorHandling:
         assert error_result["object_id"] == "error"
         assert error_result["error_type"] == "connection"
         assert "retries_attempted" in error_result["extra"]
+        mock_connector.search.assert_awaited_once_with("M31", ra=None, dec=None, radius=0.1)
+        offline_search_contract.coordinates.assert_awaited_once_with("M31", None, None)
+        assert offline_search_contract.cache_set.await_args.args[1] == results
 
 
 class TestPipelineVersioning:

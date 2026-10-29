@@ -63,14 +63,85 @@ jobs:
           printf '%s  %s\n' \
             '9f177129a332735d3637affd20054080d5260815f3ca0809120c05b2c902297f' \
             "$covariance" | sha256sum --check --strict
-      - name: Run tests with coverage (cosmology + shared infra)
-        # cosmology-only repo: solar_system / exoplanet / dormant modules and
-        # their tests were extracted to the standard-astro-verticals repo, so
-        # the whole suite is cosmology + shared/core infrastructure.
+      - name: Run tests with coverage (backend + shared infra)
+        # Keep the complete core suite. The separate mandatory CPU replay job
+        # below ensures missing optional science packages cannot hide a skip.
         run: |
           cd backend
           pip install pytest-cov==5.0.0 pytest-timeout==2.4.0
           python -m pytest tests/ -v --tb=short --cov=app --cov-report=term-missing
+
+  newton-sfr-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      VECLIB_MAXIMUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Check isolated installer safety
+        run: python -m unittest discover -s scripts/tests -p test_setup_v2.py -v
+      - name: Install the dedicated CPU runtime using the Setup installer
+        run: |
+          python -m pip install uv==0.11.7
+          python - <<'PY'
+          import importlib.util
+          import shutil
+          from pathlib import Path
+
+          path = Path("scripts/setup-v2.py").resolve()
+          spec = importlib.util.spec_from_file_location("setup_v2", path)
+          setup = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(setup)
+          setup.prepare_newton_environment(shutil.which("uv"), None)
+          assert setup.newton_dependencies_ready()
+          assert not (Path("backend") / "venv").exists(), "Science install touched the core environment"
+          PY
+      - name: Recompute frozen physics, predictions and bootstrap (no skips)
+        # Run the actual CLI, not the optional-dependency pytest fixture. An
+        # absent torch, failed import, failed hash, or replay mismatch fails CI.
+        run: |
+          backend/newton-venv/bin/python -B backend/app/services/newton_sfr/runner.py > "$RUNNER_TEMP/newton-sfr-result.json"
+          python - <<'PY'
+          import csv
+          import io
+          import json
+          import os
+          from pathlib import Path
+
+          result = json.loads((Path(os.environ["RUNNER_TEMP"]) / "newton-sfr-result.json").read_text())
+          assert result["success"] is True
+          assert result["__tool_status__"] == "EXPLORATORY"
+          assert result["publication_ready"] is False and result["__do_not_claim__"] is True
+          study = result["newton_sfr"]
+          assert study["counts"] == {"train": 1416, "validation": 295, "test": 292,
+                                     "test_components": 223, "targets": 2003, "pairs": 2224}
+          verification = study["verification"]
+          for key in ("all_frozen_hashes_match", "predictions_match_frozen", "metrics_match_frozen",
+                      "bootstrap_matches_frozen", "no_graph_split_leakage", "all_pairs_in_original_training_domain",
+                      "original_forward_and_autograd_executed", "no_training_performed"):
+              assert verification[key] is True, key
+          assert verification["prediction_max_abs_error_dex"] < 1e-9
+          assert verification["tidal_feature_max_abs_error_dex"] < 1e-12
+          assert verification["bootstrap_max_abs_error_dex"] < 1e-9
+          assert verification["verified_bundle_files"] == 67
+          assert verification["verified_original_frozen_references"] == 52
+          assert study["primary_success"] is False
+          assert len(list(csv.DictReader(io.StringIO(result["predictions_csv"])))) == 292
+          assert result["markdown"].strip()
+          print(json.dumps({"counts": study["counts"], "verification": verification}, indent=2))
+          PY
+      - name: Save recomputed replay evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: newton-sfr-replay-${{ github.sha }}
+          path: ${{ runner.temp }}/newton-sfr-result.json
+          if-no-files-found: warn
 
   frontend-test:
     runs-on: ubuntu-latest

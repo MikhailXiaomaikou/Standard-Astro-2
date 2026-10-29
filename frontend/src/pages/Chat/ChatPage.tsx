@@ -64,6 +64,7 @@ import { useUserTools } from "./useUserTools";
 import { useChatExports } from "./useChatExports";
 import { usePaperDraft } from "./usePaperDraft";
 import { useCollaboration } from "./useCollaboration";
+import { Icon } from "../../components/shell/Icon";
 
 // W6 (PART W): "Validate assumptions first" is the new first item in NextStepsPanel.
 // The B3/B4 regression surfaced a missing entry point for proactively verifying the
@@ -1314,8 +1315,8 @@ export default function ChatPage() {
         {aiBackendReady && (
           <div
             style={{
-              background: "rgba(78, 201, 176, 0.07)",
-              border: "1px solid rgba(78, 201, 176, 0.24)",
+              background: "var(--signal-soft)",
+              border: "1px solid color-mix(in srgb, var(--signal) 30%, transparent)",
               borderLeft: "3px solid #4ec9b0",
               padding: "0.45rem 0.75rem",
               borderRadius: 6,
@@ -1333,8 +1334,8 @@ export default function ChatPage() {
         {!aiBackendReady && serverBackendReady === false && (
           <div
             style={{
-              background: "rgba(255, 69, 58, 0.08)",
-              border: "1px solid rgba(255, 69, 58, 0.3)",
+              background: "color-mix(in srgb, var(--danger) 8%, transparent)",
+              border: "1px solid color-mix(in srgb, var(--danger) 30%, transparent)",
               borderLeft: "3px solid var(--color-red)",
               padding: "0.7rem 0.9rem",
               borderRadius: 6,
@@ -1357,7 +1358,7 @@ export default function ChatPage() {
               style={{
                 padding: "0.35rem 0.8rem",
                 background: "var(--color-red)",
-                color: "white",
+                color: "var(--surface)",
                 border: "none",
                 borderRadius: 4,
                 fontSize: "0.82rem",
@@ -1374,9 +1375,9 @@ export default function ChatPage() {
         {!hasKey && serverBackendReady === true && serverBackendList.length > 0 && (
           <div
             style={{
-              background: "rgba(42, 93, 123, 0.07)",
-              border: "1px solid rgba(42, 93, 123, 0.25)",
-              borderLeft: "3px solid #2a5d7b",
+              background: "color-mix(in srgb, var(--info) 7%, transparent)",
+              border: "1px solid color-mix(in srgb, var(--info) 25%, transparent)",
+              borderLeft: "3px solid var(--info)",
               padding: "0.5rem 0.8rem",
               borderRadius: 6,
               margin: "0.4rem 0",
@@ -1391,7 +1392,7 @@ export default function ChatPage() {
         )}
         {aiBackendReady && messages.length === 0 && !loading && (
           <div className="chat-empty">
-            <div className="chat-empty-icon">&#x2728;</div>
+            <div className="chat-empty-icon" aria-hidden="true"><Icon name="sparkle" size={22} /></div>
             <h3>{t("chat.ui.welcome")}</h3>
             <div className="chat-templates-grid">
               {[
@@ -1492,9 +1493,8 @@ export default function ChatPage() {
             disabled={loading || !user}
             title={user ? t("chat.attach_file") : t("chat.attach_sign_in")}
             aria-label={t("chat.attach_file")}
-            style={{ marginRight: 4 }}
           >
-            &#x1F4CE;
+            <Icon name="paperclip" size={18} />
           </button>
           <textarea
             ref={inputRef}
@@ -1509,13 +1509,12 @@ export default function ChatPage() {
           />
           {loading ? (
             <button
-              className="btn-secondary"
+              className="btn-secondary chat-stop-btn"
               onClick={handleStop}
-              style={{ background: "#b00020", color: "#fff", marginRight: 4 }}
               title={t("chat.ui.stop_reply")}
               aria-label={t("chat.ui.stop")}
             >
-              ■ {t("chat.ui.stop")}
+              <Icon name="stop" size={14} /> {t("chat.ui.stop")}
             </button>
           ) : null}
           <button
@@ -1537,7 +1536,7 @@ export default function ChatPage() {
             }
             aria-label={t("chat.ui.send")}
           >
-            &#x2191;
+            <Icon name="arrowUp" size={18} />
           </button>
         </div>
         <span className="chat-input-hint">

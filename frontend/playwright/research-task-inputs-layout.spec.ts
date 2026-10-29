@@ -48,7 +48,7 @@ for (const width of [390, 360]) {
     await page.goto(`/tasks/${taskId}`);
     await expect(page.locator(".task-result-numbers strong").first()).toContainText("67.36");
     await expect(page.locator(".tasks-list button")).toHaveCount(4);
-    await expect(page.locator(".task-events")).toContainText("重试已排队");
+    await expect(page.locator(".task-events")).toContainText("已加入重试队列");
     await expect(page.locator(".task-events")).not.toContainText("task.retry");
     const caveats = page.locator(".task-result > .task-scope, .task-result > .tasks-muted");
     await expect(caveats).toHaveCount(2);

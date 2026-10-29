@@ -6,6 +6,21 @@ kept in sync with the machine-readable registry in
 
 ## Archive Connectors
 
+### Fixed SDSS / NewtonNet study replay
+
+`replay_newton_sfr` reads a separately checksummed local derivative of the
+completed SDSS DR12 legacy MPA-JHU study. It does not use or re-enable the SDSS
+archive connector and does not add a cosmology likelihood. Its source inventory,
+original model/data manifests and saved reference predictions live in
+`backend/data/newton_sfr/manifest.json`; the manifest itself is pinned by
+`backend/app/services/newton_sfr/provenance.py`.
+
+The tool recomputes predictions and grouped uncertainty from the frozen inputs.
+The original labels have already been studied, so the output is an exploratory
+internal grouped test, with publication readiness false. Hash verification proves
+identity with the frozen derivative, not independent validation of the original
+catalogue or a new archive observation. See `docs/NEWTON_SFR.md`.
+
 Current provenance-v2 archive status (source of truth:
 `backend/app/connectors/availability.py` `V2_AVAILABLE_CONNECTORS`):
 

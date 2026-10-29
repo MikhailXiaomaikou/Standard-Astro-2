@@ -75,7 +75,7 @@ TOOL_SCHEMAS = [
                     "type": "string",
                     "enum": list(CATALOG_PROFILES),
                     "description": (
-                        "sdss_mpajhu_csv: columns z, modelMag_r, extinction_r (optional), sfr_tot_p50, "
+                        "sdss_mpajhu_csv: columns z, modelMag_r, extinction_r (required when deriving absolute magnitudes), sfr_tot_p50, "
                         "sfr_tot_p16/p84 (optional), lgm_tot_p50 (optional). generic_absmag_csv: columns "
                         "absmag_r, log_sfr, with optional z, log_sfr_err, log_mstar."
                     ),
@@ -167,6 +167,14 @@ def _round(value: Any, digits: int = 6) -> float | None:
 def _correlations(x: np.ndarray, y: np.ndarray) -> dict[str, Any]:
     from scipy import stats
 
+    if np.ptp(y) == 0.0:
+        return {
+            "n": int(x.size),
+            "pearson_r": None, "pearson_p": None,
+            "spearman_rho": None, "spearman_p": None,
+            "kendall_tau": None, "kendall_p": None,
+            "undefined_reason": "constant response values",
+        }
     pearson = stats.pearsonr(x, y)
     spearman = stats.spearmanr(x, y)
     kendall = stats.kendalltau(x, y)
@@ -195,25 +203,29 @@ def _fits(x: np.ndarray, y: np.ndarray, *, n_bootstrap: int, seed: int) -> dict[
         theil_y = y[index].tolist()
         theil_points = THEIL_SEN_MAX_POINTS
     theil = linear_regression(theil_x, theil_y, method="theil_sen")
+
+    def interval(value: Any) -> list[float | None] | None:
+        return [_finite(item) for item in value] if isinstance(value, (list, tuple)) else None
+
     out = {
         "pivot_absmag": ABSMAG_PIVOT,
         "model": "log_sfr = intercept + slope * (M_r - pivot_absmag)",
-        "ols_slope": ols.get("slope"),
-        "ols_intercept": ols.get("intercept"),
-        "ols_slope_stderr": ols.get("slope_stderr"),
-        "ols_slope_ci_16_84": ols.get("slope_ci_16_84"),
-        "ols_intercept_ci_16_84": ols.get("intercept_ci_16_84"),
-        "ols_residual_rms": ols.get("residual_rms"),
+        "ols_slope": _finite(ols.get("slope")),
+        "ols_intercept": _finite(ols.get("intercept")),
+        "ols_slope_stderr": _finite(ols.get("slope_stderr")),
+        "ols_slope_ci_16_84": interval(ols.get("slope_ci_16_84")),
+        "ols_intercept_ci_16_84": interval(ols.get("intercept_ci_16_84")),
+        "ols_residual_rms": _finite(ols.get("residual_rms")),
         "n_bootstrap": n_bootstrap,
-        "theil_sen_slope": theil.get("slope"),
-        "theil_sen_intercept": theil.get("intercept"),
-        "theil_sen_slope_ci_95": theil.get("slope_ci_95"),
+        "theil_sen_slope": _finite(theil.get("slope")),
+        "theil_sen_intercept": _finite(theil.get("intercept")),
+        "theil_sen_slope_ci_95": interval(theil.get("slope_ci_95")),
         "theil_sen_points": theil_points,
     }
-    if ols.get("success") is False:
-        out["ols_error"] = ols.get("error")
-    if theil.get("success") is False:
-        out["theil_sen_error"] = theil.get("error")
+    if ols.get("success") is False or out["ols_slope"] is None:
+        out["ols_error"] = ols.get("error") or "OLS slope is not finite"
+    if theil.get("success") is False or out["theil_sen_slope"] is None:
+        out["theil_sen_error"] = theil.get("error") or "Theil-Sen slope is not finite"
     return out
 
 
@@ -237,6 +249,8 @@ def _binned_medians(x: np.ndarray, y: np.ndarray) -> dict[str, Any]:
 
 
 def _relation(x: np.ndarray, y: np.ndarray, *, n_bootstrap: int, seed: int) -> dict[str, Any]:
+    if np.ptp(x) == 0.0:
+        return {"n": int(x.size), "skipped": "constant absolute magnitudes; a slope cannot be estimated"}
     return {
         "correlation": _correlations(x, y),
         "linear_fit": _fits(x, y, n_bootstrap=n_bootstrap, seed=seed),
@@ -290,8 +304,8 @@ def analyze_galaxy_absmag_sfr(inp: dict[str, Any]) -> dict[str, Any]:
     columns = _resolve_columns(header)
     have_absmag = "absmag_r" in columns
     required = ["log_sfr"] + (["absmag_r"] if profile == "generic_absmag_csv" else ["redshift"])
-    if profile == "sdss_mpajhu_csv" and not have_absmag and "mag_r" not in columns:
-        required.append("mag_r")
+    if profile == "sdss_mpajhu_csv" and not have_absmag:
+        required.extend(["mag_r", "extinction_r"])
     missing = [field for field in required if field not in columns]
     if missing:
         return _failure(
@@ -304,13 +318,15 @@ def analyze_galaxy_absmag_sfr(inp: dict[str, Any]) -> dict[str, Any]:
         index = columns.get(field)
         return row[index] if index is not None and index < len(row) else None
 
-    rejected = {"non_numeric": 0, "redshift_cut": 0, "missing_sfr": 0, "missing_magnitude": 0, "nonpositive_redshift": 0}
+    rejected = {"non_numeric": 0, "redshift_cut": 0, "missing_sfr": 0, "missing_magnitude": 0,
+                "missing_extinction": 0, "nonpositive_redshift": 0}
     redshifts: list[float] = []
     mags: list[float] = []
     ext: list[float] = []
     absmags: list[float] = []
     log_sfrs: list[float] = []
     log_sfr_errs: list[float | None] = []
+    invalid_sfr_uncertainties = 0
     log_mstars: list[float | None] = []
     for row in rows:
         log_sfr = _log_quantity(cell(row, "log_sfr"))
@@ -339,9 +355,10 @@ def analyze_galaxy_absmag_sfr(inp: dict[str, Any]) -> dict[str, Any]:
             if mag is None or abs(mag) >= LOG_SENTINEL:
                 rejected["missing_magnitude"] += 1
                 continue
-            extinction = _finite(cell(row, "extinction_r")) if "extinction_r" in columns else 0.0
+            extinction = _finite(cell(row, "extinction_r"))
             if extinction is None or abs(extinction) >= LOG_SENTINEL:
-                extinction = 0.0
+                rejected["missing_extinction"] += 1
+                continue
             mags.append(mag)
             ext.append(extinction)
         redshifts.append(redshift if redshift is not None else math.nan)
@@ -349,6 +366,9 @@ def analyze_galaxy_absmag_sfr(inp: dict[str, Any]) -> dict[str, Any]:
         err = None
         if "log_sfr_err" in columns:
             err = _log_quantity(cell(row, "log_sfr_err"))
+            if err is not None and err < 0.0:
+                err = None
+                invalid_sfr_uncertainties += 1
         elif "log_sfr_p16" in columns and "log_sfr_p84" in columns:
             p16, p84 = _log_quantity(cell(row, "log_sfr_p16")), _log_quantity(cell(row, "log_sfr_p84"))
             err = (p84 - p16) / 2.0 if p16 is not None and p84 is not None and p84 >= p16 else None
@@ -392,6 +412,8 @@ def analyze_galaxy_absmag_sfr(inp: dict[str, Any]) -> dict[str, Any]:
     masses = np.asarray([math.nan if value is None else value for value in log_mstars], dtype=float)[index][finite]
     if x.size < MIN_SAMPLE_SIZE:
         return _failure(f"Only {int(x.size)} galaxies have finite magnitude and SFR values (minimum {MIN_SAMPLE_SIZE}).", "sample_too_small")
+    if np.ptp(x) == 0.0:
+        return _failure("The selected absolute magnitudes are constant; a relation slope cannot be estimated.", "constant_absolute_magnitude")
 
     relations: dict[str, Any] = {"absmag_vs_log_sfr": _relation(x, y, n_bootstrap=n_bootstrap, seed=seed)}
     subsets: dict[str, Any] = {}
@@ -427,6 +449,16 @@ def analyze_galaxy_absmag_sfr(inp: dict[str, Any]) -> dict[str, Any]:
     if not have_absmag:
         limitations.insert(1, "Absolute magnitudes omit the K-correction and evolution correction and assume the Planck 2018 preset distance scale; at z <= 0.05 the K-correction is a tenth-of-a-magnitude effect that should be discussed, not ignored.")
         limitations.append("Peculiar velocities of a few hundred km/s change distance moduli by roughly 0.1-0.3 mag at z ~ 0.02; they are not modelled.")
+        if rejected["missing_extinction"]:
+            limitations.append(
+                f"Excluded {rejected['missing_extinction']} rows with missing extinction; "
+                "the relation only describes rows with usable Galactic extinction corrections."
+            )
+    if invalid_sfr_uncertainties:
+        limitations.append(
+            f"Ignored {invalid_sfr_uncertainties} negative SFR uncertainty values among selected rows; "
+            "those galaxies remain in the analysis, with their uncertainty treated as missing."
+        )
 
     result: dict[str, Any] = {
         "success": True,
@@ -442,6 +474,7 @@ def analyze_galaxy_absmag_sfr(inp: dict[str, Any]) -> dict[str, Any]:
         "source_authority": "user_provided",
         "row_count": int(x.size),
         "catalog": {
+            "claim_scope": "context_only",
             "user_file": path,
             "sha256": digest,
             "profile": profile,
@@ -452,9 +485,11 @@ def analyze_galaxy_absmag_sfr(inp: dict[str, Any]) -> dict[str, Any]:
             "n_after_cuts": n_selected,
             "n_analysed": int(x.size),
             "rejected_rows": rejected,
+            "invalid_sfr_uncertainty_rows": invalid_sfr_uncertainties,
             "subsampled_to_max_rows": subsampled,
         },
         "selection": {
+            "claim_scope": "context_only",
             "redshift_min": z_min, "redshift_max": z_max,
             "redshift_applied": "redshift" in columns,
             "ssfr_split_log10": split if has_mass else None,
@@ -470,7 +505,14 @@ def analyze_galaxy_absmag_sfr(inp: dict[str, Any]) -> dict[str, Any]:
             "log_mstar": _summary(masses[np.isfinite(masses)]) if has_mass else None,
         },
         "method": {
+            "claim_scope": "context_only",
             "absolute_magnitude": magnitude_method,
+            "extinction_policy": (
+                "catalog absolute magnitudes used verbatim; no additional extinction correction applied"
+                if have_absmag else
+                "extinction_r is required; rows with missing extinction (non-finite, non-numeric or sentinel) "
+                "are excluded, never replaced with zero; explicit zero values are retained"
+            ),
             "cosmology_preset": None if have_absmag else COSMOLOGY_PRESET,
             "distance_modulus_range": None if distance_modulus is None else _summary(distance_modulus[finite]),
             "statistics": ["pearson_r", "spearman_rho", "kendall_tau", "ols_bootstrap", "theil_sen", "binned_medians"],
@@ -483,6 +525,7 @@ def analyze_galaxy_absmag_sfr(inp: dict[str, Any]) -> dict[str, Any]:
         "relations": relations,
         "subsets": subsets,
         "datasets_used": [{
+            "claim_scope": "context_only",
             "key": f"user_galaxy_catalog:{digest[:12]}",
             "display_name": path.rsplit("/", 1)[-1],
             "version": digest,
