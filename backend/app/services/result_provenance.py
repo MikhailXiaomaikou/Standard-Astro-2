@@ -169,6 +169,8 @@ _STOCHASTIC_TOOL_SEED_FIELDS: dict[str, str] = {
     "run_nested_sampler": "random_seed",
     "audit_published_constraint": "random_seed",
     "run_research_matrix": "random_seed",
+    # galaxy_absmag_sfr task workflow (2026-10-02): bootstrap + subsampling seed.
+    "analyze_galaxy_absmag_sfr": "random_seed",
 }
 _STOCHASTIC_TOOLS: frozenset[str] = frozenset(_STOCHASTIC_TOOL_SEED_FIELDS)
 
@@ -572,6 +574,9 @@ _COMPUTE_TOOLS = {
     "astro_statistics_toolbox",
     "verify_scalar_derivation",
     "compare_luminosity_distances", "demagnify_sample",
+    # galaxy_absmag_sfr task workflow (2026-10-02): stamps its own
+    # data_origin="user_uploaded"; listed here so classification stays explicit.
+    "analyze_galaxy_absmag_sfr",
 }
 _REFERENCE_TOOLS = {
     "search_literature", "read_arxiv_paper", "extract_literature_tables", "research_workflow", "generate_proposal", "get_followup_recommendation",

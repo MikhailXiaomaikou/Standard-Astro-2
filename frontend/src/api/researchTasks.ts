@@ -1,7 +1,7 @@
 import api, { expectItems } from "./client";
 
 export type TaskStatus = "draft" | "pending" | "queued" | "running" | "completed" | "failed" | "cancel_requested" | "cancelled";
-export type TaskWorkflow = "h0_anchor_comparison" | "desi_dr2_bao_lcdm" | "union3_registered" | "newton_sfr_replay";
+export type TaskWorkflow = "h0_anchor_comparison" | "desi_dr2_bao_lcdm" | "union3_registered" | "galaxy_absmag_sfr" | "newton_sfr_replay";
 export interface AnchorInputs {
   baseline_cosmology: string;
   target_cosmology: string;
@@ -17,10 +17,21 @@ export interface Union3Inputs {
   candidate_id: string;
   workflow_key: string;
 }
+export interface GalaxyAbsmagSfrInputs {
+  user_file: string;
+  catalog_profile: "sdss_mpajhu_csv" | "generic_absmag_csv";
+  redshift_min: number;
+  redshift_max: number;
+  ssfr_split_log10: number;
+  n_bootstrap: 200 | 500 | 1000 | 2000 | 5000;
+  random_seed: number;
+  max_rows: 2000 | 5000 | 20000 | 50000;
+  source_note: string;
+}
 export interface NewtonSfrInputs {
   study: "sdss_newton_sfr_20261004";
 }
-export type TaskInputs = AnchorInputs | BaoInputs | Union3Inputs | NewtonSfrInputs;
+export type TaskInputs = AnchorInputs | BaoInputs | Union3Inputs | GalaxyAbsmagSfrInputs | NewtonSfrInputs;
 export interface TaskScientificSummary {
   status: string;
   source_kind: "audit" | "tool_result" | "none";

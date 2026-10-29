@@ -1302,6 +1302,9 @@ _CITATION_KEYS_BLACKLIST: frozenset[str] = frozenset({
 _NON_EVIDENCE_KEYS: frozenset[str] = frozenset({
     # Input-alias / echoed-argument keys
     "query", "params", "arguments", "kwargs", "research_plan",
+    # Catalog source declarations are user-authored provenance context, never
+    # measured evidence; skip the whole subtree even for structured values.
+    "source_note", "declared_source_note",
     "center_ra", "center_dec", "radius_deg", "parallax_center_mas",
     "pmra_center", "pmdec_center", "ruwe_max",
     "original_radius_deg", "final_radius_deg",

@@ -6,9 +6,15 @@ import hashlib
 import importlib.metadata
 from pathlib import Path
 
-from app.services.research_tasks.contracts import AnchorInputs, BaoInputs, NewtonSfrInputs, Union3Inputs, tool_input
+from app.services.research_tasks.contracts import AnchorInputs, BaoInputs, GalaxyAbsmagSfrInputs, NewtonSfrInputs, Union3Inputs, tool_input
 
-WORKFLOWS = {"h0_anchor_comparison", "desi_dr2_bao_lcdm", "union3_registered", "newton_sfr_replay"}
+WORKFLOWS = {"h0_anchor_comparison", "desi_dr2_bao_lcdm", "union3_registered", "galaxy_absmag_sfr", "newton_sfr_replay"}
+GALAXY_SCOPE = (
+    "Exploratory relation between r-band absolute magnitude and star-formation rate on a "
+    "user-uploaded galaxy catalog. The catalog provenance is user-declared, the sample is "
+    "magnitude limited rather than volume limited, and derived absolute magnitudes carry no "
+    "K-correction. No new measurement or publication-ready claim is made."
+)
 BAO_SCOPE = (
     "DESI DR2 BAO-only flat LCDM study using the registered released mean vector "
     "and covariance. No independent H0 measurement is claimed. "
@@ -25,6 +31,8 @@ def normalize_inputs(workflow: str, inputs: dict) -> dict:
         return BaoInputs.model_validate(inputs).model_dump()
     if workflow == "union3_registered":
         return Union3Inputs.model_validate(inputs).model_dump(mode="json")
+    if workflow == "galaxy_absmag_sfr":
+        return GalaxyAbsmagSfrInputs.model_validate(inputs).model_dump()
     raise ValueError("Unsupported research task workflow")
 
 
@@ -44,6 +52,16 @@ def step_definitions(workflow: str, inputs: dict, *, title: str | None = None) -
     if workflow == "h0_anchor_comparison":
         return [{"key": "compare_anchors", "tool_name": "compare_luminosity_distances",
                  "inputs": tool_input(normalized), "dependencies": [], "position": 0}]
+    if workflow == "galaxy_absmag_sfr":
+        items = [
+            ("analyze_relation", "analyze_galaxy_absmag_sfr", dict(normalized)),
+            ("evidence_graph", "build_evidence_graph", {}),
+            ("verify_facts", "verify_research_facts", {"final_reply": GALAXY_SCOPE}),
+            ("export_report", "export_research_report", {"title": title or "Galaxy absolute magnitude vs SFR research record"}),
+        ]
+        return [{"key": key, "tool_name": tool, "inputs": args,
+                 "dependencies": [previous[0] for previous in items[:position]], "position": position}
+                for position, (key, tool, args) in enumerate(items)]
     selected = {"model": normalized["model"], "dataset_keys": [normalized["dataset"]]}
     items = [
         ("plan_research", "plan_research_program", {"question": "Study DESI DR2 BAO only with flat LCDM; produce an exploratory report."}),
@@ -76,6 +94,10 @@ def runtime_manifest(workflow: str) -> dict:
                       services / "research_program.py",
                       backend / "data" / "cosmology" / "desi_dr2_bao" / "mean.txt",
                       backend / "data" / "cosmology" / "desi_dr2_bao" / "cov.txt"])
+    if workflow == "galaxy_absmag_sfr":
+        paths.extend([services / "ai_tools" / "galaxy_relations.py", services / "astro_statistics.py",
+                      services / "ai_tools_research.py", services / "research_program.py",
+                      backend / "app" / "storage.py"])
     if workflow == "union3_registered":
         paths.extend([services / "union3_research_loop.py", services / "worker_protocol.py",
                       services / "research_tasks" / "formal.py", services / "research_tasks" / "budgets.py",

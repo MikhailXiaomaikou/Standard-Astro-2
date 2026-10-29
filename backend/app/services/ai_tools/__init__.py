@@ -438,6 +438,10 @@ from app.services.ai_tools.object_physics import (  # noqa: E402
     _exec_pulsar_derived,
     _exec_x_ray_spectral_fit,
 )
+from app.services.ai_tools.galaxy_relations import (  # noqa: E402
+    TOOL_SCHEMAS as _GALAXY_RELATION_TOOL_SCHEMAS,
+    analyze_galaxy_absmag_sfr as _exec_analyze_galaxy_absmag_sfr,
+)
 
 # list_user_tools / run_user_tool have no dedicated executor module — they are
 # dispatched inline to app.services.user_tools — so their schemas stay here.
@@ -584,6 +588,12 @@ from app.services.ai_tools_registered_workflows import (  # noqa: E402
 )
 TOOLS.extend(_REGISTERED_WORKFLOW_TOOL_SCHEMAS)
 
+# Task-layer-only analysis tool (2026-10-02): dispatched by the research task
+# coordinator for the galaxy_absmag_sfr workflow. It is deliberately absent from
+# every prompt-module manifest, so build_allowed_tools() never exposes it to
+# the chat model; the schema stays in TOOLS so dispatch/registry checks apply.
+TOOLS.extend(_GALAXY_RELATION_TOOL_SCHEMAS)
+
 from app.services.ai_tools.newton_sfr import (  # noqa: E402
     TOOL_SCHEMAS as _NEWTON_SFR_TOOL_SCHEMAS,
     execute_newton_sfr,
@@ -603,6 +613,7 @@ _OWNED_STORAGE_TOOL_FIELDS: dict[str, tuple[str, ...]] = {
     "analyze_spectrum": ("fits_path",),
     "analyze_spectrum_pro": ("fits_path",),
     "fit_line_lfr": ("user_file",),
+    "analyze_galaxy_absmag_sfr": ("user_file",),
     "process_image": ("fits_path", "fits_paths"),
     "read_fits_header": ("fits_path",),
     "run_pipeline": ("input_data_id",),
@@ -1107,6 +1118,10 @@ async def _execute_tool_inner(
             return await _exec_fit_isochrone(tool_input, python_session_id)
         elif tool_name == "get_async_job_status":
             return _exec_get_async_job_status(tool_input, user_id=user_id)
+        elif tool_name == "analyze_galaxy_absmag_sfr":
+            # Owner-scoped user_file was resolved above; the statistics are
+            # CPU-bound numpy/scipy work, so keep them off the event loop.
+            return await asyncio.to_thread(_exec_analyze_galaxy_absmag_sfr, tool_input)
         # ── H1 split (2026-05-26): cosmology centralized dispatch ──
         # Deployment-readiness introspection scans this function body for
         # quoted tool names. Keep this inventory in sync with COSMOLOGY_TOOL_NAMES:

@@ -142,7 +142,7 @@ async def project_task(db, task, plan_version=None):
             lifecycle = {"FAILED_RETRYABLE": "failed", "FAILED_FINAL": "failed"}.get(audit.lifecycle_status, audit.lifecycle_status.lower())
     else:
         jobs = {row.job_id: row for row in records["job"]}
-        source = next((jobs.get(step.result_job_id) for step in steps if step.key in {"run_likelihood", "run_matrix", "compare_anchors", "replay_newton_sfr"}), None)
+        source = next((jobs.get(step.result_job_id) for step in steps if step.key in {"run_likelihood", "run_matrix", "compare_anchors", "analyze_relation", "replay_newton_sfr"}), None)
         if source is None and task.mode == "record_only" and jobs:
             source = max(jobs.values(), key=lambda row: row.created_at)
             lifecycle = source.status.lower()

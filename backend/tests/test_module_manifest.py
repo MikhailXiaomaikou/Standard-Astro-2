@@ -136,6 +136,10 @@ _RETAINED_UNMANIFESTED_TOOLS = frozenset({
     "reduce_ccd_image", "solve_astrometry", "extract_photometry", "extract_sources",
     "fit_isochrone", "fit_sersic_morphology", "pulsar_derived_quantities",
     "x_ray_spectral_fit", "fit_rv_orbit",
+    # Task-layer-only analysis tool (2026-10-02): the galaxy_absmag_sfr research
+    # task workflow dispatches it directly; it is intentionally hidden from the
+    # chat model (test_galaxy_absmag_sfr_tool pins that exclusion).
+    "analyze_galaxy_absmag_sfr",
 })
 
 

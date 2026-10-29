@@ -7,8 +7,10 @@ Shared instructions for Claude Code, Codex, Cursor, and other coding agents.
 
 Build a useful, auditable research workbench for observational cosmology.
 Version 2.1 also includes the explicitly requested, fixed NewtonNet/SDSS SFR
-replay in `docs/NEWTON_SFR.md`. This narrow galaxy-study extension does not
-enable general new-catalogue inference or revive removed astronomy modules.
+replay in `docs/NEWTON_SFR.md`. The bounded `galaxy_absmag_sfr` coursework
+workflow separately analyses user-uploaded CSV catalogs as documented in
+`docs/research/GALAXY_ABSMAG_SFR_SEMESTER_GUIDE.zh-CN.md`. Neither extension
+enables new-catalogue NewtonNet inference or revives removed astronomy modules.
 Describe support from the active tools, registered data, and tested execution paths.
 
 - Follow the user's current goal. Make routine, reversible decisions within
