@@ -73,12 +73,26 @@ def _validate_input_schema(schema: Any) -> dict[str, Any]:
     return cleaned
 
 
-def _known_platform_tool_names() -> set[str] | None:
+def _macro_step_tool_names() -> frozenset[str]:
+    """Platform tools a macro step may call in this deployment.
+
+    A macro is a second route to the dispatcher, so it gets the same exposure
+    policy as a model tool call rather than the full registry. Fails closed:
+    if the policy cannot be loaded, no step is acceptable.
+    """
     try:
-        from app.services.ai_tools import TOOLS
-    except Exception:
-        return None
-    return {str(tool.get("name")) for tool in TOOLS if isinstance(tool, dict) and tool.get("name")}
+        from app.services.ai_tools import exposed_tool_names
+
+        return exposed_tool_names() - DISALLOWED_STEP_TOOLS
+    except Exception as exc:
+        raise UserToolError("platform tool registry is unavailable") from exc
+
+
+def _check_step_tool(idx: int, tool_name: str, allowed: frozenset[str]) -> None:
+    if tool_name in DISALLOWED_STEP_TOOLS:
+        raise UserToolError(f"step {idx} cannot call {tool_name}")
+    if tool_name not in allowed:
+        raise UserToolError(f"step {idx} references unknown platform tool: {tool_name}")
 
 
 def _validate_steps(steps: Any) -> list[dict[str, Any]]:
@@ -87,7 +101,7 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
     if len(steps) > 8:
         raise UserToolError("a user tool can contain at most 8 steps")
 
-    known_tools = _known_platform_tool_names()
+    allowed_tools = _macro_step_tool_names()
     cleaned: list[dict[str, Any]] = []
     for idx, step in enumerate(steps, start=1):
         if not isinstance(step, dict):
@@ -95,10 +109,7 @@ def _validate_steps(steps: Any) -> list[dict[str, Any]]:
         tool_name = str(step.get("tool_name") or "").strip()
         if not tool_name:
             raise UserToolError(f"step {idx} is missing tool_name")
-        if tool_name in DISALLOWED_STEP_TOOLS:
-            raise UserToolError(f"step {idx} cannot call {tool_name}")
-        if known_tools is not None and tool_name not in known_tools:
-            raise UserToolError(f"step {idx} references unknown platform tool: {tool_name}")
+        _check_step_tool(idx, tool_name, allowed_tools)
         template = step.get("input", {})
         if not isinstance(template, dict):
             raise UserToolError(f"step {idx}.input must be an object")
@@ -231,9 +242,32 @@ async def execute_user_tool(
 
     from app.services.ai_tools import execute_tool  # lazy import avoids cycle
 
+    # Saved definitions outlive the configuration they were validated under
+    # (focus, feature flags, an older release), so every run re-checks every
+    # step before the first one executes.
+    steps = definition.get("steps") or []
+    try:
+        allowed_tools = _macro_step_tool_names()
+        for idx, step in enumerate(steps, start=1):
+            _check_step_tool(
+                idx,
+                str(step.get("tool_name") or "") if isinstance(step, dict) else "",
+                allowed_tools,
+            )
+    except UserToolError as exc:
+        return {
+            "success": False,
+            "__tool_status__": "FAILED",
+            "error_class": "user_tool_step_not_allowed",
+            "error": str(exc),
+            "tool_id": definition.get("tool_id"),
+            "steps_run": 0,
+            "step_results": [],
+        }
+
     step_results: list[dict[str, Any]] = []
     status = "COMPLETED"
-    for idx, step in enumerate(definition.get("steps") or [], start=1):
+    for idx, step in enumerate(steps, start=1):
         tool_name = str(step.get("tool_name") or "")
         rendered_input: dict[str, Any] = {}
         try:

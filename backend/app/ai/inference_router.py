@@ -1175,6 +1175,11 @@ class LocalBackend(OpenAICompatibleBackend):
         runs in a fresh empty directory, loads no project skills, and is never
         given auto/yolo permission. Platform secrets remain outside the child
         env.
+
+        An argv prompt is readable by every local account through the process
+        table. ``KIMI_CLI_PROMPT_VIA_STDIN=1`` opts in to piping the prompt on
+        stdin instead (no ``--prompt`` argument), for CLI builds that read a
+        piped prompt.
         """
         command = os.getenv("KIMI_CLI_COMMAND", "kimi")
         cli_path = shutil.which(command) or command
@@ -1184,6 +1189,7 @@ class LocalBackend(OpenAICompatibleBackend):
         retry_note: str | None = None
         child_env = _cli_child_env()
         child_env["KIMI_CODE_NO_AUTO_UPDATE"] = "1"
+        prompt_via_stdin = _env_flag("KIMI_CLI_PROMPT_VIA_STDIN")
 
         for attempt in range(attempts):
             with tempfile.TemporaryDirectory(prefix="standard-astro-kimi-cli-") as tmp:
@@ -1200,8 +1206,9 @@ class LocalBackend(OpenAICompatibleBackend):
                     "Standard Astro JSON bridge protocol below.\n\n"
                     + bridge_prompt
                 )
-                prompt_bytes = len(prompt.encode("utf-8"))
-                if prompt_bytes > _KIMI_CLI_MAX_PROMPT_BYTES:
+                prompt_payload = prompt.encode("utf-8")
+                prompt_bytes = len(prompt_payload)
+                if not prompt_via_stdin and prompt_bytes > _KIMI_CLI_MAX_PROMPT_BYTES:
                     raise InferenceError(
                         "Kimi CLI bridge prompt exceeds the 120 KiB argv safety "
                         f"limit ({prompt_bytes} bytes); shorten this request"
@@ -1210,8 +1217,10 @@ class LocalBackend(OpenAICompatibleBackend):
                     cli_path,
                     "--model",
                     model_profile.resolved_model_id or "kimi-code/k3",
-                    "--prompt",
-                    prompt,
+                ]
+                if not prompt_via_stdin:
+                    cmd += ["--prompt", prompt]
+                cmd += [
                     "--output-format",
                     "stream-json",
                     "--skills-dir",
@@ -1220,14 +1229,22 @@ class LocalBackend(OpenAICompatibleBackend):
                 try:
                     proc = await asyncio.create_subprocess_exec(
                         *cmd,
-                        stdin=asyncio.subprocess.DEVNULL,
+                        stdin=(
+                            asyncio.subprocess.PIPE
+                            if prompt_via_stdin
+                            else asyncio.subprocess.DEVNULL
+                        ),
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE,
                         cwd=tmp,
                         env=child_env,
                     )
                     stdout, stderr = await asyncio.wait_for(
-                        proc.communicate(),
+                        (
+                            proc.communicate(prompt_payload)
+                            if prompt_via_stdin
+                            else proc.communicate()
+                        ),
                         timeout=timeout,
                     )
                 except asyncio.TimeoutError as exc:

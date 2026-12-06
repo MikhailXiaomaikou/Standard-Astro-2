@@ -7,6 +7,7 @@ import logging
 import re
 import tarfile
 import xml.etree.ElementTree as ET
+import zlib
 from typing import Any
 
 import httpx
@@ -39,6 +40,11 @@ class ArxivTableResponse(BaseModel):
 
 _MAX_TABLE_ROWS = 200
 _MAX_SOURCE_BYTES = 8_000_000
+# Ceiling on one e-print after its gzip layer is removed. A few megabytes of
+# gzip can expand a thousandfold, so the expansion is bounded on its own.
+_MAX_EXPANDED_SOURCE_BYTES = 64_000_000
+_MAX_HTML_BYTES = 30_000_000
+_MAX_METADATA_BYTES = 2_000_000
 _MAX_TEX_FILES = 40
 _MAX_TEX_CHARS = 3_000_000
 _ARXIV_ID_RE = re.compile(r"^[\d]{4}\.[\d]{4,5}$|^[a-z-]+/[\d]{7}$", re.I)
@@ -462,13 +468,72 @@ def _decode_bytes(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
+class _ResponseTooLarge(ValueError):
+    """A remote body or its decompressed form exceeded the configured limit."""
+
+
+async def _get_bounded(
+    client: httpx.AsyncClient, url: str, limit: int
+) -> tuple[int, bytes, str]:
+    """GET ``url`` while reading at most ``limit`` body bytes.
+
+    Returns ``(status_code, body, encoding)``. The body is consumed as a
+    stream and the transfer is abandoned as soon as it exceeds ``limit``, so
+    an oversized or endless response is never buffered whole.
+    """
+    async with client.stream("GET", url) as resp:
+        if resp.status_code != 200:
+            return resp.status_code, b"", "utf-8"
+        body = bytearray()
+        async for chunk in resp.aiter_bytes():
+            body += chunk
+            if len(body) > limit:
+                raise _ResponseTooLarge(
+                    f"response from {resp.url.host} exceeds {limit} bytes"
+                )
+        return resp.status_code, bytes(body), resp.encoding or "utf-8"
+
+
+def _decode_body(body: bytes, encoding: str) -> str:
+    try:
+        return body.decode(encoding, errors="replace")
+    except LookupError:
+        return body.decode("utf-8", errors="replace")
+
+
+def _gunzip_bounded(raw: bytes, limit: int) -> bytes:
+    """Remove a gzip layer incrementally, never producing more than ``limit``.
+
+    Data that is not gzip (a plain tar, TeX or PDF e-print) is returned
+    unchanged; a corrupt gzip stream is treated the same way.
+    """
+    if not raw.startswith(b"\x1f\x8b"):
+        return raw
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+            expanded = stream.read(limit + 1)
+    except (OSError, EOFError, zlib.error):
+        return raw
+    if len(expanded) > limit:
+        raise _ResponseTooLarge(f"decompressed arXiv source exceeds {limit} bytes")
+    return expanded
+
+
 def _source_texts_from_eprint(raw: bytes) -> list[str]:
     if len(raw) > _MAX_SOURCE_BYTES:
-        raw = raw[:_MAX_SOURCE_BYTES]
+        raise _ResponseTooLarge(
+            f"compressed arXiv source exceeds {_MAX_SOURCE_BYTES} bytes"
+        )
+
+    # arXiv serves an e-print as a gzip'd tar, a gzip'd single file, or a
+    # plain file. The gzip layer is removed first under a hard ceiling, and
+    # the tar is then read uncompressed ("r:"), so tarfile can never be made
+    # to inflate a decompression bomb while it walks the archive.
+    expanded = _gunzip_bounded(raw, _MAX_EXPANDED_SOURCE_BYTES)
 
     texts: list[str] = []
     try:
-        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:*") as archive:
+        with tarfile.open(fileobj=io.BytesIO(expanded), mode="r:") as archive:
             for member in archive.getmembers():
                 if len(texts) >= _MAX_TEX_FILES:
                     break
@@ -487,11 +552,7 @@ def _source_texts_from_eprint(raw: bytes) -> list[str]:
     except tarfile.TarError:
         pass
 
-    try:
-        decompressed = gzip.decompress(raw)
-        return [_decode_bytes(decompressed)]
-    except OSError:
-        return [_decode_bytes(raw)]
+    return [_decode_bytes(expanded)]
 
 
 async def _fetch_arxiv_metadata(client: httpx.AsyncClient, arxiv_id: str) -> dict[str, Any]:
@@ -501,10 +562,14 @@ async def _fetch_arxiv_metadata(client: httpx.AsyncClient, arxiv_id: str) -> dic
         "source_url": f"https://arxiv.org/abs/{arxiv_id}",
     }
     try:
-        resp = await client.get(f"https://export.arxiv.org/api/query?id_list={arxiv_id}")
-        if resp.status_code != 200:
+        status_code, body, encoding = await _get_bounded(
+            client,
+            f"https://export.arxiv.org/api/query?id_list={arxiv_id}",
+            _MAX_METADATA_BYTES,
+        )
+        if status_code != 200:
             return metadata
-        root = ET.fromstring(resp.text)
+        root = ET.fromstring(_decode_body(body, encoding))
         ns = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
         entry = root.find("atom:entry", ns)
         if entry is None:
@@ -1040,9 +1105,11 @@ async def extract_arxiv_tables_payload(arxiv_id_raw: str) -> dict[str, Any]:
 
         try:
             html_url = f"https://ar5iv.labs.arxiv.org/html/{arxiv_id}"
-            resp = await client.get(html_url)
-            if resp.status_code == 200:
-                html_text = resp.text
+            status_code, body, encoding = await _get_bounded(
+                client, html_url, _MAX_HTML_BYTES
+            )
+            if status_code == 200:
+                html_text = _decode_body(body, encoding)
                 all_tables = _parse_html_tables(html_text)
         except Exception as exc:
             logger.warning("ar5iv fetch failed for %s: %s", arxiv_id, exc)
@@ -1050,9 +1117,11 @@ async def extract_arxiv_tables_payload(arxiv_id_raw: str) -> dict[str, Any]:
         if not all_tables:
             try:
                 src_url = f"https://arxiv.org/e-print/{arxiv_id}"
-                resp = await client.get(src_url)
-                if resp.status_code == 200:
-                    for text in _source_texts_from_eprint(resp.content):
+                status_code, body, _encoding = await _get_bounded(
+                    client, src_url, _MAX_SOURCE_BYTES
+                )
+                if status_code == 200:
+                    for text in _source_texts_from_eprint(body):
                         if sum(len(t.get("rows") or []) for t in all_tables) > _MAX_TABLE_ROWS * 10:
                             break
                         # Each _parse_latex_tables call restarts its index at 0,

@@ -120,8 +120,11 @@ _UNRESOLVED_TOOL_VERSIONS = {"", "dev", "unknown", "unset", "none"}
 
 
 def _runtime_is_production() -> bool:
+    # Imported here: this module is otherwise free of application imports.
+    from app.config import is_production
+
     return (
-        os.getenv("ENV", "").strip().lower() == "production"
+        is_production()
         or bool(os.getenv("RENDER_SERVICE_ID", "").strip())
         or bool(os.getenv("RENDER_SERVICE_NAME", "").strip())
     )
@@ -858,6 +861,10 @@ def normalize_tool_result(
     """
     if not isinstance(result, dict):
         result = {"value": result}
+    if result.get("error_class") == "unknown_tool":
+        # The name of a refused, unregistered tool is text the model wrote; the
+        # banner and the receipt must not repeat it as if the platform said it.
+        tool_name = _displayable_tool_name(tool_name)
     # The dispatcher stamps the authoritative receipt for *this* execution.
     # A tool-returned envelope is untrusted payload: allowing it to overwrite
     # run_id/query_hash/tool_version/source made stale or caller-forged receipts
@@ -1038,6 +1045,13 @@ def _sanitize_error_message(err: str) -> str:
     for pat, replacement in _INSTRUCTION_LIKE_TOKENS.items():
         cleaned = _re.sub(pat, replacement, cleaned, flags=_re.IGNORECASE)
     return cleaned
+def _displayable_tool_name(tool_name: str) -> str:
+    # Imported lazily: ai_tools imports this module while it is being loaded.
+    from app.services.ai_tools import display_tool_name
+
+    return display_tool_name(tool_name)
+
+
 def _inject_empty_banner(result: dict[str, Any], tool_name: str) -> dict[str, Any]:
     """F2.1: prepend a machine-readable banner so the LLM cannot miss it.
     Model sees __tool_status__, __do_not_claim__, __message_to_model__,

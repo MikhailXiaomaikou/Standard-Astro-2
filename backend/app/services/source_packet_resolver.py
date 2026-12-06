@@ -9,6 +9,7 @@ import ipaddress
 import io
 import json
 import math
+import os
 import re
 import socket
 import subprocess
@@ -59,6 +60,14 @@ _PDF_MAX_ADDRESS_SPACE_BYTES = 512 * 1024 * 1024
 _PDF_MAX_PAGES = 512
 _PDF_MAX_TEXT_BYTES = _MAX_EXPANDED_BYTES
 _HTTPS_PROXY_SYNTHETIC_NETWORK = ipaddress.ip_network("198.18.0.0/15")
+# RFC 6052 well-known NAT64 prefix: the low 32 bits are the IPv4 destination
+# the translator contacts, so the address is only as public as that IPv4 host.
+_NAT64_WELL_KNOWN_NETWORK = ipaddress.ip_network("64:ff9b::/96")
+# RFC 8215 local-use NAT64 prefix: never a public destination.
+_NAT64_LOCAL_USE_NETWORK = ipaddress.ip_network("64:ff9b:1::/48")
+_PROXY_SYNTHETIC_DNS_ENV = "SOURCE_RESOLVER_ALLOW_PROXY_SYNTHETIC_DNS"
+# Parser children receive only these variables, never platform credentials.
+_WORKER_ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "SYSTEMROOT")
 
 # Untrusted PDF parsing happens in a fresh interpreter, never in the API
 # process.  The worker installs limits before importing pdfminer, suppresses
@@ -290,9 +299,89 @@ def _require_safe_https_url(value: str) -> str:
         address = ipaddress.ip_address(hostname)
     except ValueError:
         return value
-    if not address.is_global:
+    if not _is_public_address(address):
         raise SourceResolutionError("Private source hosts are forbidden.", code="ssrf_blocked")
     return value
+
+
+def _is_public_address(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> bool:
+    """Return True only for a destination on the public Internet.
+
+    ``is_global`` alone is not enough: it reports the NAT64 well-known prefix,
+    IPv4-compatible ``::/96``, deprecated site-local and multicast space as
+    global, and its treatment of IPv4-mapped, 6to4 and Teredo addresses has
+    changed between Python releases. Addresses that embed an IPv4 destination
+    are judged by that destination; tunnel prefixes are refused outright.
+    """
+    if isinstance(address, ipaddress.IPv6Address):
+        mapped = address.ipv4_mapped
+        if mapped is not None:
+            return _is_public_address(mapped)
+        if address in _NAT64_LOCAL_USE_NETWORK:
+            return False
+        if address in _NAT64_WELL_KNOWN_NETWORK:
+            return _is_public_address(
+                ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+            )
+        if (
+            address.sixtofour is not None
+            or address.teredo is not None
+            or address.is_site_local
+        ):
+            return False
+    return bool(
+        address.is_global
+        and not address.is_multicast
+        and not address.is_reserved
+        and not address.is_loopback
+        and not address.is_link_local
+        and not address.is_unspecified
+    )
+
+
+def _proxy_synthetic_dns_allowed() -> bool:
+    """Whether a DNS answer inside 198.18.0.0/15 may stand for a public host.
+
+    Managed HTTPS proxies on developer machines synthesize RFC 2544 benchmark
+    addresses for public names. Hosted production has no such proxy, so there
+    the range is an internal destination unless the operator opts in.
+    """
+    raw = os.getenv(_PROXY_SYNTHETIC_DNS_ENV, "").strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    hosted_production = (
+        os.getenv("ENV", "dev").strip().lower() in {"prod", "production"}
+        or bool(os.getenv("RENDER_SERVICE_ID", "").strip())
+        or bool(os.getenv("RENDER_SERVICE_NAME", "").strip())
+    )
+    return not hosted_production
+
+
+def _validated_public_addresses(records: list[Any]) -> tuple[str, ...]:
+    try:
+        addresses = list(
+            dict.fromkeys(ipaddress.ip_address(record[4][0]) for record in records)
+        )
+    except ValueError as exc:
+        raise SourceResolutionError(
+            "Private source hosts are forbidden.", code="ssrf_blocked"
+        ) from exc
+    # Direct 198.18/15 URL literals are always rejected by
+    # _require_safe_https_url; only a hostname resolution may use this range.
+    allow_synthetic = _proxy_synthetic_dns_allowed()
+
+    def public_or_proxy_synthetic(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        return _is_public_address(address) or (
+            allow_synthetic and address in _HTTPS_PROXY_SYNTHETIC_NETWORK
+        )
+
+    if not addresses or any(not public_or_proxy_synthetic(value) for value in addresses):
+        raise SourceResolutionError("Private source hosts are forbidden.", code="ssrf_blocked")
+    return tuple(str(value) for value in addresses)
 
 
 async def _require_public_dns(hostname: str) -> tuple[str, ...]:
@@ -304,18 +393,25 @@ async def _require_public_dns(hostname: str) -> tuple[str, ...]:
         raise SourceResolutionError(
             "Source host could not be resolved.", code="dns_unavailable", retryable=True
         ) from exc
-    addresses = list(
-        dict.fromkeys(ipaddress.ip_address(record[4][0]) for record in records)
-    )
-    # Managed HTTPS proxies may synthesize RFC 2544 benchmark addresses for
-    # public DNS names. Direct 198.18/15 URL literals are still rejected by
-    # _require_safe_https_url; only a hostname resolution may use this range.
-    def public_or_proxy_synthetic(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-        return address.is_global or address in _HTTPS_PROXY_SYNTHETIC_NETWORK
+    return _validated_public_addresses(records)
 
-    if not addresses or any(not public_or_proxy_synthetic(value) for value in addresses):
-        raise SourceResolutionError("Private source hosts are forbidden.", code="ssrf_blocked")
-    return tuple(str(value) for value in addresses)
+
+def require_public_https_url(value: str) -> tuple[str, ...]:
+    """Synchronous URL and DNS check for clients that cannot use ``_download``.
+
+    Returns the validated addresses. The caller's HTTP client resolves the
+    name again, so this narrows but does not close the DNS-rebinding window
+    that the pinned transport in ``_download`` closes; call it for every hop.
+    """
+    url = _require_safe_https_url(value)
+    hostname = _canonical_httpx_hostname(str(urlparse(url).hostname))
+    try:
+        records = socket.getaddrinfo(hostname, 443, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise SourceResolutionError(
+            "Source host could not be resolved.", code="dns_unavailable", retryable=True
+        ) from exc
+    return _validated_public_addresses(records)
 
 
 class _PinnedAsyncNetworkBackend:
@@ -497,6 +593,11 @@ def _plain_text_document(
     }
 
 
+def _worker_env() -> dict[str, str]:
+    """Minimal environment for the untrusted-document parser child."""
+    return {key: os.environ[key] for key in _WORKER_ENV_KEEP if key in os.environ}
+
+
 def _extract_pdf_text(payload: bytes) -> str:
     if len(payload) > _MAX_RESPONSE_BYTES:
         raise SourceResolutionError(
@@ -511,6 +612,7 @@ def _extract_pdf_text(payload: bytes) -> str:
             timeout=_PDF_EXTRACTION_TIMEOUT_SECONDS,
             check=False,
             start_new_session=True,
+            env=_worker_env(),
         )
     except subprocess.TimeoutExpired as exc:
         raise SourceResolutionError(

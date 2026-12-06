@@ -21,6 +21,7 @@ import traceback
 import uuid
 from contextlib import contextmanager
 from types import ModuleType
+from typing import Any
 
 from app.services._kv_store import JsonKvStore, KvStoreIntegrityError
 
@@ -638,6 +639,8 @@ class CodeExecutionResult:
         self.duration_ms: int = 0
         self.exit_code: int | None = None
         self.completed_code_prefix: str = ""
+        # JSON data for variables a caller requested by name (subprocess backend)
+        self.values: dict[str, Any] = {}
 
 
 @contextmanager
@@ -1022,12 +1025,14 @@ def _dispatch_subprocess(
     code: str,
     timeout_seconds: float | None = None,
     session_id: str = "default",
+    context: dict | None = None,
+    return_variables: tuple[str, ...] = (),
 ) -> CodeExecutionResult | None:
     """Run `code` in the subprocess sandbox backend.
 
     Returns a CodeExecutionResult on success, or None if the backend could
-    not be used (import failure, unsupported platform). Falls back caller
-    to the in-process path on None.
+    not be used (import failure, unsupported platform). The caller refuses
+    execution on None; it never falls back to the in-process path.
     """
     try:
         from app.config import settings as _settings
@@ -1044,12 +1049,18 @@ def _dispatch_subprocess(
     effective_code = replay_prefix + code if replay_prefix else code
 
     backend = SubprocessBackend()
+    extra: dict[str, Any] = {}
+    if context:
+        extra["context"] = context
+    if return_variables:
+        extra["return_variables"] = tuple(return_variables)
     try:
         raw = backend.execute(
             effective_code,
             timeout=int(timeout_seconds or _settings.sandbox_timeout_seconds),
             memory_bytes=_settings.sandbox_memory_bytes,
             cache_context=_collect_subprocess_cache_context(session_id),
+            **extra,
         )
     except Exception as e:
         logger.warning("subprocess sandbox backend raised: %s", e)
@@ -1066,6 +1077,7 @@ def _dispatch_subprocess(
     result.backend = raw.backend
     result.duration_ms = raw.duration_ms
     result.exit_code = raw.exit_code
+    result.values = dict(getattr(raw, "values", None) or {})
     if not raw.success:
         failing_line = _last_string_traceback_line(raw.stderr)
         if failing_line is not None:
@@ -1112,12 +1124,16 @@ def execute_python(
     context: dict | None = None,
     session_id: str = "default",
     timeout_seconds: float | None = None,
+    return_variables: tuple[str, ...] = (),
 ) -> CodeExecutionResult:
     """Execute Python code in a sandboxed environment.
 
     Args:
         code: Python source code to execute
         context: Optional dict of variables to inject (e.g., data from previous tool calls)
+        return_variables: Names whose values the caller needs back as JSON
+            data in ``result.values`` (subprocess backend; the in-process
+            backend exposes live objects through the session store instead)
 
     Returns:
         CodeExecutionResult with stdout, stderr, figures, and key variables
@@ -1141,30 +1157,46 @@ def execute_python(
             "for hosted or multi-user execution."
         )
 
+    if _settings.sandbox_backend not in ("subprocess", "inprocess"):
+        return _disabled_sandbox_result(
+            f"Unknown sandbox backend {_settings.sandbox_backend!r}; execution "
+            "was refused instead of falling back to the in-process executor."
+        )
+
     # Crash-isolated backend path: fresh subprocess per call, no session state.
-    # Callers who need Jupyter-like persistence stay on the in-process path.
+    # Every call takes it when it is configured, with or without `context`:
+    # the in-process executor below runs only when explicitly selected.
     # F0.4: log the chosen backend + fallback path so failed runs can be
     # triaged from Render logs without guessing which backend ran.
     try:
-        if _settings.sandbox_backend == "subprocess" and not context:
-            logger.info("sandbox: using backend=subprocess (no context)")
+        if _settings.sandbox_backend == "subprocess":
+            logger.info(
+                "sandbox: using backend=subprocess (context=%s)", bool(context)
+            )
             _normalized_for_subprocess = _normalize_code(code)
             sub_result = _dispatch_subprocess(
-                _normalized_for_subprocess, timeout_seconds, session_id
+                _normalized_for_subprocess,
+                timeout_seconds,
+                session_id,
+                context=context,
+                return_variables=tuple(return_variables),
             )
             if sub_result is not None:
                 # S1: record only the current cell's original code to session
                 # history for replay on the next subprocess fork. The replay_prefix
                 # that was prepended is already an expansion of prior history —
                 # do not append it again or history will grow unboundedly.
-                _maybe_record_session_history(
-                    session_id, _normalized_for_subprocess, sub_result
-                )
-                _maybe_record_partial_session_history(
-                    session_id,
-                    getattr(sub_result, "completed_code_prefix", ""),
-                    sub_result,
-                )
+                # A cell that depends on injected context cannot be replayed
+                # without it, so it stays out of the history.
+                if not context:
+                    _maybe_record_session_history(
+                        session_id, _normalized_for_subprocess, sub_result
+                    )
+                    _maybe_record_partial_session_history(
+                        session_id,
+                        getattr(sub_result, "completed_code_prefix", ""),
+                        sub_result,
+                    )
                 return sub_result
             logger.error(
                 "sandbox: subprocess dispatch returned None; refusing unsafe fallback"

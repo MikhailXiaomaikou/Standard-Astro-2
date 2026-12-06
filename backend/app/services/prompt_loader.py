@@ -23,6 +23,7 @@ not before.
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -135,6 +136,33 @@ def build_allowed_tools(focus: str) -> frozenset[str]:
             tools.update(manifest_tools)
 
     return frozenset(tools)
+
+
+# Foci that have their own manifest allowlist. Every other value except the
+# explicit "all" escape hatch fails closed to the default focus.
+FOCUS_GATED_VALUES = frozenset({"cosmology"})
+DEFAULT_RESEARCH_FOCUS = "cosmology"
+
+
+def configured_research_focus() -> str:
+    """Return the deployment's ASTRO_RESEARCH_FOCUS, normalized."""
+    return os.getenv("ASTRO_RESEARCH_FOCUS", DEFAULT_RESEARCH_FOCUS).strip().lower()
+
+
+def focus_tool_allowlist(focus: str | None = None) -> frozenset[str] | None:
+    """Return the tool allowlist the focus gate applies, or None for "all".
+
+    One policy for both sides of a tool call: the list offered to the model
+    and the set the dispatcher agrees to execute. An empty, mistyped or stale
+    focus fails closed to the default allowlist; only the explicit "all"
+    escape hatch disables gating.
+    """
+    value = configured_research_focus() if focus is None else str(focus).strip().lower()
+    if value == "all":
+        return None
+    return build_allowed_tools(
+        value if value in FOCUS_GATED_VALUES else DEFAULT_RESEARCH_FOCUS
+    )
 
 
 def list_all_modules() -> list[dict]:

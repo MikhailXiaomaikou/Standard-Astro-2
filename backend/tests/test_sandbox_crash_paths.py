@@ -28,11 +28,26 @@ pytestmark = pytest.mark.skipif(
     reason="subprocess sandbox uses POSIX rlimit / setsid",
 )
 
+from app.services.sandbox import subprocess_backend as _sb  # noqa: E402
 from app.services.sandbox.subprocess_backend import SubprocessBackend  # noqa: E402
 
 
 SMALL_TIMEOUT = 5
 SMALL_MEMORY = 512 * 1024 * 1024
+
+
+def _pipe_with_child_result(value):
+    """Real result pipe already holding `value` as the child would send it.
+
+    The parent reads one length-prefixed JSON frame from the pipe (it no
+    longer unpickles child-controlled bytes), so a fake `recv()` returning a
+    Python object cannot stand in for the child any more.
+    """
+    import multiprocessing
+
+    parent, child = multiprocessing.Pipe(duplex=False)
+    _sb._send_result_frame(child, _sb._encode_result(value))
+    return parent, child
 
 
 class TestSubprocessPayloadGuard:
@@ -69,19 +84,6 @@ class TestSubprocessPayloadGuard:
         breaks mid-send). The old code returned success=False, error=None;
         F0.1 must catch this and return a concrete error message."""
 
-        class _FakeConn:
-            def __init__(self, value):
-                self._value = value
-
-            def poll(self, timeout=None):
-                return True
-
-            def recv(self):
-                return self._value
-
-            def close(self):
-                return None
-
         class _FakeProc:
             exitcode = 0
             pid = 12345
@@ -99,9 +101,7 @@ class TestSubprocessPayloadGuard:
                 return None
 
         def _fake_pipe(duplex=False):
-            parent = _FakeConn({})  # empty dict payload
-            child = _FakeConn({})
-            return parent, child
+            return _pipe_with_child_result({})  # empty dict payload
 
         def _fake_process(*a, **kw):
             return _FakeProc()
@@ -125,19 +125,6 @@ class TestSubprocessPayloadGuard:
     def test_non_dict_payload_surfaces_error(self):
         """Payload is non-None but the wrong type (bytes / str / None-like)."""
 
-        class _FakeConn:
-            def __init__(self, value):
-                self._value = value
-
-            def poll(self, timeout=None):
-                return True
-
-            def recv(self):
-                return self._value
-
-            def close(self):
-                return None
-
         class _FakeProc:
             exitcode = 0
             pid = 12345
@@ -155,7 +142,7 @@ class TestSubprocessPayloadGuard:
                 return None
 
         def _fake_pipe(duplex=False):
-            return _FakeConn("not-a-dict"), _FakeConn("not-a-dict")
+            return _pipe_with_child_result("not-a-dict")
 
         def _fake_process(*a, **kw):
             return _FakeProc()
@@ -180,19 +167,6 @@ class TestSubprocessPayloadGuard:
         """Payload has success=False but no error field (historical bug
         pattern — child crashed mid-exception-handling)."""
 
-        class _FakeConn:
-            def __init__(self, value):
-                self._value = value
-
-            def poll(self, timeout=None):
-                return True
-
-            def recv(self):
-                return self._value
-
-            def close(self):
-                return None
-
         class _FakeProc:
             exitcode = -9  # SIGKILL
             pid = 12345
@@ -211,7 +185,7 @@ class TestSubprocessPayloadGuard:
 
         def _fake_pipe(duplex=False):
             payload = {"success": False, "stdout": "", "stderr": ""}
-            return _FakeConn(payload), _FakeConn(payload)
+            return _pipe_with_child_result(payload)
 
         def _fake_process(*a, **kw):
             return _FakeProc()

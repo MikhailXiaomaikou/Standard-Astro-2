@@ -5,15 +5,63 @@ and VO registry service discovery.
 """
 
 import logging
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 
+def _refuse_unsafe_service_url(service_url: Any) -> dict | None:
+    """Return a refusal for a service URL that is not a public HTTPS origin.
+
+    ``service_url`` is caller-controlled, so it goes through the same SSRF
+    validator as source downloads (HTTPS only, default port, no credentials,
+    every resolved address public) before any client is constructed.
+    """
+    from app.services.source_packet_resolver import (
+        SourceResolutionError,
+        require_public_https_url,
+    )
+
+    try:
+        if not isinstance(service_url, str):
+            raise SourceResolutionError("Invalid source URL.", code="unsafe_url")
+        require_public_https_url(service_url)
+    except SourceResolutionError as exc:
+        logger.warning("Refused VO service URL (%s)", exc.code)
+        return {
+            "success": False,
+            "error": f"VO service URL refused: {exc}",
+            "error_class": exc.code,
+            "service_url": str(service_url),
+        }
+    return None
+
+
+def _public_only_session():
+    """A requests session that re-validates every hop, redirects included."""
+    import requests
+
+    from app.services.source_packet_resolver import require_public_https_url
+
+    class _PublicOnlySession(requests.Session):
+        def send(self, request, **kwargs):
+            # requests re-enters send() for each redirect, so a public service
+            # cannot bounce the request to a private or metadata address.
+            require_public_https_url(str(request.url))
+            return super().send(request, **kwargs)
+
+    return _PublicOnlySession()
+
+
 def query_sia(service_url: str, ra: float, dec: float, radius: float = 0.1) -> dict:
     """Query a Simple Image Access v2 service."""
+    refusal = _refuse_unsafe_service_url(service_url)
+    if refusal is not None:
+        return refusal
     try:
-        import pyvo
-        sia_service = pyvo.sia2.SIA2Service(service_url)
+        # pyvo does not export the SIA v2 client at package level.
+        from pyvo.dal import SIA2Service
+        sia_service = SIA2Service(service_url, session=_public_only_session())
         results = sia_service.search(pos=(ra, dec, radius))
 
         records = []
@@ -40,9 +88,12 @@ def query_sia(service_url: str, ra: float, dec: float, radius: float = 0.1) -> d
 
 def query_ssa(service_url: str, ra: float, dec: float, radius: float = 0.01) -> dict:
     """Query a Simple Spectral Access service."""
+    refusal = _refuse_unsafe_service_url(service_url)
+    if refusal is not None:
+        return refusal
     try:
         import pyvo
-        ssa_service = pyvo.ssa.SSAService(service_url)
+        ssa_service = pyvo.ssa.SSAService(service_url, session=_public_only_session())
         results = ssa_service.search(pos=(ra, dec), diameter=radius * 2)
 
         records = []

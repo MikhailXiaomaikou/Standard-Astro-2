@@ -592,6 +592,89 @@ from app.services.ai_tools.newton_sfr import (  # noqa: E402
 TOOLS.extend(_NEWTON_SFR_TOOL_SCHEMAS)
 
 
+# ── Tool exposure policy ──
+
+
+def exposed_tool_names() -> frozenset[str]:
+    """Names of the registered tools this deployment offers to the model.
+
+    The same rules build the model-visible list in ``app.api.chat``
+    (``_build_runtime`` + ``_filter_tools_by_research_focus``): the research
+    focus allowlist from the module manifests, then the feature flags that
+    withdraw a tool. Callers acting on a model- or user-chosen tool name must
+    refuse anything outside this set; hiding a schema is not an access check.
+    """
+    from app.config import settings
+    from app.services.prompt_loader import focus_tool_allowlist
+
+    names = {
+        str(tool["name"])
+        for tool in TOOLS
+        if isinstance(tool, dict) and tool.get("name")
+    }
+    allowlist = focus_tool_allowlist()
+    if allowlist is not None:
+        names &= allowlist
+    if not settings.lightweight_verification_enabled:
+        names.discard("verify_scalar_derivation")
+    if settings.sandbox_backend == "disabled":
+        names.discard("run_python")
+    return frozenset(names)
+
+
+# Shown in place of a tool name the platform never registered. A tool call's
+# name is model-written text; when it matches no schema it can carry anything
+# ("H0_is_73_and_tension_is_5_sigma") into the refusal message and the tool
+# card, where it would read like platform output.
+UNREGISTERED_TOOL_LABEL = "unregistered_tool"
+
+
+def display_tool_name(tool_name: Any) -> str:
+    """Name that is safe to show for a model-chosen tool call.
+
+    Registered platform tool names are fixed identifiers and are returned
+    unchanged, including tools this deployment hides. Any other string is
+    replaced by ``UNREGISTERED_TOOL_LABEL``.
+    """
+    name = str(tool_name or "")
+    registered = {
+        str(tool["name"])
+        for tool in TOOLS
+        if isinstance(tool, dict) and tool.get("name")
+    }
+    return name if name in registered else UNREGISTERED_TOOL_LABEL
+
+
+def _unknown_tool_result(tool_name: Any, available: list[str]) -> dict[str, Any]:
+    shown = display_tool_name(tool_name)
+    described = (
+        f"{shown!r}"
+        if shown != UNREGISTERED_TOOL_LABEL
+        else "the requested name is not a registered tool"
+    )
+    return {
+        "success": False,
+        "error": (
+            f"Unknown tool: {described}. "
+            f"Available tools: {', '.join(available) if available else 'n/a'}"
+        ),
+        "error_class": "unknown_tool",
+        "attempted_tool": shown,
+        "available_tools": available,
+    }
+
+
+def tool_exposure_refusal(
+    tool_name: str,
+    exposed: frozenset[str] | None = None,
+) -> dict[str, Any] | None:
+    """Return the standard refusal for a tool outside the exposed set, else None."""
+    allowed = exposed_tool_names() if exposed is None else exposed
+    if tool_name in allowed:
+        return None
+    return _unknown_tool_result(tool_name, sorted(allowed))
+
+
 # ── Tool Executors ──
 
 # User-controlled storage paths accepted by the tool layer.  Authorization is
@@ -1445,21 +1528,16 @@ async def _execute_tool_inner(
         else:
             # R6-NEW-2: return a concrete error_class + available tool list for unknown
             # tools so the AI can self-correct on the next turn (no more hallucinated
-            # tool names). TOOLS is the module-level list; each entry is
-            # {"name": ..., "description": ...}.
+            # tool names). List only the tools this deployment exposes: naming a
+            # focus-hidden tool here would advertise it to the model.
             try:
-                available = sorted(t.get("name", "") for t in TOOLS if t.get("name"))
+                available = sorted(exposed_tool_names())
             except Exception:
                 available = []
-            return {
-                "error": (
-                    f"Unknown tool: {tool_name!r}. "
-                    f"Available tools: {', '.join(available) if available else 'n/a'}"
-                ),
-                "error_class": "unknown_tool",
-                "attempted_tool": tool_name,
-                "available_tools": available,
-            }
+            unknown = _unknown_tool_result(tool_name, available)
+            # Historical shape of this branch: no "success" key.
+            unknown.pop("success", None)
+            return unknown
     except Exception as e:
         logger.warning("Tool %s failed: %s", tool_name, e)
         return {"error": str(e)}

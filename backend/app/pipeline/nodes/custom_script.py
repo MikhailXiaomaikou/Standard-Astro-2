@@ -41,13 +41,19 @@ def custom_script(input_data: dict, params: dict) -> dict:
         context={"input_data": input_data},
         session_id=session_id,
         timeout_seconds=75,
+        return_variables=(output_key,),
     )
     if not result.success:
         raise ValueError(f"CustomScript error: {result.error or 'execution failed'}")
 
-    # Retrieve the actual output object from session vars (result.variables holds repr strings, not usable)
-    sess = get_session_vars(session_id)
-    output = sess.get(output_key)
+    if result.backend == "inprocess":
+        # Retrieve the actual output object from session vars (result.variables holds repr strings, not usable)
+        sess = get_session_vars(session_id)
+        output = sess.get(output_key)
+    else:
+        # The subprocess backend shares no memory with this process: the
+        # requested variable comes back as JSON data.
+        output = result.values.get(output_key)
 
     # Serialisation compatibility (consistent with original implementation)
     try:

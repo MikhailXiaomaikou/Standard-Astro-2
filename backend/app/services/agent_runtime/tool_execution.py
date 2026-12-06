@@ -237,6 +237,54 @@ async def _llm_messages_create(
     )
 
 
+# Cosmology tools whose runtime is set by a sampler or a matrix of chains and
+# can exceed any interactive per-tool deadline (a full-covariance Pantheon+
+# chain was measured at 368 s). Their timeout result must not invite a retry
+# of the same call: asyncio cannot stop the worker thread that is still
+# running, so each retry would stack another minutes-long computation.
+_SAMPLER_BOUND_TOOLS = frozenset({
+    "audit_published_constraint",
+    "fit_cosmology_mcmc",
+    "run_cmb_rotation_likelihood",
+    "run_cobaya_cosmology",
+    "run_cosmology_likelihood_chain",
+    "run_cosmology_robustness_matrix",
+    "run_nested_sampler",
+    "run_research_matrix",
+})
+
+# The background route that exists today for each tool. Absent means the tool
+# has no job mode of its own; the registered-workflow tools are the only
+# durable route and they cover registered formal workflows only.
+_BACKGROUND_JOB_PATHS: dict[str, str] = {
+    "fit_cosmology_mcmc": (
+        "fit_cosmology_mcmc with background=true, then poll get_cosmology_run_status"
+    ),
+}
+
+
+def _interactive_deadline_message(tool_name: str, deadline_s: int) -> str:
+    job_path = _BACKGROUND_JOB_PATHS.get(tool_name)
+    if job_path:
+        route = f"Submit it as a background job instead: {job_path}."
+    else:
+        route = (
+            "This tool has no background-job mode. If a registered formal "
+            "workflow covers the analysis (discover_registered_workflows), "
+            "submit it as a job with start_registered_workflow; otherwise tell "
+            "the user that this run exceeds the interactive deadline."
+        )
+    return (
+        f"Tool {tool_name} exceeds the interactive deadline: it did not finish "
+        f"within {deadline_s}s and was cancelled before returning a result. "
+        "No fit, posterior, significance or tension number exists for this "
+        "call. Do not repeat the same call in this turn. "
+        f"{route} "
+        "Do not drop a requested dataset or substitute a compressed "
+        "approximation to make the run fit without the user's agreement."
+    )
+
+
 async def _execute_tool_calls(
     tool_calls: list[dict], api_key: str, provider_api_keys: dict[str, str], python_session_id: str,
     user_id: str | None = None, chat_session_id: str | None = None,
@@ -259,7 +307,20 @@ async def _execute_tool_calls(
     "the whole agent is stuck" in the UI.
     """
     import time as _time
-    from app.services.ai_tools import execute_tool
+    from app.services.ai_tools import (
+        execute_tool,
+        exposed_tool_names,
+        tool_exposure_refusal,
+    )
+
+    # A tool name chosen by the model is untrusted input. Hiding a schema from
+    # the model-visible list is not an access check, so the dispatcher applies
+    # the same exposure policy before anything runs.
+    try:
+        exposed_tools = exposed_tool_names()
+    except Exception:
+        logger.exception("tool exposure policy unavailable; refusing tool calls")
+        exposed_tools = frozenset()
 
     # E0.1: per-tool hard deadline.  A flat 45 s cap is too tight for
     # compute-heavy analysis tools — the NGC 752 reviewer saw
@@ -338,6 +399,10 @@ async def _execute_tool_calls(
 
     async def _run_one(tc: dict) -> dict:
         tool_name = tc.get("name") or ""
+        refusal = tool_exposure_refusal(tool_name, exposed_tools)
+        if refusal is not None:
+            logger.warning("Refused tool call outside the exposed set: %r", tool_name)
+            return refusal
         base_deadline_s = _TOOL_DEADLINE_TABLE.get(tool_name, _TOOL_DEADLINE_DEFAULT)
         if workflow_budget_mode == "long":
             if tool_name == "run_adql":
@@ -429,17 +494,32 @@ async def _execute_tool_calls(
                     await task
                 except (asyncio.CancelledError, Exception):
                     pass
+                deadline_fields = {
+                    "success": False,
+                    "deadline_seconds": int(deadline_s),
+                    "base_deadline_seconds": int(base_deadline_s),
+                    "workflow_seconds_remaining": workflow_seconds_remaining,
+                    "deadline_adjusted_for_workflow": deadline_adjusted,
+                }
+                if tool_name in _SAMPLER_BOUND_TOOLS:
+                    return {
+                        "error": _interactive_deadline_message(
+                            tool_name, int(deadline_s)
+                        ),
+                        "error_class": "exceeds_interactive_deadline",
+                        "__tool_status__": "FAILED",
+                        "__do_not_claim__": True,
+                        "retry_same_call": False,
+                        "background_job_path": _BACKGROUND_JOB_PATHS.get(tool_name),
+                        **deadline_fields,
+                    }
                 return {
                     "error": (
                         f"Tool {tool_name} exceeded the {int(deadline_s)}s per-tool "
                         f"deadline and was cancelled. Retry with narrower parameters."
                     ),
-                    "success": False,
                     "error_class": "tool_timeout",
-                    "deadline_seconds": int(deadline_s),
-                    "base_deadline_seconds": int(base_deadline_s),
-                    "workflow_seconds_remaining": workflow_seconds_remaining,
-                    "deadline_adjusted_for_workflow": deadline_adjusted,
+                    **deadline_fields,
                 }
             try:
                 await asyncio.wait_for(asyncio.shield(task), timeout=6.0)
@@ -544,14 +624,21 @@ def _record_tool_provenance_activity(
 
 def _tool_results_to_actions(all_tool_results: list[dict]) -> list[dict]:
     """Convert internal tool-result records into frontend action card structures."""
+    from app.services.ai_tools import UNREGISTERED_TOOL_LABEL, display_tool_name
+
     actions: list[dict] = []
     for tr in all_tool_results:
         result = tr.get("result")
         if isinstance(result, dict) and result.get("__internal_suppressed__"):
             continue
+        shown_tool = display_tool_name(tr.get("tool"))
         action = {
-            "action": tr.get("tool"),
-            "tool_input": tr.get("input"),
+            "action": shown_tool,
+            # An unregistered name has no schema, so its input is free text the
+            # model wrote; neither the name nor that input is shown as a card.
+            "tool_input": (
+                {} if shown_tool == UNREGISTERED_TOOL_LABEL else tr.get("input")
+            ),
             "tool_result": result,
             "_auto_executed": True,
         }

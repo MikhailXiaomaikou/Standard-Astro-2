@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 
 @dataclass
@@ -16,6 +16,8 @@ class SandboxResult:
     figures: list[str] = field(default_factory=list)  # base64 PNG
     variables: dict[str, str] = field(default_factory=dict)
     variable_types: dict[str, str] = field(default_factory=dict)
+    # JSON data for the variables a caller asked for by name
+    values: dict[str, Any] = field(default_factory=dict)
     success: bool = True
     # Diagnostic fields populated by the backend
     backend: str = "unknown"

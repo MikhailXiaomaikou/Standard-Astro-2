@@ -1,9 +1,20 @@
 """Subprocess sandbox backend.
 
-Runs user code in a fresh `multiprocessing.Process` per call with enforced
-wall-clock and address-space limits. Guarantees that runaway code
-(infinite loops, OOM, SIGSEGV via ctypes, `sys.exit`, fork bombs) cannot
-crash or leak into the parent FastAPI worker.
+Runs user code in a fresh interpreter per call with enforced wall-clock and
+address-space limits. Guarantees that runaway code (infinite loops, OOM,
+SIGSEGV via ctypes, `sys.exit`, fork bombs) cannot crash or leak into the
+parent FastAPI worker.
+
+The child is exec'd with a scrubbed environment (so platform secrets never
+reach its ``/proc/self/environ``) and reports back as length-bounded JSON:
+the parent never unpickles bytes the child controls.
+
+The child runs under the parent's UID. Before the first child starts, the
+parent marks itself non-dumpable so that a same-UID child cannot open
+``/proc/<parent>/environ`` or ``/proc/<parent>/mem`` either. That protection
+does not hold when the service runs as root or with ``CAP_SYS_PTRACE``: this
+backend is a development aid, and production refuses any backend other than
+``disabled`` (see ``app.config``).
 
 Trade-offs vs the in-process backend:
 - Each call pays ~1-2 s to re-import numpy/scipy/astropy in the child
@@ -17,23 +28,28 @@ Trade-offs vs the in-process backend:
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import multiprocessing as mp
 import os
+import pickle
 import re
 import resource
 import signal
+import struct
+import subprocess
 import sys
+import tempfile
 import time
 import traceback
 from io import BytesIO, StringIO
-from types import ModuleType
+from multiprocessing.connection import Connection
+from types import ModuleType, SimpleNamespace
+from typing import Any
 
 from app.services.sandbox.base import SandboxResult
 
 logger = logging.getLogger(__name__)
-
-_ctx = mp.get_context("spawn")  # spawn for consistent behavior across platforms
 
 
 _SANDBOX_ENV_KEEP = frozenset({
@@ -48,12 +64,77 @@ _SANDBOX_ENV_KEEP = frozenset({
     "COBAYA_PACKAGES_PATH",
 })
 
+_BLAS_THREAD_ENV = (
+    "OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+)
+
+# Read by the dynamic loader when the interpreter starts, so it has to be in
+# the exec environment for compiled extensions to resolve as they do in the
+# parent. A search path, not a credential; user code still does not see it in
+# os.environ (the in-child scrub removes it).
+_EXEC_ONLY_ENV = frozenset({"LD_LIBRARY_PATH"})
+
+
+_PR_SET_DUMPABLE = 4
+_parent_marked_non_dumpable = False
+
+
+def _deny_same_user_reads_of_this_process() -> bool:
+    """Mark this process non-dumpable; return whether that is in effect.
+
+    User code in the child runs under this process's UID. On Linux a same-UID
+    process may read ``/proc/<pid>/environ`` and ``/proc/<pid>/mem`` of any
+    dumpable process, so scrubbing the child's own environment is not enough:
+    the child could read the platform secrets from its parent. A non-dumpable
+    process is readable only by root or a holder of ``CAP_SYS_PTRACE``.
+
+    Side effects for this process: no core dumps and no same-user debugger
+    attach. ``execve`` resets the flag, so the child itself is unaffected.
+    """
+
+    global _parent_marked_non_dumpable
+    if _parent_marked_non_dumpable:
+        return True
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+            logger.warning(
+                "sandbox: could not mark the service process non-dumpable (errno %s)",
+                ctypes.get_errno(),
+            )
+            return False
+    except Exception as exc:  # pragma: no cover - depends on the C library
+        logger.warning("sandbox: could not mark the service process non-dumpable: %s", exc)
+        return False
+    _parent_marked_non_dumpable = True
+    return True
+
+
+def _scrubbed_child_env() -> dict[str, str]:
+    """Environment the child is exec'd with: the keep-list and nothing else.
+
+    Scrubbing ``os.environ`` after the child has started leaves the original
+    block readable through ``/proc/self/environ``, so the secrets must never
+    be handed to ``execve`` in the first place.
+    """
+    allowed = _SANDBOX_ENV_KEEP | _EXEC_ONLY_ENV
+    env = {key: value for key, value in os.environ.items() if key in allowed}
+    for name in _BLAS_THREAD_ENV:
+        env.setdefault(name, "1")
+    return env
+
 
 def _child_set_limits(memory_bytes: int, cpu_seconds: int) -> None:
     """Apply rlimit caps inside the child process.
 
     Security-critical: strip sensitive parent-process environment variables
-    before applying rlimits. AI code running inside the sandbox can access
+    before applying rlimits. The child is already exec'd with only
+    _SANDBOX_ENV_KEEP (see _scrubbed_child_env); this in-process scrub is kept
+    as a second layer. AI code running inside the sandbox can access
     os.environ through numpy/matplotlib/astropy modules already loaded in the
     parent; ANTHROPIC_API_KEY / OPENAI_API_KEY / DATABASE_URL / JWT_SECRET /
     FERNET_KEY / ADMIN_SECRET / ADS_API_KEY must never be readable by AI code.
@@ -113,13 +194,63 @@ def _child_breadcrumb(msg: str) -> None:
         pass
 
 
-# G0.3: hard payload ceiling.  Python multiprocessing.Pipe serialises the
-# payload with pickle and queues it through an OS pipe.  Linux pipe buffers
-# are small (64 KiB default), but larger payloads are transmitted via the
-# send file descriptor — this works for several MB but can deadlock for
-# tens of MB when the receive side isn't drained fast enough.  If the
-# payload is obviously too big, fail fast with a clear message.
+# G0.3: hard payload ceiling.  The result travels through an OS pipe as one
+# length-prefixed JSON frame.  Linux pipe buffers are small (64 KiB default),
+# so a huge payload can deadlock when the receive side isn't drained fast
+# enough.  If the payload is obviously too big, fail fast with a clear
+# message.  The parent enforces the same ceiling before reading the body.
 _SANDBOX_MAX_PAYLOAD_BYTES = 32 * 1024 * 1024  # 32 MB
+
+# Extra wall-clock time a result that started arriving in time gets to finish.
+_RESULT_TRANSFER_GRACE_S = 10.0
+_FRAME_HEADER = struct.Struct("!Q")
+
+
+class _ResultTransferError(Exception):
+    """The child's result frame was oversized or did not arrive in time."""
+
+
+def _encode_result(result: dict) -> bytes:
+    """Serialize a child result as JSON data; the parent never unpickles it."""
+    return json.dumps(result, default=str).encode("ascii")
+
+
+def _send_result_frame(conn, encoded: bytes) -> None:
+    """Write one length-prefixed frame to the result pipe (child side)."""
+    fd = conn.fileno()
+    view = memoryview(_FRAME_HEADER.pack(len(encoded)) + encoded)
+    while view:
+        written = os.write(fd, view)
+        view = view[written:]
+
+
+def _recv_result_frame(conn, deadline: float) -> bytes:
+    """Read one frame from the result pipe, bounded in size and in time.
+
+    The child controls every byte on this pipe, so the announced length is
+    checked before the body is read, and a child that announces a frame and
+    then stalls cannot pin the calling thread past ``deadline``.
+    """
+    fd = conn.fileno()
+
+    def read_exact(count: int) -> bytes:
+        chunks = bytearray()
+        while len(chunks) < count:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not conn.poll(remaining):
+                raise _ResultTransferError("sandbox result transfer stalled")
+            chunk = os.read(fd, min(count - len(chunks), 1 << 20))
+            if not chunk:
+                raise EOFError("sandbox result pipe closed mid-frame")
+            chunks += chunk
+        return bytes(chunks)
+
+    (size,) = _FRAME_HEADER.unpack(read_exact(_FRAME_HEADER.size))
+    if size > _SANDBOX_MAX_PAYLOAD_BYTES:
+        raise _ResultTransferError(
+            f"sandbox result exceeds the {_SANDBOX_MAX_PAYLOAD_BYTES}-byte limit"
+        )
+    return read_exact(size)
 
 # G0.3: per-variable repr cap — numpy arrays / pandas DataFrames can have
 # unbounded repr().  5000 was the old cap but we still blew up when the
@@ -348,7 +479,36 @@ def _make_astro_module(accessors: dict) -> ModuleType | None:
     return module
 
 
-def _child_main(code: str, conn, memory_bytes: int, cpu_seconds: int, cache_context: dict | None = None) -> None:
+def _jsonable(value: Any, _depth: int = 0) -> Any:
+    """Reduce a user value to plain JSON data for the child -> parent channel."""
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if _depth > 32:
+        return str(value)
+    if isinstance(value, dict):
+        return {str(key): _jsonable(item, _depth + 1) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item, _depth + 1) for item in value]
+    type_name = type(value).__name__
+    try:
+        if type_name == "ndarray":
+            return _jsonable(value.tolist(), _depth + 1)
+        if type(value).__module__ == "numpy" and hasattr(value, "item"):
+            return _jsonable(value.item(), _depth + 1)
+    except Exception:
+        pass
+    return str(value)
+
+
+def _child_main(
+    code: str,
+    conn,
+    memory_bytes: int,
+    cpu_seconds: int,
+    cache_context: dict | None = None,
+    context: dict | None = None,
+    return_variables: tuple[str, ...] = (),
+) -> None:
     """Entry point for the sandbox subprocess."""
     # R7 SIGSEGV fix: must be set before importing numpy so OpenBLAS / MKL /
     # OMP only spawn 1 thread. Rationale: RLIMIT_NPROC combined with the
@@ -371,6 +531,7 @@ def _child_main(code: str, conn, memory_bytes: int, cpu_seconds: int, cache_cont
         "figures": [],
         "variables": {},
         "variable_types": {},
+        "values": {},
         "success": True,
     }
 
@@ -439,6 +600,11 @@ def _child_main(code: str, conn, memory_bytes: int, cpu_seconds: int, cache_cont
                     exec_globals[mod_name] = mod
             except ImportError:
                 pass
+
+        # Caller-supplied inputs (e.g. a pipeline node's upstream data) count
+        # as pre-existing names, exactly like the in-process executor.
+        if context:
+            exec_globals.update(context)
 
         pre_keys = set(exec_globals.keys())
 
@@ -584,6 +750,15 @@ def _child_main(code: str, conn, memory_bytes: int, cpu_seconds: int, cache_cont
                 stderr_buf.write(f"[variable '{name}' capture failed: {type(e).__name__}: {e}]\n")
                 continue
 
+        # Values the caller asked for by name cross the boundary as JSON data.
+        for name in return_variables:
+            if name in pre_keys or name not in exec_globals:
+                continue
+            try:
+                result["values"][name] = _jsonable(exec_globals[name])
+            except Exception as e:
+                stderr_buf.write(f"[value '{name}' capture failed: {type(e).__name__}: {e}]\n")
+
     except Exception as e:
         result["success"] = False
         result["error"] = f"{type(e).__name__}: {e}"
@@ -613,25 +788,26 @@ def _child_main(code: str, conn, memory_bytes: int, cpu_seconds: int, cache_cont
                 else extra_stderr + "\n" + result["stderr"]
             )
 
-        # G0.3: pre-send size check.  If the pickled payload would exceed
+        # G0.3: pre-send size check.  If the encoded payload would exceed
         # _SANDBOX_MAX_PAYLOAD_BYTES, replace it with a concrete error
-        # rather than risking a pipe deadlock / broken pipe on send.
+        # rather than risking a pipe deadlock / broken pipe on send.  The
+        # parent enforces the same ceiling and refuses anything larger.
         sent_ok = False
+        encoded: bytes | None = None
         try:
-            import pickle
-            pickled_size = len(pickle.dumps(result))
+            encoded = _encode_result(result)
             _child_breadcrumb(
-                f"about to send; pickled size={pickled_size} "
+                f"about to send; encoded size={len(encoded)} "
                 f"stdout_len={len(result['stdout'])} "
                 f"figures={len(result['figures'])} "
                 f"vars={len(result['variables'])}"
             )
-            if pickled_size > _SANDBOX_MAX_PAYLOAD_BYTES:
+            if len(encoded) > _SANDBOX_MAX_PAYLOAD_BYTES:
                 # Replace with a minimal error payload
                 result = {
                     "success": False,
                     "error": (
-                        f"sandbox payload too large ({pickled_size} bytes, "
+                        f"sandbox payload too large ({len(encoded)} bytes, "
                         f"max {_SANDBOX_MAX_PAYLOAD_BYTES}). Truncate stdout / "
                         f"avoid storing large numpy arrays in module-level "
                         f"variables / reduce the number of figures."
@@ -641,17 +817,21 @@ def _child_main(code: str, conn, memory_bytes: int, cpu_seconds: int, cache_cont
                     "figures": [],
                     "variables": {},
                     "variable_types": {},
+                    "values": {},
                 }
+                encoded = _encode_result(result)
                 _child_breadcrumb("payload too large, replaced with error")
         except Exception as size_err:
-            _child_breadcrumb(f"pickle size check failed: {size_err}")
-            # proceed to send anyway — if it fails conn.send will catch it
+            _child_breadcrumb(f"result encoding failed: {size_err}")
+            encoded = None
 
         try:
-            conn.send(result)
+            if encoded is None:
+                encoded = _encode_result(result)
+            _send_result_frame(conn, encoded)
             sent_ok = True
         except Exception as send_err:
-            # F0.3 / G0.3: if conn.send fails (broken pipe, parent gone,
+            # F0.3 / G0.3: if the send fails (broken pipe, parent gone,
             # serialization error), we need the stderr of the child to carry
             # a breadcrumb.  Log via the child's own stderr (which Render
             # captures) since logger might not be configured in the spawn
@@ -661,7 +841,7 @@ def _child_main(code: str, conn, memory_bytes: int, cpu_seconds: int, cache_cont
             )
             # Try one more time with a minimal payload that must serialise
             try:
-                conn.send({
+                _send_result_frame(conn, _encode_result({
                     "success": False,
                     "error": (
                         f"sandbox send failed: {type(send_err).__name__}: {send_err}. "
@@ -673,7 +853,8 @@ def _child_main(code: str, conn, memory_bytes: int, cpu_seconds: int, cache_cont
                     "figures": [],
                     "variables": {},
                     "variable_types": {},
-                })
+                    "values": {},
+                }))
                 sent_ok = True
                 _child_breadcrumb("fallback minimal payload sent OK")
             except Exception as fallback_err:
@@ -698,6 +879,117 @@ def _child_main(code: str, conn, memory_bytes: int, cpu_seconds: int, cache_cont
                 sys.exit(1)
 
 
+# Request handed to the child on stdin: one JSON header line followed by the
+# pickled call arguments.  Pickle only ever flows parent -> child.
+_CHILD_BOOTSTRAP = (
+    "import json, sys\n"
+    "header = json.loads(sys.stdin.buffer.readline())\n"
+    "sys.path[:] = header['sys_path']\n"
+    "from app.services.sandbox.subprocess_backend import _spawned_child_entry\n"
+    "_spawned_child_entry(header)\n"
+)
+
+_CHILD_TARGETS = {"_child_main": _child_main}
+
+
+def _spawned_child_entry(header: dict) -> None:
+    """Run inside the freshly exec'd child: rebuild the call and dispatch it."""
+    target = _CHILD_TARGETS[header["target"]]
+    args = list(pickle.load(sys.stdin.buffer))  # noqa: S301 - written by the parent
+    args[int(header["conn_index"])] = Connection(int(header["result_fd"]), readable=False)
+    try:
+        sys.stdin.close()
+        sys.stdin = open(os.devnull)
+    except (OSError, ValueError):
+        pass
+    target(*args)
+
+
+class _SandboxProcess:
+    """Process handle for a child exec'd with a scrubbed environment.
+
+    ``multiprocessing``'s spawn start method always hands the parent's full
+    environment to ``execve``; whatever the child later removes from
+    ``os.environ`` stays readable through ``/proc/self/environ``.  Launching
+    the interpreter directly lets the environment be chosen at exec time.
+    """
+
+    def __init__(self, target, args=()) -> None:
+        self._target_name = target.__name__
+        self._args = tuple(args)
+        self._popen: subprocess.Popen | None = None
+
+    def start(self) -> None:
+        args = list(self._args)
+        conn_index = next(
+            (index for index, arg in enumerate(args) if isinstance(arg, Connection)),
+            None,
+        )
+        if conn_index is None:
+            raise ValueError("sandbox child needs a result connection")
+        result_fd = args[conn_index].fileno()
+        args[conn_index] = None
+        header = {
+            "target": self._target_name,
+            "sys_path": [str(entry) for entry in sys.path],
+            "result_fd": result_fd,
+            "conn_index": conn_index,
+        }
+        with tempfile.TemporaryFile() as request:
+            request.write(json.dumps(header).encode("ascii") + b"\n")
+            pickle.dump(tuple(args), request, protocol=pickle.HIGHEST_PROTOCOL)
+            request.flush()
+            request.seek(0)
+            self._popen = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+                [sys.executable, "-c", _CHILD_BOOTSTRAP],
+                stdin=request,
+                env=_scrubbed_child_env(),
+                pass_fds=(result_fd,),
+                close_fds=True,
+                start_new_session=True,
+            )
+
+    @property
+    def pid(self) -> int | None:
+        return self._popen.pid if self._popen is not None else None
+
+    @property
+    def exitcode(self) -> int | None:
+        return self._popen.poll() if self._popen is not None else None
+
+    def is_alive(self) -> bool:
+        return self._popen is not None and self._popen.poll() is None
+
+    def join(self, timeout: float | None = None) -> None:
+        if self._popen is None:
+            return
+        try:
+            self._popen.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            pass
+
+    def kill(self) -> None:
+        if self._popen is not None:
+            self._popen.kill()
+
+
+# Kept as one patchable object so tests can substitute the pipe and process.
+_ctx = SimpleNamespace(Pipe=mp.Pipe, Process=_SandboxProcess)
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+def _text_map(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        key: item for key, item in value.items()
+        if isinstance(key, str) and isinstance(item, str)
+    }
+
+
 class SubprocessBackend:
     """Fresh subprocess per call with rlimit + wall-clock timeout."""
 
@@ -710,30 +1002,61 @@ class SubprocessBackend:
         timeout: int,
         memory_bytes: int,
         cache_context: dict | None = None,
+        context: dict | None = None,
+        return_variables: tuple[str, ...] = (),
     ) -> SandboxResult:
+        _deny_same_user_reads_of_this_process()
         parent_conn, child_conn = _ctx.Pipe(duplex=False)
         proc = _ctx.Process(
             target=_child_main,
-            args=(code, child_conn, memory_bytes, timeout + 5, cache_context),
+            args=(
+                code, child_conn, memory_bytes, timeout + 5, cache_context,
+                context, tuple(return_variables),
+            ),
         )
         t0 = time.monotonic()
-        proc.start()
+        try:
+            proc.start()
+        except Exception as exc:
+            for conn in (parent_conn, child_conn):
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            return SandboxResult(
+                success=False,
+                error=(
+                    "sandbox subprocess could not be started: "
+                    f"{type(exc).__name__}: {exc}"
+                ),
+                backend=self.name,
+            )
         child_conn.close()  # parent keeps only the read end
 
-        payload: dict | None = None
+        payload: Any = None
+        transfer_error: str | None = None
         try:
             if parent_conn.poll(timeout=timeout):
                 try:
-                    payload = parent_conn.recv()
-                except (EOFError, ConnectionResetError):
+                    raw = _recv_result_frame(
+                        parent_conn,
+                        t0 + timeout + _RESULT_TRANSFER_GRACE_S,
+                    )
+                    # Data only: bytes the child controls are never unpickled.
+                    payload = json.loads(raw)
+                except _ResultTransferError as exc:
+                    transfer_error = str(exc)
+                except (ValueError, RecursionError):
+                    transfer_error = "sandbox result was not valid JSON"
+                except (EOFError, OSError):
                     payload = None
             proc.join(timeout=1.0)
         finally:
             if proc.is_alive():
-                # Kill the whole process group (setsid was called in child)
+                # Kill the whole process group (the child leads its own session)
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError, AttributeError):
+                except (ProcessLookupError, PermissionError, AttributeError, TypeError):
                     try:
                         proc.kill()
                     except Exception:
@@ -761,8 +1084,17 @@ class SubprocessBackend:
         except Exception:
             pass
 
-        # F0.1: payload-completeness guard.  `parent_conn.recv()` can deliver
-        # a non-None but empty / non-dict / missing-keys payload when the
+        if transfer_error is not None:
+            return SandboxResult(
+                success=False,
+                error=f"{transfer_error} (exit code {exit_code})",
+                backend=self.name,
+                duration_ms=duration_ms,
+                exit_code=exit_code,
+            )
+
+        # F0.1: payload-completeness guard.  The result frame can decode to a
+        # non-None but empty / non-dict / missing-keys payload when the
         # child died mid-serialization (OOM, SIGKILL, pipe truncation).
         # Previously we fell through to `payload.get(...)` which yielded
         # success=False, error=None and the downstream tool wrapper then
@@ -795,8 +1127,10 @@ class SubprocessBackend:
                 exit_code=exit_code,
             )
 
-        reported_success = bool(payload.get("success"))
+        reported_success = payload.get("success") is True
         reported_error = payload.get("error")
+        if reported_error is not None and not isinstance(reported_error, str):
+            reported_error = str(reported_error)
         if not reported_success and not reported_error:
             reported_error = (
                 f"sandbox reported failure without an error message "
@@ -805,13 +1139,16 @@ class SubprocessBackend:
                 f"error field (SIGKILL / OOM / fast exit)."
             )
 
+        figures = payload.get("figures")
+        values = payload.get("values")
         return SandboxResult(
-            stdout=payload.get("stdout", "") or "",
-            stderr=payload.get("stderr", "") or "",
+            stdout=_text(payload.get("stdout")),
+            stderr=_text(payload.get("stderr")),
             error=reported_error,
-            figures=payload.get("figures", []) or [],
-            variables=payload.get("variables", {}) or {},
-            variable_types=payload.get("variable_types", {}) or {},
+            figures=[item for item in figures if isinstance(item, str)] if isinstance(figures, list) else [],
+            variables=_text_map(payload.get("variables")),
+            variable_types=_text_map(payload.get("variable_types")),
+            values=values if isinstance(values, dict) else {},
             success=reported_success,
             backend=self.name,
             duration_ms=duration_ms,
