@@ -11,6 +11,7 @@ hookSpecificOutput.additionalContext for a PostToolUse event. No deny.
 """
 from __future__ import annotations
 import json
+import os
 import sys
 
 REDLINE = (
@@ -56,7 +57,14 @@ def main() -> int:
     if not file_path:
         return silent()
 
-    hit = next((p for p in REDLINE if p in file_path), None)
+    # Also match the absolute form: a relative path such as
+    # "app/services/claim_validator.py" (cwd=backend/) must still remind.
+    resolved = file_path
+    if not os.path.isabs(resolved):
+        resolved = os.path.join(data.get("cwd") or os.getcwd(), resolved)
+    resolved = os.path.normpath(resolved).replace(os.sep, "/")
+
+    hit = next((p for p in REDLINE if p in file_path or p in resolved), None)
     if hit is None:
         return silent()
 

@@ -33,7 +33,10 @@ def main() -> int:
             return 0
         return feedback(
             "ruff-check: backend/venv/bin/ruff not found — the backend lint "
-            "hook is inactive until ruff is installed in the venv."
+            "hook is inactive. ruff is not in backend/requirements.lock (Setup's "
+            "`uv pip sync` removes it); install the version pinned in "
+            ".github/workflows/ci.yml (`pip install ruff==<pin>` in the lint "
+            "job) into backend/venv, or run that pinned version another way."
         )
 
     try:

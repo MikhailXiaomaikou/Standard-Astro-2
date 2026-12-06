@@ -28,9 +28,32 @@ on:
         required: true
         type: string
 
-# The workflow file itself must be dispatched from protected main. Configure
-# the `foundry-formal-worker` Environment to permit deployments only from main
-# and require a human reviewer. Candidate source is checked out separately.
+# What this file enforces by itself, and what it only assumes.
+#
+# Enforced in the workflow (guarded by backend/tests/test_auditfix_ci_guard.py
+# and backend/tests/test_foundry_release_workflow_contracts.py):
+#   - the run must use the definition on refs/heads/main (checked in the gate
+#     job and again in each job that uses an Environment);
+#   - `source_commit` must be an ancestor of origin/main, proven on a
+#     full-history checkout before any candidate code is fetched or built;
+#   - the candidate source tree and dependency lock are re-hashed in every job.
+#
+# NOT enforced here. These depend on repository settings that only the owner
+# can configure, and nothing in this file can verify them:
+#   - GitHub Actions must be enabled for the repository at all;
+#   - `main` must be a protected branch (required reviews and status checks).
+#     Without that, anyone with write access can push to main and then pass
+#     both in-workflow checks above;
+#   - the `foundry-formal-worker` Environment must restrict deployments to main
+#     and require a human reviewer, and its secrets must be Environment
+#     secrets. Without that, a copy of this file on another branch with the
+#     shell checks deleted can be dispatched and reach the same secrets and
+#     the same package-write permission.
+# Anyone with write access can start this workflow by hand. The control plane
+# accepts a result only together with its signed receipt and bindings; the
+# dispatch inputs alone prove nothing.
+# Setup steps: docs/runbooks/FOUNDRY_RELEASE_AND_ACTIVATION.zh-CN.md.
+# Current state of those settings: CLAUDE.md, "Instrument status".
 permissions:
   contents: read
 
@@ -64,6 +87,41 @@ jobs:
           [[ "$CANDIDATE_VERSION_HASH" =~ ^[0-9a-f]{64}$ ]]
           [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
           [[ "$SOURCE_TREE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+
+      - name: Check out full main history for the source-ancestry gate
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ github.sha }}
+          path: ancestry-gate
+          persist-credentials: false
+          # Every branch with full history: the gate needs
+          # refs/remotes/origin/main and must tell a commit that exists only
+          # on another branch from one that is on main.
+          fetch-depth: 0
+
+      - name: Require the approved source commit to be on main
+        # `source_commit` is a free-text dispatch input. The control plane
+        # only ever sends a commit that is on main (the pinned Draft base, or
+        # a materialization merge commit already proven on origin/main), so a
+        # commit from any other branch, or one that is not in this repository,
+        # is rejected here before a later job checks it out or builds it.
+        # No candidate code runs in this job.
+        env:
+          SOURCE_COMMIT: ${{ inputs.source_commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          main_tip="$(git -C ancestry-gate rev-parse --verify --quiet 'refs/remotes/origin/main^{commit}')"
+          [[ "$main_tip" =~ ^[0-9a-f]{40}$ ]]
+          if ! git -C ancestry-gate cat-file -e "${SOURCE_COMMIT}^{commit}" 2>/dev/null; then
+            echo "::error title=Unknown source commit::source_commit is not a commit in this repository"
+            exit 1
+          fi
+          if ! git -C ancestry-gate merge-base --is-ancestor "$SOURCE_COMMIT" "$main_tip"; then
+            echo "::error title=Source commit is not on main::source_commit is not an ancestor of origin/main"
+            exit 1
+          fi
 
   validate-without-secrets:
     needs: definition-gate
@@ -294,6 +352,10 @@ jobs:
       image: ${{ steps.image.outputs.name }}
       digest: ${{ steps.build.outputs.digest }}
     steps:
+      - name: Require the main workflow definition before the image write
+        shell: bash
+        run: test "$GITHUB_REF" = "refs/heads/main"
+
       - name: Check out trusted source-hash tooling from protected main
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -521,6 +583,10 @@ jobs:
       packages: read
       id-token: write
     steps:
+      - name: Require the main workflow definition before signing
+        shell: bash
+        run: test "$GITHUB_REF" = "refs/heads/main"
+
       - name: Check out trusted release tooling from protected main
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:

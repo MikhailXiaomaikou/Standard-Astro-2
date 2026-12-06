@@ -59,8 +59,14 @@ Production schema changes have exactly one writer: Alembic.
    UUID rolls every earlier type conversion back without changing data,
    constraints, tables, or revision. CI also builds the backend and frontend
    images from source-pinned base-image digests.
-2. Render waits for required GitHub checks because every deployable service uses
-   `autoDeployTrigger: checksPass`.
+2. A push to `main` does not deploy the backend, the Celery worker or Celery
+   beat: in `render.yaml` all three use `autoDeployTrigger: off` and are
+   deployed together at one exact commit by
+   `.github/workflows/foundry-registry-activation.yml`. Only the static
+   frontend uses `autoDeployTrigger: checksPass`, which waits for GitHub
+   check runs on the pushed commit. That gate is only as real as the checks:
+   see `CLAUDE.md`, "Instrument status", for whether GitHub Actions is
+   producing them.
 3. The backend image runs `alembic upgrade head` as its
    `preDeployCommand`. A migration failure prevents the new release from
    starting.

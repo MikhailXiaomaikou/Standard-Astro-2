@@ -1,5 +1,14 @@
 name: Signed local science worker image
 
+# What this file does not enforce (it depends on owner-configured settings):
+# anyone with write access can push a `v*` tag, from any commit on any branch,
+# and this workflow then builds and signs that commit under the
+# `worker-image.yml@refs/tags/v...` identity that deploy/start-signed-worker.sh
+# accepts. There is no check that the tagged commit is on main, and no
+# Environment or reviewer. Restricting who may create `v*` tags is a
+# repository setting (tag rules), not something this file can do.
+# A manual dispatch from a branch signs as `@refs/heads/<branch>`, which the
+# deploy preflight rejects. Current state: CLAUDE.md, "Instrument status".
 on:
   workflow_dispatch:
   push:

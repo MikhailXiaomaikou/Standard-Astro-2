@@ -62,6 +62,13 @@ Registry 私钥不得出现在 Render、候选 Runner、本地 Worker 或浏览�
 所有 GitHub Actions dispatcher 必须固定使用 `ref=main`，workflow 也必须检查
 `GITHUB_REF=refs/heads/main`；禁止 `pull_request_target`，第三方 Action 必须固定到完整 commit SHA。
 
+**当前状态（2026-12-03 核对；引用前请重新核对）。** 上面的门有两类，不要混为一谈：
+
+- 写在 workflow 里、由仓库测试守住的检查：`GITHUB_REF` 必须是 `refs/heads/main`；`foundry-formal-worker.yml` 现在还会在取回或构建任何候选代码之前，用完整历史证明 `source_commit` 是 `origin/main` 的祖先提交，其他分支上的提交或仓库里不存在的提交会被拒绝（`backend/tests/test_auditfix_ci_guard.py`）。这类检查只能防止误操作：分支上的 workflow 副本可以把它们删掉。
+- 只能由仓库所有者在 GitHub Settings 里配置、仓库内无法验证的设置：启用 Actions、保护 `main`、每个 Environment 的部署分支策略与 reviewer、Environment 密钥。截至核对日，`main` 不是受保护分支，分支规则的 rulesets API 返回 “Upgrade to GitHub Pro or make this repository public”；Environments 的实际配置无法从本次会话读取。在这些设置完成并核对之前，所有 Foundry 开关必须保持 `false`，各 workflow 名称或注释里的 “Protected” 只表示设计意图。
+
+另外，`foundry-materialize-candidate.yml` 和 `foundry-registry-activation-pr.yml` 用 workflow 自身的 `GITHUB_TOKEN` 创建 PR。GitHub 不会为这个令牌触发的事件启动 `pull_request` 工作流，所以这些 PR 上的 `CI` 不会自动运行：合并前需要人工关闭并重新打开 PR（或推送一次提交），等检查完成。创建 PR 还需要仓库设置 “Allow GitHub Actions to create and approve pull requests”。整体仪器状态见 `CLAUDE.md` 的 “Instrument status”。
+
 ## 3. Render 控制面配置
 
 先部署数据库迁移和代码，所有开关保持关闭：

@@ -1,6 +1,6 @@
 ---
 name: science-test-runner
-description: Smart pytest runner for astro-platform backend. Selects focused checks for changed Python files while preserving the broader verification required by CLAUDE.md. Use after backend changes or when the user asks to "test what I changed" or "quick test". Read-only.
+description: Smart pytest runner for the Standard Astro backend. Selects focused checks for changed Python files while preserving the broader verification required by CLAUDE.md. Use after backend changes or when the user asks to "test what I changed" or "quick test". Read-only.
 tools: Bash, Read, Grep, Glob
 ---
 
@@ -12,15 +12,13 @@ You are the smart backend test runner. Map changed files to relevant tests and r
 |---|---|
 | `backend/app/services/cosmology.py` | `tests/test_cosmology_*.py` (exclude line_lfr_cosmology) |
 | `backend/app/services/cosmology_mcmc.py` | `tests/test_cosmology_mcmc.py tests/test_cosmology_importance_sampler.py` |
-| `backend/app/services/cosmology_likelihoods.py` | `tests/test_cosmology_likelihood_*.py tests/test_cosmology_importance_sampler.py` |
+| `backend/app/services/cosmology_likelihoods/*` | `tests/test_cosmology_likelihood_*.py tests/test_cosmology_importance_sampler.py tests/test_scientific_publication_gate.py` |
 | `backend/app/services/cosmology_data_products.py` | `tests/test_cosmology_likelihood_registry.py` |
 | `backend/app/services/claim_validator.py` | `tests/test_claim_validator.py tests/test_abstention_parser.py` (and any test_*_validator*.py) |
 | `backend/app/services/result_provenance.py` | `tests/test_result_provenance.py` |
 | `backend/app/services/prompt_loader.py` | `tests/test_*prompt*.py tests/test_*focus*.py` |
-| `backend/app/services/ai_tools/__init__.py` | depends on which exec function — check git diff and grep for the changed `_exec_*` then `grep -l <tool_name> tests/` |
-| `backend/app/services/ai_tools_solar_system.py` | `tests/test_solar_system*.py tests/test_ai_tools_solar*.py` |
-| `backend/app/services/ai_tools_exoplanet.py` | `tests/test_exoplanet*.py` |
-| `backend/app/api/chat.py` | `tests/test_chat*.py tests/test_api_chat*.py` |
+| `backend/app/services/ai_tools/*`, `ai_tools_cosmology.py` | depends on which exec function — check git diff and grep for the changed `_exec_*` then `rg -l <tool_name> tests/` |
+| `backend/app/api/chat.py`, `backend/app/services/agent_runtime/*` | `tests/test_chat*.py tests/test_api.py`, plus `rg -l <changed_symbol> tests/` |
 | `backend/app/prompts/modules/cosmology/*` | `tests/test_*focus*.py tests/test_*prompt*.py` |
 | `backend/app/connectors/*` | `tests/test_connector*.py tests/test_*<connector_name>*.py` |
 

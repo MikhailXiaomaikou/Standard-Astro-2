@@ -1,8 +1,8 @@
 # Standard Astro Architecture
 
-**Current as of 2026-08-07: cosmology-only scope; Provenance v2; research-mode and claim-gate hardening; dark-launched lightweight scalar verification; evidence receipts; and durable posterior-chain exports.** Reflects the actual checked-in code, not an aspirational roadmap. Update when modules, flows, or deployment assumptions materially change.
+**Narrative last reviewed 2026-08-07. Counts re-measured 2026-12-03 with `scripts/stats.sh` and a live import, while other edits were in progress in the working tree: re-run before quoting any number.** Scope: cosmology-only; Provenance v2; research-mode and claim-gate hardening; dark-launched lightweight scalar verification; evidence receipts; and durable posterior-chain exports. Reflects the checked-in code, not an aspirational roadmap. Sections that were not re-read on 2026-12-03 may lag the code (the Foundry, Worker and research-task subsystems have little coverage here); prefer the code and its tests. Update when modules, flows, or deployment assumptions materially change.
 
-> **Scope.** This repository is **cosmology-only**. The sole active prompt module is `cosmology`; `ASTRO_RESEARCH_FOCUS` defaults to `cosmology` and any value other than `all` fails closed to it. The solar-system / exoplanet prompt modules and the 12 dormant prompt modules were extracted to `standard-astro-verticals` on 2026-06-03, so `backend/app/prompts/modules/` now contains only `cosmology/`. Their **tool implementations** still live in `backend/app/services/` but are invisible to the LLM because they are outside the cosmology manifest allowlist (81-tool catalog − 61 visible = 20 gated, live-imported 2026-08-07). Counts below come from `scripts/stats.sh` or the equivalent backend-venv live import — run it after any structural change.
+> **Scope.** This repository is **cosmology-only**. The sole active prompt module is `cosmology`; `ASTRO_RESEARCH_FOCUS` defaults to `cosmology` and any value other than `all` fails closed to it. The solar-system / exoplanet prompt modules and the 12 dormant prompt modules were extracted to `standard-astro-verticals` on 2026-06-03, so `backend/app/prompts/modules/` now contains only `cosmology/`. Their **tool implementations** still live in `backend/app/services/` but are invisible to the LLM because they are outside the cosmology manifest allowlist (82-tool catalog − 62 on the cosmology allowlist = 20 gated; live import, 2026-12-03). Counts below come from `scripts/stats.sh` or the equivalent backend-venv live import — run it after any structural change.
 
 ## 1. System Shape
 
@@ -10,13 +10,13 @@ Standard Astro is a full-stack astronomy research platform with four runtime lay
 
 1. **Frontend SPA** — React 19 + TypeScript (strict) served by Vite. The current route table has 15 directly rendered screen families, including AI Chat, Claim Audit, Workflow Foundry, Research Workspace, Bot Console, Papers, Observations, Team, Account, and shared sessions; legacy Settings, Alert, and Anomaly URLs redirect to their surviving parents. The visual Data Browser, Pipeline Studio, and ADQL pages remain removed; the pipeline DAG engine still exists backend-side.
 
-2. **FastAPI backend** — Single process, 44 domain-router modules (measured 2026-08-07; use `scripts/stats.sh` for the live count). SSE streaming on the chat path, long-poll + WebSocket for collaboration, background workers for pipeline execution.
+2. **FastAPI backend** — Single process, 45 flat router modules under `backend/app/api/` (`scripts/stats.sh`, 2026-12-03; run it for the live count) plus the `data/` and `export/` router packages, which that script does not count. SSE streaming on the chat path, long-poll + WebSocket for collaboration, background workers for pipeline execution.
 
 3. **Execution + storage** — PostgreSQL (prod) / SQLite (dev) for metadata; local filesystem for FITS; Redis for content-addressed connector cache + Celery queue; Celery worker + beat for heavy pipelines. Arbitrary `run_python` execution is disabled by default and prohibited in hosted production until it runs in a separate OS-isolated environment with no application secrets or tenant mounts.
 
 4. **External services** — 23 astronomy connector keys, with 6 provenance-v2 active sources (`vizier`, `gaia`, `simbad`, `ned`, `2mass`, `alma`) and 17 maintenance-gated sources; NASA ADS / arXiv, astrometry.net, IRSA dust maps, PARSEC isochrones, and routed LLM backends (Claude / OpenAI / DeepSeek / local). ALMA is active for Science Archive observation metadata, not derived line luminosity/FWHM measurements.
 
-Users move between chat → analysis → export → paper without losing context. The chat assistant bridges the module through its **81-tool catalog** (§3; live-imported 2026-08-07). The cosmology manifest allowlists **61 tools** and the remaining 20 catalog entries — dormant-vertical implementations retained in code — are physically invisible to the LLM. With the dark-launched v0.2 flag off, `api/chat.py` also removes `verify_scalar_derivation`, leaving **60 tools wire-visible by default**.
+Users move between chat → analysis → export → paper without losing context. The chat assistant bridges the module through its **82-tool catalog** (§3; live import, 2026-12-03). The cosmology manifest allowlists **62 tools** and the remaining 20 catalog entries — dormant-vertical implementations retained in code — are physically invisible to the LLM. The default configuration withdraws two more before the schema reaches the model: `api/chat.py` removes `verify_scalar_derivation` while `LIGHTWEIGHT_VERIFICATION_ENABLED` is off, and `run_python` while `SANDBOX_BACKEND=disabled` (the default in `config.py`, `backend/.env.example` and `render.yaml`). That leaves **60 tools wire-visible by default**.
 
 ### Runtime topology
 
@@ -261,9 +261,11 @@ Standard Astro ships as a focus-gated prompt + tool catalog. After the 2026-06-0
 - **`backend/app/prompts/`** has a three-layer structure: `base.md` (always loaded) + `core/*.md` (cross-cutting rules — provenance, citation hierarchy, ZERO-FABRICATION CONTRACT, STRUCTURED ABSTENTION, ADQL semantics) + `modules/<name>/{manifest.yaml, prompt.md, appendix.md}`. Manifests declare `status: active|dormant` and the per-module tool allowlist.
 - **`backend/app/services/prompt_loader.py`** assembles the runtime `SYSTEM_PROMPT` and the tool allowlist per the `ASTRO_RESEARCH_FOCUS` env var (default `cosmology`). `build_system_prompt(focus)` returns base + core + the active module's prompt; `build_allowed_tools(focus)` returns the manifest tool set. The loader still recognizes the `_dormant_<name>` directory convention, but none are checked in now.
 - **Active modules** (1): `cosmology` — full BAO/SN/CMB/lensing workflow, blind-tested across 50+ paper-derived cases. The `solar_system` and `exoplanet` active modules and the 12 dormant prompt modules (`agn`, `galaxy_morphology`, `high_z_galaxy`, `image_reduction`, `paper_export`, `paper_tool_mining`, `pipeline_dag`, `pulsar_timing`, `radio`, `stellar`, `team_workspace`, `xray_spectroscopy`) were extracted to `standard-astro-verticals` on 2026-06-03; `modules/` now contains only `cosmology/`. Their tool *implementations* remain under `backend/app/services/` and are hidden by the focus gate.
-- **L1 hard tool gating** lives in `api/chat.py` `_filter_tools_by_research_focus`: foci in `_FOCUS_GATED_VALUES = {"cosmology"}` filter the tool list before it reaches the LLM, and any focus other than `all` fails closed to cosmology. The cosmology manifest allowlists 61 of the 81 catalog tools (live import, 2026-08-07); the other 20 are dormant-vertical implementations the agent loop can never call under this build. When v0.2 is disabled, the same filter removes `verify_scalar_derivation` before the schema reaches the model, restoring a 60-tool wire surface.
+- **L1 hard tool gating** lives in `api/chat.py` `_filter_tools_by_research_focus`: foci in `_FOCUS_GATED_VALUES = {"cosmology"}` filter the tool list before it reaches the LLM, and any focus other than `all` fails closed to cosmology. The cosmology manifest allowlists 62 of the 82 catalog tools (live import, 2026-12-03); the other 20 are dormant-vertical implementations the agent loop can never call under this build. When v0.2 is disabled, the same filter removes `verify_scalar_derivation` before the schema reaches the model, and `_build_runtime` removes `run_python` while `SANDBOX_BACKEND=disabled`. The wire surface is therefore 60 tools by default, 61 with a local sandbox opt-in, and 62 with both flags on.
 
-### API domains (44 router modules — measured 2026-08-07)
+### API domains (45 flat router modules + 2 router packages — `scripts/stats.sh` and `ls`, 2026-12-03)
+
+The table is a guide to the main domains as reviewed on 2026-08-07, not an inventory. `data` and `export` are packages (`backend/app/api/data/`, `backend/app/api/export/`). Routers added since then and not described below include `foundry`, `foundry_activation`, `foundry_materialization`, `worker_control`, `research_tasks`, `research_workspaces`, `claim_audits`, `public_evidence`, `privacy`, `user_tools`, `jobs`, `automation`, `bot_console`, `comments`, `config` and the `admin_*` modules; list `backend/app/api/` for the current set.
 
 | Router | Role |
 |---|---|
@@ -297,14 +299,14 @@ Standard Astro ships as a focus-gated prompt + tool catalog. After the 2026-06-0
 - [`app/ai/model_profiles.py`](./backend/app/ai/model_profiles.py) — Manual provider/model registry. Current profiles: Claude default, OpenAI GPT-5.5 alias (falls back to `gpt-5.4` unless `OPENAI_GPT55_MODEL` is set), OpenAI GPT-5.4, DeepSeek V4 Pro, DeepSeek V4 Flash, local OpenAI-compatible HTTP, and local OpenAI/Codex CLI.
 - [`app/ai/inference_router.py`](./backend/app/ai/inference_router.py) — Calls the user-selected model profile, logs cost/latency/model/fallback metadata, and falls back across backends only after the selected backend fails. Backends are `claude` / `openai` / `deepseek` / `local`; `_backend_is_available` checks the matching API key (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY` / `DEEPSEEK_API_KEY`) or strict local enablement. The `local` backend supports OpenAI-compatible HTTP (`LOCAL_MODEL_ENABLED=1`), an ephemeral Codex JSON bridge (`OPENAI_CLI_ENABLED=1`, `local:openai-cli`), and an ephemeral Claude Code JSON bridge (`CLAUDE_CLI_ENABLED=1`, `local:claude-cli`). Both CLI children receive a secret-minimized environment and are unavailable in production; Claude disables built-in tools/settings/session, while Codex ignores config/rules and uses its read-only sandbox. Standard Astro validates requested tool names before executing platform tools. Raises `InferenceError("No configured AI backends are available…")` when no backend is configured (surfaced pre-send by F4.2).
 - `app/ai/agents/*` — Specialist prompt fragments (data, analysis, literature, observation, visualization, spectrum).
-- [`app/services/ai_tools/`](./backend/app/services/ai_tools) — **81-tool catalog + executor dispatcher** (live import, 2026-08-07), organised as a package (`__init__.py` re-exports the public `TOOLS` list, `execute_tool`, and helper imports so call sites are unchanged). Each tool has a literature-cited description and JSON-schema input. The cosmology manifest contains **61 tools**; the default dark-launch filter exposes 60 until v0.2 is enabled. The other 20 entries are dormant-vertical implementations retained in code but never exposed under this build.
+- [`app/services/ai_tools/`](./backend/app/services/ai_tools) — **82-tool catalog + executor dispatcher** (live import, 2026-12-03), organised as a package (`__init__.py` re-exports the public `TOOLS` list, `execute_tool`, and helper imports so call sites are unchanged). Each tool has a literature-cited description and JSON-schema input. The cosmology manifest contains **62 tools**; the default configuration exposes 60 of them (`verify_scalar_derivation` waits for v0.2, `run_python` for a non-disabled `SANDBOX_BACKEND`). The other 20 entries are dormant-vertical implementations retained in code but never exposed under this build.
 - [`app/services/prompt_loader.py`](./backend/app/services/prompt_loader.py) — Three-layer SYSTEM_PROMPT assembler (`base.md` + `core/*.md` + `modules/<focus>/prompt.md`) plus per-focus tool allowlist builder; cached via `lru_cache`.
-- [`app/api/chat.py`](./backend/app/api/chat.py) — Agent loop (max 12 iterations), focus-aware `SYSTEM_PROMPT` built via `prompt_loader.build_system_prompt(_ASTRO_RESEARCH_FOCUS)` (cosmology focus: ~100 KB / ~26 k tokens as of 2026-07-03 — run `scripts/stats.sh` for the live numbers), SSE stream with heartbeats, empty-reply fallback synthesis, zero-fabrication gate, structured-abstention parser, and deterministic literature-table / `fit_line_lfr` follow-up for line-relation prompts when the model has found papers or fit-ready measurement caches but skipped the required tool.
+- [`app/api/chat.py`](./backend/app/api/chat.py) — Agent loop (max 12 iterations), focus-aware `SYSTEM_PROMPT` built via `prompt_loader.build_system_prompt(_ASTRO_RESEARCH_FOCUS)` (cosmology focus: 43,474 characters, about 42 KB / 10 k tokens by `scripts/stats.sh` on 2026-12-03 — run it for the live numbers), SSE stream with heartbeats, empty-reply fallback synthesis, zero-fabrication gate, structured-abstention parser, and deterministic literature-table / `fit_line_lfr` follow-up for line-relation prompts when the model has found papers or fit-ready measurement caches but skipped the required tool.
 - [`app/services/scalar_derivation.py`](./backend/app/services/scalar_derivation.py) — deterministic operation, unit, covariance, Jacobian, and canonical-receipt-hash kernel.
 - [`app/services/source_packet_resolver.py`](./backend/app/services/source_packet_resolver.py) — bounded source adapters, locator-scoped exact matching, cache identity, SSRF/DNS-rebinding defenses, and explicit degraded source states.
 - [`app/services/chain_export.py`](./backend/app/services/chain_export.py) — atomic getdist-format chain rendering and persistence with honest in-process/external-Cobaya metadata.
 
-#### Tool catalogue (81 — live import 2026-08-07; 61 cosmology-allowlisted, 60 wire-visible by default)
+#### Tool catalogue (82 — live import 2026-12-03; 62 cosmology-allowlisted, 60 wire-visible by default)
 
 Domain-specific additions include:
 - **`verify_scalar_derivation`** — Controlled ratio, difference, product, or inverse-covariance weighted-mean derivation with explicit uncertainty and source verification. Singular covariance matrices are rejected. The tool never substitutes for a likelihood, fit, sampler, or posterior.
@@ -345,7 +347,7 @@ layers:
 
 **VizieR catalog registry.** Paper 5 failed with "unresolved identifier RAJ2000" on SDSS `V/147/sdss12`. Registry now contains `V/147/sdss12`, `V/139/sdss9`, `I/355/gaiadr3`, `II/335/galex_ais` with real column lists (SDSS uses `RA_ICRS`/`DE_ICRS`, not `RAJ2000`). `suggest_for_missing_column()` maps common mistakes to hints; `_exec_adql` auto-attaches the hint to TAP error messages.
 
-**Debug endpoint.** `/api/chat/_debug_last_prompt` (gated by env `DEBUG_LAST_PROMPT=1`) returns the last prompt `inference_router.route` received so reviewers can confirm in-browser that the zero-fabrication + anti-reflection rules are actually present in the LLM's context.
+**Debug endpoint.** `/api/chat/_debug_last_prompt` (gated by env `DEBUG_LAST_PROMPT=1`) returns the last prompt `inference_router.route` received so reviewers can confirm in-browser that the zero-fabrication + anti-reflection rules are actually present in the LLM's context. It is a local-development aid only: startup refuses `DEBUG_LAST_PROMPT` when `ENV` is production (`app/config.py`).
 
 ### Post-H data access & AI coordination (2026-04-20)
 
@@ -439,7 +441,7 @@ This is the load-bearing trust layer. Three layers of defence + one positive inc
 - [`app/services/provenance_v2/*`](./backend/app/services/provenance_v2) — Fallback registry, freshness checks, field-level schema/extractor, and DataOrigin/PARAM/INFO resolver helpers. Startup blocks on stale registry entries.
 - [`app/api/arxiv.py`](./backend/app/api/arxiv.py) + `extract_literature_tables` — arXiv/ar5iv/LaTeX table extraction path. Raw tables carry table/caption/row provenance, and normalized line-measurement rows carry citation metadata so downstream `fit_line_lfr` can support relation statistics without relying on model memory.
 - [`app/services/spectral_measurement_workbench.py`](./backend/app/services/spectral_measurement_workbench.py) — generic spectral-line measurement validator/inventory for `[CII]`, CO, Halpha, Lyalpha, [OIII], and future line tables. The `prepare_spectral_measurements` tool reports fit-ready rows, missing fields, line inventory, citation counts, and value ranges before relation fitting.
-- [`app/services/cosmology_likelihoods/`](./backend/app/services/cosmology_likelihoods) — Observational-cosmology dataset registry (34 clean entries, audited 2026-08-07) plus controlled Cobaya/CosmoSIS-style config builders and in-process likelihood runners. Far past the original phase-1 compressed description: released, sha256-pinned data products now execute in-process for DESI DR1/DR2 BAO, 6dFGS+MGS (non-Gaussian table), BOSS DR12 consensus, eBOSS DR16 LRG/QSO FSBAO + ELG/Lya non-Gaussian grids, cosmic chronometers (incl. Moresco-2020 full covariance), eBOSS fsigma8, Union3's full 22-bin vector, and the env-gated full SN vectors (Pantheon+ 1701, DES-SN5YR 1829, Pantheon 2018 1048 — offset-marginalized); the clik-free Planck 2018 CMB suite (plik_lite/lowl TT/lowl EE/lensing) dispatches to external Cobaya behind `EXTERNAL_COBAYA_ENABLED`, where mnu/omegak are genuinely sampled (the in-process path hard-refuses ok_*/*_mnu names). Config outputs remain non-citeable; chain numbers are citeable only with `publication_ready=true` and the matching `claim_scope` (compressed participation → compressed-likelihood preliminary; exclusively full-fidelity products → `executable_full_fidelity_likelihoods`). Overlapping samples carry reciprocal `do_not_combine_with` pairs and violating combinations block.
+- [`app/services/cosmology_likelihoods/`](./backend/app/services/cosmology_likelihoods) — Observational-cosmology dataset registry (34 clean entries, `scripts/audit_registry.py`, 2026-12-03) plus controlled Cobaya/CosmoSIS-style config builders and in-process likelihood runners. Far past the original phase-1 compressed description: released, sha256-pinned data products now execute in-process for DESI DR1/DR2 BAO, 6dFGS+MGS (non-Gaussian table), BOSS DR12 consensus, eBOSS DR16 LRG/QSO FSBAO + ELG/Lya non-Gaussian grids, cosmic chronometers (incl. Moresco-2020 full covariance), eBOSS fsigma8, Union3's full 22-bin vector, and the env-gated full SN vectors (Pantheon+ 1701, DES-SN5YR 1829, Pantheon 2018 1048 — offset-marginalized); the clik-free Planck 2018 CMB suite (plik_lite/lowl TT/lowl EE/lensing) dispatches to external Cobaya behind `EXTERNAL_COBAYA_ENABLED`, where mnu/omegak are genuinely sampled (the in-process path hard-refuses ok_*/*_mnu names). Config outputs remain non-citeable; chain numbers are citeable only with `publication_ready=true` and the matching `claim_scope` (compressed participation → compressed-likelihood preliminary; exclusively full-fidelity products → `executable_full_fidelity_likelihoods`). Overlapping samples carry reciprocal `do_not_combine_with` pairs and violating combinations block.
 - [`app/connectors/retry.py`](./backend/app/connectors/retry.py) — Transient-only retry set (`httpx.TimeoutException`, `httpx.ConnectError`, `ConnectionError`, `TimeoutError`) + circuit breaker with closed/half-open/open states; `circuit_breaker_open_total` + `connector_error_total` counters.
 - [`app/services/connector_cache.py`](./backend/app/services/connector_cache.py) — Connector-payload cache under caller-supplied keys (wired on the arXiv table-extraction path). Backends: `RedisBackend` → `SQLiteBackend` → `NullBackend` (auto-select). Tiered TTLs: 24 h metadata, 1 h cones, 15 min ADQL. Singleflight dedup via a module-level `set[asyncio.Task]` with `task.add_done_callback(_tasks.discard)` so GC can't drop the shared future.
 
@@ -530,7 +532,7 @@ SQLite (dev) portability via custom `UUIDType` + `JSONType`. Alembic-managed mig
 ### AI chat
 
 1. SSE POST `/api/chat/message/stream` with messages + context (`python_session_id`, `current_session_id`, last search / ADQL result set / uploaded FITS, etc.).
-2. Runtime = focus-aware `SYSTEM_PROMPT` (size and section count: see §6) + specialist-agent fragments + filtered tool list (81 catalog tools → 61 in the cosmology manifest → 60 wire-visible with v0.2 off, measured 2026-08-07).
+2. Runtime = focus-aware `SYSTEM_PROMPT` (size and section count: see §6) + specialist-agent fragments + filtered tool list (82 catalog tools → 62 in the cosmology manifest → 60 wire-visible with v0.2 off and the sandbox disabled; live import, 2026-12-03).
 3. When v0.2 is enabled, `prompt_routing` assigns `deterministic_source_check`, `research_exploration`, `full_research`, or `general`. The orchestrator collapses deterministic checks to one agent loop so the outer specialist merge cannot duplicate work or discard a valid receipt.
 4. `inference_router.route(...)` receives the validated manual `model_profile` from chat context, then enters the tool loop (max 12 iterations). Per-tool deadlines: `fit_isochrone` 180 s, `fit_transit_model`/`transit_search_bls` 120 s, `estimate_photo_z_pro` 90 s, rest 45 s. Agent-loop outer 360 s; connection heartbeats every 12 s to defeat proxy idle-kill.
 5. Tool returns flow through `normalize_tool_result` → `__tool_status__` banner + reproducibility envelope + nested provenance + sanity warnings. Scalar and general evidence receipts stay attached to the validation summary.
@@ -555,7 +557,7 @@ Session share tokens → read / comment / fork URLs. Snapshots serialise current
 
 ## 6. AI knowledge base (`SYSTEM_PROMPT`)
 
-Focus-aware. Cosmology focus assembles to **~100 KB / ~26 k tokens** (as of 2026-07-03; run `scripts/stats.sh` for the live size and section count — precise numbers here rot). The prompt is built per request from `backend/app/prompts/` by `services/prompt_loader.build_system_prompt(focus)`:
+Focus-aware. Cosmology focus assembles to **43,474 characters, about 42 KB / 10 k tokens** (`scripts/stats.sh`, 2026-12-03; run it for the live size and section count — precise numbers here rot). The prompt is built per request from `backend/app/prompts/` by `services/prompt_loader.build_system_prompt(focus)`:
 
 ```
 prompts/
@@ -607,26 +609,34 @@ Uvicorn `--reload` + Vite dev server + SQLite + local files + no Redis (sync pip
 
 ### Prod (Render blueprint `render.yaml`)
 
-Five deployed services plus one database:
+`render.yaml` declares a target topology of five services plus one database.
+The 2.1 delivery was not deployed to a public host (see `README.md`), so this
+section describes the blueprint, not a running system:
 
-1. `standard-astro-backend` — FastAPI, `/health/deep` healthcheck, paid
-   **Standard** instance, S3-compatible research storage and `/app/data` disk.
+1. `standard-astro-backend` — FastAPI, `/health/ready` as the Render health
+   check (`/health/deep` is the heavier manual check), paid **Standard**
+   instance, S3-compatible research storage and `/app/data` disk.
 2. `standard-astro-frontend` — Vite build, SPA rewrites.
 3. `standard-astro-db` — PostgreSQL (basic-256mb).
 4. `standard-astro-redis` — persistent Render Key Value Celery broker.
 5. `standard-astro-celery-worker` — heavy task execution.
 6. `standard-astro-celery-beat` — scheduled-task dispatch.
 
-`backend/Dockerfile` is Python 3.11-slim; installs gfortran, libpq, fontconfig, fonts-noto-cjk (CJK matplotlib). Non-root `app:app` user. Live URLs: `astro-backend-h4x1.onrender.com`, `astro-frontend-tyfr.onrender.com`.
+`backend/Dockerfile` is Python 3.11-slim; installs gfortran, libpq, fontconfig, fonts-noto-cjk (CJK matplotlib). Non-root `app:app` user. There are no live URLs to list: `DEPLOYMENT.md` uses the placeholders `https://<target-backend>` and `https://<target-frontend>` for whatever host you deploy to.
 
 ### Auto-deploy
 
-Push to `main` → Render deploy after linked CI checks pass (2026-06-03 positioning:
-the hosted deployment is NOT the current focus; local + GitHub Actions is the
-primary environment, and deploy health is not the success criterion for a
-change). The backend runs on a paid Standard instance that does not sleep;
-the `BackendBanner` cold-start recovery path remains as defense against
-transient 502/503s.
+A push to `main` does not deploy the backend. In `render.yaml` the backend,
+Celery worker and Celery beat use `autoDeployTrigger: off`; they are deployed
+together at one exact commit by `.github/workflows/foundry-registry-activation.yml`.
+Only the static frontend uses `autoDeployTrigger: checksPass`, which waits for
+GitHub check runs on the pushed commit; see `CLAUDE.md`, "Instrument status",
+for whether those checks are being produced. (2026-06-03 positioning: the
+hosted deployment is NOT the current focus; local development is the primary
+environment, and deploy health is not the success criterion for a change.)
+The blueprint puts the backend on a paid Standard instance that does not
+sleep; the `BackendBanner` cold-start recovery path remains as defense
+against transient 502/503s.
 
 ## 9. Current constraints
 
@@ -635,7 +645,7 @@ transient 502/503s.
 - The orchestrator (`app/ai/orchestrator.py`) classifies intent with regexes and narrows the chat-path toolset to the matched specialists' allowlists. Those allowlists cover a minority of the cosmology manifest (analysis_agent carries `compare_luminosity_distances`, `demagnify_sample`, `estimate_photo_z` and similar analysis tools); the likelihood-chain, sampler and research-program tools (`build_cosmology_likelihood`, `run_cosmology_likelihood_chain`, `fit_cosmology_mcmc`, `plan_research_program`, `run_research_matrix`, ...) are in no specialist allowlist and reach the model only through the loop's forced routes. Composite prompts run the specialists sequentially in `chat.py` with a 400-character handoff; there is no parallel multi-agent execution.
 - Opt-in research memory uses hashed embeddings, not a vector DB.
 - ADQL cache stores full result sets; the AI sees 100 rows; Python gets the rest via the cache key.
-- System prompt is ~26 k tokens under cosmology focus (`scripts/stats.sh` for the live number). Further per-module growth will require a jump-to section index.
+- System prompt is about 10 k tokens under cosmology focus (`scripts/stats.sh`, 2026-12-03; run it for the live number). Further per-module growth will require a jump-to section index.
 - Exactly 1 prompt module (`cosmology`) is active and it is the only module directory in the repo. Re-introducing a vertical means adding its module directory back (from `standard-astro-verticals`), populating its manifest tools list, and adding the focus literal to `_FOCUS_GATED_VALUES` in `api/chat.py`. The 20 retained dormant-tool implementations under `services/` stay hidden until a manifest allowlists them.
 - Lightweight scalar verification is dark-launched and disabled by default. Its `verified_exact` state proves a locator-scoped label/value match, not scientific-method validity, and every receipt remains non-publication-ready. The 2026-08-06 evaluation artifacts predate the thirteen review-hardening rounds now on the branch, so the exact live demo prompts must be rerun on the current code before an expert demonstration or Alpha claim.
 - `backend/app/services/source_mapping.py` is hand-maintained alongside `connectors/availability.py`. Both are synchronized on the same 6 active / 17 gated keys; the consistency is enforced by `backend/tests/test_source_mapping.py`, which asserts `set(ACTIVE_ARCHIVE_MAPPINGS keys) == V2_AVAILABLE_CONNECTORS` and that the gated set equals `CONNECTORS_KEYS - V2_AVAILABLE_CONNECTORS`. When promoting a new connector to v2 you must edit both files in the same change.
@@ -647,7 +657,7 @@ transient 502/503s.
 
 - **Backend**: pytest suite under `backend/tests/`. Major modules include `test_api`, `test_claim_validator`, `test_citation_validation`, `test_b7_regression`, `test_cosmology_mcmc`, `test_abstention_parser`, `test_sandbox_crash_paths`, `test_sandbox_isolation`, `test_result_provenance`, `test_connector_availability_gate`, `test_provenance_registry_loader`, `test_provenance_v2_connectors`, `test_connector_cache`, `test_router_golden`, `test_workflow_checkpoint`, `test_environment_manifest`, and `test_metrics`. The v0.2 contract is pinned by `test_scalar_derivation`, `test_scalar_verification_tool`, `test_source_packet_resolver`, `test_lightweight_task_routing`, `test_lightweight_agent_loop`, `test_evidence_receipts`, and `test_chain_export`. Golden-path fixtures live under `backend/tests/golden/`.
 - **Frontend**: Vitest suite (`npm run test` for the live count). Coverage includes ChatPage, DataSourcesPanel, CosmologyMCMCPanel, AckButton, ActionCard, PlotBuilder, and common utilities. TypeScript strict `tsc -b` is a required pre-push gate.
-- **CI**: GitHub Actions (`.github/workflows/ci.yml`) runs backend pytest + frontend `tsc` / `eslint` / `vitest` / `vite build` + backend ruff lint on every push and PR.
+- **CI**: `.github/workflows/ci.yml` is configured for pushes to `main` and PRs targeting `main`: backend pytest, the Newton–SFR replay, frontend `tsc` / `eslint` / `vitest` / `vite build` and browser journeys, backend ruff lint, container builds, a migration and recovery rehearsal, and the cosmology benchmarks. Configured is not the same as running: see `CLAUDE.md`, "Instrument status". Slow-marked tests run only in the Weekly Scientific Validation workflow.
 - **Physical-regression targets** (manual): NGC 1647 (open cluster, Frasca+2026), M53 (globular + RR Lyrae), Tom 2 blue stragglers (Rain+2021), Vel OB1, white dwarf LF, Pleiades IMF, NGC 752 isochrone age ∈ [1.2, 2.0] Gyr.
 
 ## 11. Physics formula provenance

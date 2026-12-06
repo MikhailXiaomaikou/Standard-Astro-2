@@ -54,4 +54,4 @@ Ignored diagnostics and exports are under `.local/qa/newton-sfr/`, including `ba
 
 All completion criteria are met for this fixed local replay. The final staged diff passed `git diff --check`; its inventory excludes local environments, credentials and QA exports. The local checkpoint message is `feat(research): integrate frozen NewtonNet SFR replay`. No remote delivery is in scope.
 
-The owned local launcher services remain running so the completed task can be opened at `http://127.0.0.1:5220/tasks/513962b8-1910-4f40-9def-798115dcde84`. To reproduce under another local account, create a research task and select **引力与恒星形成率 · 冻结实验复现**. Downloaded artifacts are linked in the delivery reply and remain in the ignored QA folder.
+The owned local launcher services remain running so the completed task can be opened at `http://127.0.0.1:5220/tasks/513962b8-1910-4f40-9def-798115dcde84`. To reproduce under another local account, create a research task and select **引力与恒星形成率 · 固定模型重算** (the interface called it **引力与恒星形成率 · 冻结实验复现** when this record was written). Downloaded artifacts are linked in the delivery reply and remain in the ignored QA folder.

@@ -1,8 +1,11 @@
 """Shared helpers for the .claude/hooks PostToolUse check hooks.
 
-Hooks run as `python3 .claude/hooks/<name>.py` with cwd = repo root; Python
-puts the script's own directory on sys.path, so `from _common import ...`
-works without packaging.
+Hooks run as `python3 "$CLAUDE_PROJECT_DIR"/.claude/hooks/<name>.py` (see
+.claude/settings.json). The process cwd is wherever the tool ran (often
+`backend/` or `frontend/`), never assumed to be the repo root: the repo root
+comes from this file's own location, and a relative `file_path` is resolved
+against the payload's `cwd`. Python puts the script's own directory on
+sys.path, so `from _common import ...` works without packaging.
 
 Delivery contract (the reason feedback() exits 2): PostToolUse stderr
 reaches the model only on exit 2; on exit 0 it lands in the transcript and
@@ -28,11 +31,19 @@ def read_hook_input() -> dict:
 
 
 def edited_path(data: dict) -> Path | None:
-    """Resolved absolute path of the edited file, or None."""
+    """Resolved absolute path of the edited file, or None.
+
+    A relative ``file_path`` is resolved against the payload's ``cwd`` (the
+    directory the tool ran in), not against this hook process's own cwd.
+    """
     file_path = (data.get("tool_input") or {}).get("file_path") or ""
     if not file_path:
         return None
-    return Path(file_path).resolve()
+    path = Path(file_path)
+    payload_cwd = data.get("cwd")
+    if not path.is_absolute() and isinstance(payload_cwd, str) and payload_cwd:
+        path = Path(payload_cwd) / path
+    return path.resolve()
 
 
 def under(path: Path, root: Path) -> bool:

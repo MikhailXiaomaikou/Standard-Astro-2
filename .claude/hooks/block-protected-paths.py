@@ -64,7 +64,15 @@ def main() -> int:
     if not file_path:
         return allow()
 
-    hit = next((p for p in PROTECTED if p in file_path), None)
+    # Match the path as given AND its normalized absolute form. A relative
+    # path (e.g. "venv/lib/x.py" with cwd=backend/) or one with ".." segments
+    # would otherwise slip past the "backend/venv/" prefix check.
+    resolved = file_path
+    if not os.path.isabs(resolved):
+        resolved = os.path.join(data.get("cwd") or os.getcwd(), resolved)
+    resolved = os.path.normpath(resolved).replace(os.sep, "/")
+
+    hit = next((p for p in PROTECTED if p in file_path or p in resolved), None)
     if hit is None:
         return allow()
 

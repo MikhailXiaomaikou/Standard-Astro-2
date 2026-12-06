@@ -22,7 +22,7 @@ repository name remain compatible with this project's 2.0 installation.
 
 Stop this project's services, run `Setup.command`, then run `Start.command`.
 The installer prepares separate core and Newton–SFR Python environments. In
-**研究任务**, select **引力与恒星形成率 · 冻结实验复现**, save the plan and start it.
+**研究任务**, select **引力与恒星形成率 · 固定模型重算**, save the plan and start it.
 No external model API or paid scientific computation is needed for this workflow.
 See [the workflow guide](NEWTON_SFR.md) for runtime and provenance details.
 

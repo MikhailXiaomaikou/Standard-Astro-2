@@ -5,19 +5,21 @@
 **浏览器打开 → bookmark → 以后永远是最新:**
 
 ```
-https://astro-backend-h4x1.onrender.com/admin
+https://<target-backend>/admin
 ```
+
+`<target-backend>` 是你自己部署的后端主机名；本仓库没有公开的线上后端（见根目录 `README.md`），用 `Start.command` 在本地运行时是 `http://127.0.0.1:8020/admin`（端口见 `scripts/dev-v2.py`）。
 
 第一次用: Render 后台 env var 加 `ADMIN_SECRET=<rand-hex-32>`, 页面顶部输入同样的值 → "保存并加载" → 数据自动加载.  以后每次打开页面 backend 会返回最新 HTML (Cache-Control: no-store), 不用 cp 文件不用重新下载.
 
-原 HTML 源在 `backend/app/static/astro_admin.html`, 每次 push 到 main + Render 部署完成就自动同步到这个 URL.
+原 HTML 源在 `backend/app/static/astro_admin.html`, 后端每次部署新版本后这个 URL 就返回新页面。注意：按 `render.yaml`，push 到 main 不会自动部署后端（`autoDeployTrigger: off`），要走 `DEPLOYMENT.md` 里的精确提交部署流程。
 
 ## 离线 fallback (旧的 file:// 双击用法)
 
 若你不想每次联网 (或 backend 挂了想看 cache), 仍可:
 
 ```bash
-curl -o ~/Desktop/astro_admin.html https://astro-backend-h4x1.onrender.com/admin
+curl -o ~/Desktop/astro_admin.html https://<target-backend>/admin
 open ~/Desktop/astro_admin.html
 ```
 

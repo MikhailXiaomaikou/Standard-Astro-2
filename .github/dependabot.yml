@@ -1,3 +1,13 @@
+# This file only declares the update policy. Whether Dependabot acts on it is
+# a repository setting that only the owner controls (Settings -> Code security:
+# dependency graph, Dependabot alerts, Dependabot version updates), and nothing
+# here can verify it. Checked through the GitHub API on 2026-12-03: Dependabot
+# alerts were disabled and the repository had never received a Dependabot pull
+# request, so do not read this file as evidence that updates are flowing.
+# The comments below that call a pull request "gated by CI" also assume GitHub
+# Actions is running; see CLAUDE.md, "Instrument status", for the current state
+# and the owner's steps. The four entries below are pinned by
+# backend/tests/test_production_topology.py; change both together.
 version: 2
 updates:
   - package-ecosystem: github-actions

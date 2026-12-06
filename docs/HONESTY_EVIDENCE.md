@@ -5,7 +5,8 @@ cosmologist who assumes any LLM tool will eventually fabricate a number or a
 citation. It collects the evidence that Standard Astro's anti-fabrication
 layer actually works, **including its failures and its open gaps**. Nothing
 here requires installing anything: every claim links to a source document,
-test case, or CI run in this public repository.
+test case, or CI run in the project's repository (see the scope note
+below for which repository each one lives in).
 
 Numbers below are copied from the linked sources as of 2026-07-10; the linked
 documents are authoritative if they diverge. Since 2026-07-24, each daily
@@ -17,6 +18,13 @@ artifact retention expires. Full transcripts are not published — only their
 hashes, which can be reconciled against the run's artifact while it exists.
 This is a git audit log protected against force-push, not a cryptographic
 transparency log (an external anchor such as Rekor is a possible upgrade).
+
+Scope of that log (checked 2026-12-03): the linked `evidence-log` branch and
+the CI runs cited on this page belong to the predecessor repository
+`MikhailXiaomaikou/Standard-Astro`. The current repository,
+`MikhailXiaomaikou/Standard-Astro-2`, is private, has no `evidence-log`
+branch, and no scheduled blind run has executed in it, so nothing on this
+page is evidence about a blind run of the 2.x code in this repository.
 
 ## 1. Archived DESI cross-check: useful, but not a validated reproduction
 

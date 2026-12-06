@@ -81,6 +81,7 @@ jobs:
           python scripts/benchmarks/run_cosmology_benchmarks.py
           --json /tmp/cosmology-benchmarks.json
       - name: Run core scientific regression suites
+        id: core_suite
         shell: bash
         run: |
           cd backend
@@ -138,6 +139,31 @@ jobs:
           python scripts/scientific_validation_guard.py assert-junit \
             /tmp/core-scientific.xml --minimum-tests 150
           exit "$status"
+      - name: Run slow-marked tests
+        # pytest.ini deselects `slow` by default and the Daily integration job
+        # selects `integration and not slow`, so this step is the only place
+        # the slow-marked tests run. Selection is by marker over tests/, so a
+        # newly marked test is picked up without editing this file; the
+        # command-line -m replaces the default marker filter from pytest.ini.
+        # test_bls_recovers_period is deselected only because the core step
+        # above already runs it (that step clears the marker filter).
+        # The Pleiades and fit_isochrone cases call the live PARSEC CMD
+        # service, so an upstream outage reddens this step, not the core one.
+        # It runs even when the core step failed, so one red suite does not
+        # hide the other. Guarded by backend/tests/test_auditfix_ci_guard.py.
+        if: ${{ !cancelled() && steps.core_suite.conclusion != 'skipped' }}
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          cd backend
+          status=0
+          python -m pytest tests/ -m slow \
+            --deselect "tests/test_real_data_validation.py::TestTimeDomainPro::test_bls_recovers_period" \
+            -v --tb=short --no-cov --durations=20 \
+            --junitxml=/tmp/slow-marked.xml || status=$?
+          python scripts/scientific_validation_guard.py assert-junit \
+            /tmp/slow-marked.xml --minimum-tests 14
+          exit "$status"
       - name: Upload scientific validation artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -147,6 +173,7 @@ jobs:
             /tmp/registry-audit.json
             /tmp/cosmology-benchmarks.json
             /tmp/core-scientific.xml
+            /tmp/slow-marked.xml
           if-no-files-found: ignore
 
   released-likelihood-parity:

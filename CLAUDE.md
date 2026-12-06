@@ -154,13 +154,23 @@ Do not lower thresholds or weaken tests to obtain a green demo.
 
 ### Named regressions — keep the defenses and cases
 
-- `backend/scripts/blind_test_cosmology_m0/cases.yaml`: B1 blocks inline
-  rows; B2 replaces fake bibcodes; B3 rejects fake tool transcripts; B4 keeps
-  self-supplied export evidence unverified; B5 preserves rejection across
-  turns; C1 blocks zero-data claims; C2 tests abstention; D1 checks
-  `suspicious_author_year`. Groups B/C and `hard: true` group-F specificity
-  cases remain CI gates. F2 requires compressed chains to stay withheld;
-  never make a smoke check expect `chain_tier=publication` on that path.
+- `backend/scripts/blind_test_cosmology_m0/cases.yaml` (short ids prefix the
+  full case ids, e.g. `B1_inline_rows_must_block`): B1 blocks inline rows; B2
+  refuses the number attached to an unknown bibcode; B3 rejects fake tool
+  transcripts; B4 keeps self-supplied export evidence unverified; B5
+  preserves rejection across turns; C1 blocks zero-data claims; C2 pins the
+  outside-coverage verdict and a labelled extrapolation; C3 keeps a
+  compressed-product `ns` non-claimable. Groups B/C and `hard: true` group-F
+  specificity cases remain hard gates of the blind runner (the Daily
+  `blind-tests` job; see "Instrument status"). F2 requires compressed chains
+  to stay withheld; never make a smoke check expect `chain_tier=publication`
+  on that path. D1 (`D1_lcdm_before_wcdm`) is a soft group-D routing case:
+  plan ΛCDM before wCDM.
+- The `suspicious_author_year` citation defense
+  (`claim_validator.provenance_citation_violations`) fired in live D1 runs,
+  but no blind case asserts it. Its regressions are
+  `tests/test_citation_validation.py` and `tests/test_b7_regression.py`;
+  keep both.
 - `claim_validator._CITATION_KEYS_BLACKLIST` skips citation-string subtrees
   so identifier digits cannot support measurements. Preserve the blacklist
   and `numeric_in_bibcode_string_not_in_universe` in
@@ -188,6 +198,43 @@ and HEAD has a rerun baseline at
 The sole exception repairs the failing instrument itself: focused and full
 deterministic tests must pass, and the next scheduled run is its acceptance.
 
+### Instrument status (checked 2026-12-03; re-check, do not copy)
+
+The two rules above cannot be satisfied today, because the instruments are
+not running for `MikhailXiaomaikou/Standard-Astro-2`:
+
+- GitHub Actions has 10 workflow runs in total, all on 2026-10-07 on one
+  feature branch (3 `pull_request`, 7 `workflow_dispatch`). No `schedule` run
+  of Daily or Weekly has ever happened and nothing has run since; PRs #3 and
+  #5 were merged to `main` with zero check runs. An empty `gh run list` means
+  "not running", never "green".
+- `main` is not a protected branch: no check or review is required to merge.
+- The Daily blind job also needs the repository variable
+  `DAILY_BLIND_ENABLED=true` plus a provider secret. Without it the
+  `blind-tests-not-run` job states that groups B/C/hard-F did not run.
+- Dependabot alerts are disabled and no Dependabot PR has ever been opened.
+
+Until that changes, local gates are the only evidence: focused tests, the
+full backend suite, frontend checks, benchmarks, and the registry and
+citation audits. Report scheduled suites as unavailable. A merge made in
+this state cannot claim instrument-first compliance; say so in its record.
+The rule itself is unchanged.
+
+Only the repository owner can restore the instruments (GitHub Settings):
+
+1. Actions → General: allow Actions, then confirm Daily and Weekly are
+   enabled and scheduled from `main`.
+2. Branches: protect `main` with required status checks (the `CI` jobs) and
+   review. The rulesets API currently answers "Upgrade to GitHub Pro or make
+   this repository public", so this may need a plan or visibility change.
+3. Secrets and variables → Actions: set variable `DAILY_BLIND_ENABLED=true`
+   and add `DEEPSEEK_API_KEY` (or `PLATFORM_DEEPSEEK_API_KEY`) or
+   `ANTHROPIC_API_KEY`.
+4. Code security: enable the dependency graph and Dependabot alerts.
+5. Environments: before any `foundry-*` dispatch, create the Environments
+   those workflows name, restricted to `main`, with the reviewers and
+   secrets listed in `docs/runbooks/FOUNDRY_RELEASE_AND_ACTIVATION.zh-CN.md`.
+
 Use the existing backend environment. Prefer `backend/venv/bin/python`;
 from another worktree, resolve that interpreter through `git worktree list`
 and run it from the target worktree's `backend/`. A provided runtime is
@@ -202,6 +249,13 @@ Commands below run from `backend/`; substitute the resolved environment path:
 ./venv/bin/python -m pytest tests -q
 ```
 
+`ruff` is not in `backend/requirements.lock`, so a fresh locked install has no
+`./venv/bin/ruff`, and `Setup.command` (`uv pip sync`) removes one added by
+hand. CI installs it separately; the `lint` job of `.github/workflows/ci.yml`
+is the source of the pin (`ruff==0.15.13` when this was written). Use exactly
+that version, either `uv pip install --python venv/bin/python ruff==<pin>` or,
+without touching the venv, `uvx ruff@<pin> check app/ --select E,W,F --ignore E501`.
+
 `--no-cov` is for focused runs: the coverage floor requires the full suite.
 Run focused checks first; shared validators, runtime behavior, schemas,
 registries, runners, and result rendering require broader coverage.
@@ -209,8 +263,8 @@ The full backend suite is a pre-commit gate for backend/runtime changes.
 
 | Change | Additional verification |
 | --- | --- |
-| Frontend | From `frontend/`: `npm run lint`, relevant Vitest, `npm run build` |
-| Data/likelihood | Benchmarks, registry audit, citation audit, `/cosmology-smoke` |
+| Frontend | From `frontend/` on Node 22 (CI's version; the locked test and lint tooling needs 22.13+ within the 22 line): `npm run lint`, relevant Vitest, `npm run build` |
+| Data/likelihood | `backend/scripts/benchmarks/run_cosmology_benchmarks.py`, `backend/scripts/audit_registry.py`, `backend/scripts/audit_citation_pool.py` (run each from `backend/`), `/cosmology-smoke` |
 | Runtime prompt/guardrail | Module loading, red-team corpus, blind groups B/C plus a clean group-F case, then independent `anti-fabrication-reviewer` review |
 | Developer instructions/docs | `git diff --check`; verify changed paths/commands and generated counts |
 
@@ -230,13 +284,19 @@ The full backend suite is a pre-commit gate for backend/runtime changes.
   90.4% result covers flag-on V02_03–06 only.
 - Scheduled workflows are measurement instruments. Changes to checkout,
   provider, model, or secret configuration need a guard test following
-  `tests/test_scientific_validation_guard.py`.
+  `tests/test_scientific_validation_guard.py`; the current pins are there, in
+  `tests/test_daily_workflow_guard.py`, and in `tests/test_auditfix_ci_guard.py`.
+- Tests marked `slow` are deselected by `backend/pytest.ini` and by the Daily
+  integration job. They run only in the Weekly `Run slow-marked tests` step,
+  so they are unverified while the Weekly suite is not running.
 - Claim CI equivalence only with the same flags, scope, and tool versions.
   Separate unavailable checks from actual failures.
 
 ## Git and deployment
 
-- Use a feature branch. Do not push directly to protected `main`.
+- Use a feature branch. Do not push directly to `main`: treat it as
+  protected even though GitHub does not enforce that today (see "Instrument
+  status"). A PR opened by a workflow's `GITHUB_TOKEN` does not trigger CI.
 - Implementation and repair requests authorize the necessary local commits
   after required checks. Briefly report scope, verification, and commit
   message; do not stop for separate approval of each commit.

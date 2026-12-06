@@ -5,13 +5,21 @@ name: Daily
 # can be manually fired via workflow_dispatch.
 #
 # Requirements (set in repo Settings → Secrets and variables → Actions):
-#   ANTHROPIC_API_KEY   — for the blind-test LLM calls (any provider key
-#                          recognized by app.ai.inference_router will work;
-#                          this is just the default)
+#   DAILY_BLIND_ENABLED — repository VARIABLE; the blind-tests job runs only
+#                          when it is exactly 'true'
+#   DEEPSEEK_API_KEY (or PLATFORM_DEEPSEEK_API_KEY) / ANTHROPIC_API_KEY —
+#                          provider SECRET for the blind-test LLM calls;
+#                          daily_blind.sh prefers DeepSeek when its key is set
 #
-# If no secret is configured the blind-test job is skipped (the if-guard
-# below) but integration tests still run. That keeps the daily cron from
-# spuriously red-X-ing the repo health badge while keys are being set up.
+# While the variable is unset the blind-tests job is skipped and the
+# integration and parity jobs still run. A skipped job must not be read as a
+# pass: the blind-tests-not-run job below then runs instead and says, in the
+# checks list, an annotation, and the job summary, that groups B/C/hard-F did
+# not run. It stays green on purpose (the owner has not opted in).
+#
+# This file only takes effect when GitHub Actions is enabled for the
+# repository and the workflow is present on the default branch; neither can
+# be configured from here (see "Instrument status" in CLAUDE.md).
 
 on:
   schedule:
@@ -197,6 +205,30 @@ jobs:
           echo "failed to push evidence log after 3 attempts" >&2
           exit 1
 
+  blind-tests-not-run:
+    # Exact complement of the blind-tests condition above. Without this job a
+    # Daily run with the variable unset is green with zero blind cases, and
+    # nothing in the checks list distinguishes that from a passing blind run.
+    # Guarded by backend/tests/test_auditfix_ci_guard.py.
+    name: "Blind groups B/C/hard-F NOT RUN (DAILY_BLIND_ENABLED is not 'true')"
+    if: ${{ vars.DAILY_BLIND_ENABLED != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Report that the blind groups were not run
+        shell: bash
+        run: |
+          set -euo pipefail
+          message="Blind groups B/C/hard-F were NOT run (DAILY_BLIND_ENABLED is not 'true')"
+          echo "::warning title=Blind tests not run::${message}. This Daily run is not evidence for the anti-fabrication gates."
+          {
+            echo "### ${message}"
+            echo
+            echo "A green Daily run without the blind-tests job is not evidence for the anti-fabrication gates."
+            echo "To run them, set the repository variable DAILY_BLIND_ENABLED to 'true' and add a provider secret."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   integration:
     # Integration tests are the pytest cases marked `integration and not slow`
     # (~44 cases): tests/test_e2e_full.py end-to-end execute_tool() coverage
@@ -237,8 +269,9 @@ jobs:
         run: |
           cd backend
           # Disable coverage gate: integration is a small slice (~44 cases) so
-          # its coverage (~19%) trivially fails pytest.ini's 45% threshold,
-          # which is calibrated for the unit-test suite in backend-test.
+          # its coverage trivially fails the --cov-fail-under floor in
+          # pytest.ini, which is calibrated for the unit-test suite in
+          # backend-test.
           python -m pytest tests/ -v --tb=short -m "integration and not slow" --no-cov --durations=20 -o faulthandler_timeout=600
       - name: Audit citation-pool reachability
         # 2026-06-13 (P3b): audit_registry runs per-PR, but the citation-pool

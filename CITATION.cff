@@ -9,7 +9,7 @@ abstract: >-
   claims must trace to current-run server evidence, versioned data with
   pinned checksums, provenance records, and real citations; insufficient
   evidence returns WITHHELD or CAPABILITY_GAP instead of a guess.
-repository-code: "https://github.com/MikhailXiaomaikou/Standard-Astro"
+repository-code: "https://github.com/MikhailXiaomaikou/Standard-Astro-2"
 license: Apache-2.0
 keywords:
   - cosmology

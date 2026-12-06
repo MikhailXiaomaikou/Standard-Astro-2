@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .claude/hooks/block-protected-paths.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/block-protected-paths.py"
           }
         ]
       }
@@ -17,19 +17,19 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .claude/hooks/tsc-check.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/tsc-check.py"
           },
           {
             "type": "command",
-            "command": "python3 .claude/hooks/ruff-check.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/ruff-check.py"
           },
           {
             "type": "command",
-            "command": "python3 .claude/hooks/doc-drift-check.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/doc-drift-check.py"
           },
           {
             "type": "command",
-            "command": "python3 .claude/hooks/flag-defense-redline.py"
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/flag-defense-redline.py"
           }
         ]
       }

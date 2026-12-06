@@ -1,5 +1,13 @@
 name: Finalize merged Foundry candidate materialization
 
+# Settings this file depends on but cannot verify (only the owner can set them):
+# GitHub Actions enabled; `main` protected; every Environment named below
+# limited to the main branch (and reviewed where the runbook says so), with
+# its secrets stored as Environment secrets. The GITHUB_REF shell checks stop
+# an honest mistake only: a copy of this file on another branch can delete
+# them, and anyone with write access can dispatch this workflow.
+# Setup: docs/runbooks/FOUNDRY_RELEASE_AND_ACTIVATION.zh-CN.md.
+# Current state: CLAUDE.md, "Instrument status".
 on:
   workflow_dispatch:
     inputs:

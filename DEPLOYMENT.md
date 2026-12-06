@@ -1,11 +1,17 @@
 # Standard Astro Deployment Guide
 
-`render.yaml` defines the **target** production topology. As observed on
-2026-07-13, the current Render services (`astro-backend-h4x1` and
-`astro-frontend-tyfr`) predate this Blueprint and do not yet have its database
-migrations, persistent storage, Redis, or Celery workers. Do not sync the
-Blueprint directly: Render matches resources by exact name, so doing so would
-create a second stack instead of safely adopting the legacy services.
+`render.yaml` defines the **target** production topology. Standard Astro 2.1
+in this repository has not been deployed to a public host (see `README.md`),
+so this guide describes how to deploy, not a running system.
+
+History, not current state: on 2026-07-13 two legacy Render services
+(`astro-backend-h4x1` and `astro-frontend-tyfr`) were observed that predated
+this Blueprint and lacked its database migrations, persistent storage, Redis
+and Celery workers. Whether they still exist has not been re-checked since;
+do not point a client, a build or a document at them. If your Render account
+still holds such services, do not sync the Blueprint directly: Render matches
+resources by exact name, so doing so would create a second stack instead of
+safely adopting the legacy services.
 
 ## Production Services
 
@@ -36,10 +42,11 @@ during Blueprint updates. See
 [`docs/OPERATIONS_RUNBOOK.md`](./docs/OPERATIONS_RUNBOOK.md) for this boundary,
 backup policy, and recovery steps.
 
-Live URLs used by the current docs:
+No live URL is recorded for this repository. The examples in this guide use
+placeholders for the host you deploy to:
 
-- Backend: `https://astro-backend-h4x1.onrender.com`
-- Frontend: `https://astro-frontend-tyfr.onrender.com`
+- Backend: `https://<target-backend>`
+- Frontend: `https://<target-frontend>`
 
 Before adoption, inventory and back up the existing database and files, test
 Alembic adoption against a clone, populate all `sync: false` variables, then
@@ -49,7 +56,13 @@ therefore requires explicit operator approval. Follow
 [`docs/PRODUCTION_CUTOVER_CHECKLIST.md`](./docs/PRODUCTION_CUTOVER_CHECKLIST.md);
 do not treat a green CI run as authorization to provision paid resources.
 
-Target-topology pushes to `main` deploy only after linked CI checks pass. Before
+In the target topology a push to `main` does not deploy the backend, the
+Celery worker or Celery beat: all three use `autoDeployTrigger: off` in
+`render.yaml` and are deployed together at one exact commit by
+`.github/workflows/foundry-registry-activation.yml`. Only the static frontend
+uses `autoDeployTrigger: checksPass`, which waits for GitHub check runs on the
+pushed commit and therefore depends on GitHub Actions actually running (see
+`CLAUDE.md`, "Instrument status"). Before
 the backend starts, Render runs `alembic upgrade head` and `alembic check` with
 `APP_ROLE=migration`; migration failure blocks the deploy without loading the
 API role's login, privacy, or administrator-secret requirements.
@@ -292,7 +305,7 @@ Set these on `standard-astro-frontend` (the Blueprint derives the API URL from
 the backend's `RENDER_EXTERNAL_URL` automatically):
 
 ```bash
-VITE_API_URL=https://<target-backend>.onrender.com
+VITE_API_URL=https://<target-backend>
 VITE_GOOGLE_CLIENT_ID=...
 ```
 
@@ -310,7 +323,7 @@ After deploy:
 cd backend
 EXPECTED_COMMIT=<full-render-git-sha> \
   ./venv/bin/python scripts/verify_deployment.py https://<target-backend>
-curl https://astro-backend-h4x1.onrender.com/metrics
+curl https://<target-backend>/metrics
 ```
 
 `/health` is liveness only. Render's bounded traffic gate is `/health/ready`.
@@ -443,7 +456,7 @@ memory, process, and wall-clock limits.
 
 ### CORS errors
 
-Make sure `CORS_ORIGINS` contains the exact frontend origin, including scheme. The current Render frontend is `https://astro-frontend-tyfr.onrender.com`.
+Make sure `CORS_ORIGINS` contains the exact frontend origin, including scheme. Use the origin of the frontend you deployed, for example `https://<target-frontend>`.
 
 ### Free-tier cold starts
 
