@@ -85,7 +85,38 @@ api.interceptors.request.use((config) => {
 // Matches the symptom Bug 12 reviewer hit: "backend returning 502 —
 // frontend otherwise correct".  This interceptor turns that into a
 // transparent retry + user-visible "waking up" notice.
+//
+// Only requests that are safe to send twice are replayed. A gateway error
+// does not prove the backend never ran the request, so replaying a write
+// (a chat turn, a session save, a task command) could execute it twice.
+// Writes are replayed only when they carry an Idempotency-Key the server
+// can deduplicate on; every other write fails fast to its caller.
 const COLD_START_STATUSES = new Set([502, 503, 504]);
+const REPLAY_SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function isReplaySafeRequest(config: { method?: unknown; headers?: unknown }): boolean {
+  // axios defaults a missing method to GET.
+  if (REPLAY_SAFE_METHODS.has(String(config.method || "GET").toUpperCase())) return true;
+  const headers = config.headers as
+    | { get?: (name: string) => unknown; [name: string]: unknown }
+    | undefined;
+  if (!headers) return false;
+  const key = typeof headers.get === "function"
+    ? headers.get("Idempotency-Key")
+    : headers["Idempotency-Key"] ?? headers["idempotency-key"];
+  return typeof key === "string" && key.trim() !== "";
+}
+
+function announceBackendWaking(): void {
+  // Clear the "backend_checked" flag so BackendBanner re-appears, and
+  // signal the banner to show immediately.
+  try {
+    sessionStorage.removeItem("astro_backend_checked");
+    window.dispatchEvent(new CustomEvent("astro:backend-waking"));
+  } catch {
+    /* ignore */
+  }
+}
 const RESEARCH_AVAILABILITY_ENDPOINTS = new Set([
   "/api/automation/research/status",
   "/api/automation/research/report",
@@ -123,13 +154,9 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
     (config as Record<string, unknown>)[retryKey] = true;
-    // Clear the "backend_checked" flag so BackendBanner re-appears.
-    try {
-      sessionStorage.removeItem("astro_backend_checked");
-      // Signal banner to show immediately.
-      window.dispatchEvent(new CustomEvent("astro:backend-waking"));
-    } catch {
-      /* ignore */
+    announceBackendWaking();
+    if (!isReplaySafeRequest(config)) {
+      return Promise.reject(error);
     }
     // Wait 5s for the dyno to wake, then retry once.
     await new Promise((resolve) => setTimeout(resolve, 5000));
@@ -257,6 +284,8 @@ export async function googleLogin(credential: string): Promise<TokenResponse> {
 
 export function logout() {
   localStorage.removeItem("astro_token");
+  // Must run before the identity is cleared: the log key is scoped by it.
+  clearOperationLog();
   clearBrowserIdentity();
   if (!isLocalNoAuthEnabledByEnv()) {
     localStorage.removeItem("astro_local_no_auth");
@@ -1194,6 +1223,12 @@ export interface PersistedChatMessage {
   actions?: unknown[];
   _validation?: ValidationSummary;
   _truncated?: boolean;
+  // Shared by a user message and the assistant reply to it. Refresh-resume
+  // matches a pending reply on this id, never on the prompt text.
+  _turn_id?: string;
+  // The reply stream ended without its completion frame: the stored text and
+  // tool cards are a partial turn, not a final answer.
+  _interrupted?: boolean;
 }
 
 export interface ChatResponse {
@@ -1204,6 +1239,9 @@ export interface ChatResponse {
   hit_iteration_cap?: boolean;
   // Optional: what the validation gate stack did for this reply.
   validation_summary?: ValidationSummary;
+  // True when the stream ended without the backend's completion frame, so
+  // the reply and its tool results may be cut short.
+  interrupted?: boolean;
 }
 
 // Real-time "thinking process" events emitted by the backend during the
@@ -3017,16 +3055,12 @@ async function _sendChatMessageOnce(
       signal,  // R0d: user-triggered abort closes the fetch + stream
     });
 
-    let resp = await fetchStream();
+    const resp = await fetchStream();
     if (!resp.ok && COLD_START_STATUSES.has(resp.status) && !signal?.aborted) {
-      try {
-        sessionStorage.removeItem("astro_backend_checked");
-        window.dispatchEvent(new CustomEvent("astro:backend-waking"));
-      } catch {
-        /* ignore */
-      }
-      await new Promise((resolve) => setTimeout(resolve, 5000));
-      resp = await fetchStream();
+      // A gateway error does not prove the backend never started this turn,
+      // and the chat endpoint cannot deduplicate a second POST. Raise the
+      // outage banner and report the failure; the user decides to resend.
+      announceBackendWaking();
     }
 
     if (!resp.ok) {
@@ -3274,12 +3308,17 @@ async function _sendChatMessageOnce(
       }
     }
 
+    // The backend ends every stream with a `done` frame. A stream that stops
+    // without one was cut by a proxy or the network, so what arrived is a
+    // partial turn: tool results without the final text are not an answer.
+    const cutBeforeFinalText = !sawDoneEvent && replyParts.length === 0;
+
     // Defensive: stream ended with no text AND no tool_result AND no error
     // event.  This happens when an upstream proxy (Render free tier,
     // Cloudflare) drops the SSE connection before the backend finishes,
     // so the browser sees `done` without any payload.  Without this guard
     // the caller would render a blank assistant bubble with no explanation.
-    if (replyParts.length === 0 && actions.length === 0 && streamedActions.length === 0) {
+    if (cutBeforeFinalText || (replyParts.length === 0 && actions.length === 0 && streamedActions.length === 0)) {
       // Every drop variant is localized via i18n and tagged with
       // error_class = "stream_drop" so _isResumableStreamDrop (and any
       // UI classification) keys on the structured flag, never on the
@@ -3301,6 +3340,9 @@ async function _sendChatMessageOnce(
       actions: actions.length > 0 ? actions : streamedActions,
       ...(hitIterationCap !== undefined ? { hit_iteration_cap: hitIterationCap } : {}),
       ...(validationSummary !== undefined ? { validation_summary: validationSummary } : {}),
+      // Text arrived but the completion frame did not: the caller must show
+      // this reply as interrupted, not as the finished answer.
+      ...(sawDoneEvent ? {} : { interrupted: true }),
     };
   } catch (err: unknown) {
     if (err instanceof TypeError && (err.message === "Failed to fetch" || err.message === "NetworkError when attempting to fetch resource.")) {
@@ -3435,10 +3477,29 @@ interface OperationLogEntry {
   detail: string;
 }
 
+// The log holds the user's prompts, so it is stored per account. Entries
+// written before the log was scoped cannot be attributed to anyone and are
+// dropped instead of being shown to whichever account opens the page next.
+const OPERATION_LOG_KEY = "astro_operation_log";
+
+function operationLogKey(): string {
+  return `${OPERATION_LOG_KEY}:${activeBrowserUserId() ?? "anon"}`;
+}
+
+function dropLegacyOperationLog(): void {
+  localStorage.removeItem(OPERATION_LOG_KEY);
+}
+
+function readOperationLog(): OperationLogEntry[] {
+  const raw = localStorage.getItem(operationLogKey());
+  const parsed: unknown = raw ? JSON.parse(raw) : [];
+  return Array.isArray(parsed) ? parsed as OperationLogEntry[] : [];
+}
+
 export function logOperation(type: string, detail: string): void {
   try {
-    const raw = localStorage.getItem("astro_operation_log");
-    const log: OperationLogEntry[] = raw ? JSON.parse(raw) : [];
+    dropLegacyOperationLog();
+    const log = readOperationLog();
     log.push({
       timestamp: new Date().toISOString(),
       type,
@@ -3446,7 +3507,7 @@ export function logOperation(type: string, detail: string): void {
     });
     // Keep last 200 entries
     const trimmed = log.slice(-200);
-    localStorage.setItem("astro_operation_log", JSON.stringify(trimmed));
+    localStorage.setItem(operationLogKey(), JSON.stringify(trimmed));
   } catch {
     // storage full or unavailable
   }
@@ -3454,15 +3515,16 @@ export function logOperation(type: string, detail: string): void {
 
 export function getOperationLog(): OperationLogEntry[] {
   try {
-    const raw = localStorage.getItem("astro_operation_log");
-    return raw ? JSON.parse(raw) : [];
+    dropLegacyOperationLog();
+    return readOperationLog();
   } catch {
     return [];
   }
 }
 
 export function clearOperationLog(): void {
-  localStorage.removeItem("astro_operation_log");
+  localStorage.removeItem(operationLogKey());
+  dropLegacyOperationLog();
 }
 
 // ── Alerts API ──

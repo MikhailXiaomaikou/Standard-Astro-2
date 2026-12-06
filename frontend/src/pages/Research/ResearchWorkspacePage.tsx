@@ -835,7 +835,7 @@ export default function ResearchWorkspacePage() {
                       <strong>{t("research.worker_code_once")}</strong>
                       <code>{workerEnrollment.enrollment_code}</code>
                       <span>{t("research.worker_code_expires")} {formatTime(workerEnrollment.expires_at)}</span>
-                      <pre>ASTRO_WORKER_IMAGE=&apos;ghcr.io/mikhailxiaomaikou/standard-astro/science-worker@sha256:&lt;release-digest&gt;&apos; GIT_COMMIT=&apos;&lt;40-character-release-commit&gt;&apos; ./deploy/start-signed-worker.sh enroll &lt;one-time-code&gt; --control-plane https://&lt;control-center&gt; --name &quot;My science worker&quot;</pre>
+                      <pre>ASTRO_WORKER_IMAGE=&apos;ghcr.io/mikhailxiaomaikou/standard-astro-2/science-worker@sha256:&lt;release-digest&gt;&apos; GIT_COMMIT=&apos;&lt;40-character-release-commit&gt;&apos; ./deploy/start-signed-worker.sh enroll &lt;one-time-code&gt; --control-plane https://&lt;control-center&gt; --name &quot;My science worker&quot;</pre>
                       <button className="btn-secondary" onClick={() => setWorkerEnrollment(null)}>
                         {t("research.worker_hide_code")}
                       </button>

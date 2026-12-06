@@ -146,9 +146,25 @@ export async function getTaskResult(id: string, planVersion: number): Promise<Ta
   return (await api.get(`${base}/${encodeURIComponent(id)}/result`, { params: { plan_version: planVersion } })).data;
 }
 
+// FastAPI reports a refused request body as a list of pydantic errors, one per
+// input shape it tried. Only an entry raised by a server validator
+// ("value_error") carries the server's own explanation; the others just say
+// that the other workflows' input shapes did not match.
+function validatorMessage(detail: unknown[]): string | null {
+  const messages = detail.flatMap((item) => {
+    const entry = item as { type?: unknown; msg?: unknown } | null;
+    return entry && entry.type === "value_error" && typeof entry.msg === "string" ? [entry.msg.replace(/^Value error,\s*/, "")] : [];
+  });
+  return messages.length > 0 ? [...new Set(messages)].join(" ") : null;
+}
+
 export function taskError(error: unknown, fallback: string): string {
   const detail = (error as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
   if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const message = validatorMessage(detail);
+    if (message) return message;
+  }
   if (detail && typeof detail === "object" && "message" in detail && typeof detail.message === "string") return detail.message;
   return error instanceof Error ? error.message : fallback;
 }

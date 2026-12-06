@@ -128,6 +128,38 @@ const _STRIP_ORDER: string[][] = [
   ["figures"],
 ];
 
+// What a tool card needs to classify a result as failed, unavailable,
+// empty, partial, synthetic or withheld. These survive every pruning tier:
+// a result whose payload was offloaded must still not reload as a normal
+// successful card.
+const _STATUS_MARKER_KEYS = [
+  "__tool_status__",
+  "analysis_status",
+  "data_origin",
+  "success",
+  "error",
+  "error_class",
+  "chain_tier",
+  "publication_ready",
+  "text_release",
+  "__do_not_claim__",
+  "__message_to_model__",
+] as const;
+const _STATUS_MARKER_TEXT_CAP = 500;
+
+function _offloadedPlaceholder(result: Record<string, unknown>): Record<string, unknown> {
+  const placeholder: Record<string, unknown> = { __offloaded__: true };
+  for (const key of _STATUS_MARKER_KEYS) {
+    const value = result[key];
+    if (typeof value === "string") {
+      placeholder[key] = value.length > _STATUS_MARKER_TEXT_CAP ? `${value.slice(0, _STATUS_MARKER_TEXT_CAP)}…` : value;
+    } else if (typeof value === "boolean") {
+      placeholder[key] = value;
+    }
+  }
+  return placeholder;
+}
+
 function _pruneToolResults(stored: StoredMessage[]): boolean {
   // Walk from oldest to newest; strip the heaviest field from the first
   // un-pruned tool_result we find. Returns true if anything was changed.
@@ -170,15 +202,15 @@ function _pruneToolResults(stored: StoredMessage[]): boolean {
       }
     }
   }
-  // Final fallback: nothing left to strip selectively — fall back to the
-  // old behaviour of collapsing the whole result.
+  // Final fallback: nothing left to strip selectively — collapse the whole
+  // result, keeping only its status markers.
   for (let i = 0; i < stored.length; i++) {
     const actions = stored[i].actions;
     if (!actions) continue;
     for (const action of actions) {
       const tr = (action as { tool_result?: unknown }).tool_result;
       if (tr && typeof tr === "object" && !(tr as { __offloaded__?: true }).__offloaded__) {
-        (action as { tool_result?: unknown }).tool_result = { __offloaded__: true };
+        (action as { tool_result?: unknown }).tool_result = _offloadedPlaceholder(tr as Record<string, unknown>);
         return true;
       }
     }
@@ -251,12 +283,14 @@ function readLocalChatSessions(scope: string): LocalChatSession[] {
   }
 }
 
-function writeLocalChatSessions(sessions: LocalChatSession[], scope: string) {
+function writeLocalChatSessions(sessions: LocalChatSession[], scope: string): boolean {
   try {
     localStorage.setItem(localChatSessionsKey(scope), JSON.stringify(sessions));
     localStorage.removeItem(LOCAL_CHAT_SESSIONS_STORAGE_KEY);
+    return true;
   } catch {
-    // ignore storage failures
+    // Storage is full or unavailable; the caller reports that nothing was saved.
+    return false;
   }
 }
 
@@ -273,7 +307,7 @@ export function saveLocalChatSession(
   messages: PersistedChatMessage[],
   scope: string,
   sessionId?: string | null,
-): { id: string } {
+): { id: string; written: boolean } {
   const sessions = readLocalChatSessions(scope);
   const id = sessionId || crypto.randomUUID();
   const title = messages.find((m) => m.role === "user")?.content.slice(0, 60) || "New Chat";
@@ -286,8 +320,7 @@ export function saveLocalChatSession(
     messages,
   };
   const next = [session, ...sessions.filter((s) => s.id !== id)].slice(0, 20);
-  writeLocalChatSessions(next, scope);
-  return { id };
+  return { id, written: writeLocalChatSessions(next, scope) };
 }
 
 export function loadLocalChatSession(id: string, scope: string): LocalChatSession | null {

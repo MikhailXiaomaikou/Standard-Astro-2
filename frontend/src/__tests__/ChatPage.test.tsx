@@ -93,6 +93,8 @@ vi.mock("../api/client", () => ({
   sendChatMessage: vi.fn(),
   executeChatAction: vi.fn(),
   getStoredApiKeys: vi.fn(() => ({})),
+  // Audit fix: the task composer now reads the server's workflow flags.
+  getRuntimeConfig: vi.fn(() => Promise.resolve({ focus: "cosmology", research_tasks_enabled: true })),
   saveApiKey: vi.fn(() => Promise.resolve({ saved: true, masked_key: "sk-ant-...test" })),
   writeStoredAiProvider: vi.fn(),
   getPreferredAiProvider: vi.fn(() => "anthropic"),
@@ -407,20 +409,24 @@ describe("ChatPage", () => {
     const historyKey = "astro_chat_history:user:restore-user";
     const prompt = "Check whether the current data support this conclusion";
     const validation = { numeric_gate: "blocked", citation_gate: "not_run" };
+    // Audit fix: a pending reply is matched to the server reply by the turn id
+    // both carry, not by prompt text (an earlier identical prompt would
+    // otherwise donate its old reply), so the fixture carries that id.
     const restoredReply = {
       role: "assistant",
       content: "The available evidence does not support a scientific conclusion.",
+      _turn_id: "restore-turn",
       ...(hasMetadata ? { _validation: validation, _truncated: true } : {}),
     };
     localStorage.setItem(historyKey, JSON.stringify([
-      { id: "restore-user-message", role: "user", content: prompt },
-      { id: "restore-pending", role: "assistant", content: "", _pending: { started_at: Date.now() } },
+      { id: "restore-user-message", role: "user", content: prompt, _turn_id: "restore-turn" },
+      { id: "restore-pending", role: "assistant", content: "", _pending: { started_at: Date.now() }, _turn_id: "restore-turn" },
     ]));
     localStorage.setItem("astro_current_chat_session_id:user:restore-user", "restore-session");
     vi.mocked(loadChatSession).mockResolvedValueOnce({
       id: "restore-session",
       title: "Evidence check",
-      messages: [{ role: "user", content: prompt }, restoredReply],
+      messages: [{ role: "user", content: prompt, _turn_id: "restore-turn" }, restoredReply],
     });
 
     renderChatPage();

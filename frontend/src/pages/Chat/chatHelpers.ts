@@ -93,6 +93,24 @@ export function modelDisplayLabel(profile: AIModelProfile | null): string {
   return label;
 }
 
+// The server replays recorded run_python blocks through the live tool contract,
+// so the inputs recorded with the code (data_source, mode, ...) travel with it.
+// Only short scalar inputs are kept: the history stays small and no result or
+// row payload rides along.
+const REPLAY_INPUT_STRING_MAX = 512;
+
+function replayToolInput(toolInput: Record<string, unknown>, code: string): Record<string, unknown> {
+  const replay: Record<string, unknown> = { code };
+  for (const [key, value] of Object.entries(toolInput)) {
+    if (key === "code") continue;
+    const keep = typeof value === "string"
+      ? value.length <= REPLAY_INPUT_STRING_MAX
+      : typeof value === "number" || typeof value === "boolean";
+    if (keep) replay[key] = value;
+  }
+  return replay;
+}
+
 export function buildMinimalChatHistory(messages: DisplayMessage[]): ChatMessage[] {
   return messages.map((message) => {
     if (message.role !== "assistant" || !message.actions?.length) {
@@ -115,7 +133,7 @@ export function buildMinimalChatHistory(messages: DisplayMessage[]): ChatMessage
           : undefined;
         return {
           action: "run_python",
-          tool_input: { code },
+          tool_input: replayToolInput(toolInput, code),
           tool_result: rawResult ? { success: rawResult.success !== false } : { success: true },
         } as unknown as ChatAction;
       })

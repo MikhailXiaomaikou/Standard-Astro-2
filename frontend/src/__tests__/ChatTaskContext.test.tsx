@@ -128,10 +128,14 @@ describe("Chat research task context", () => {
     render(<Harness />);
     await act(async () => { await vi.dynamicImportSettled(); });
     expect(screen.getByText("Compare the published anchors")).toBeInTheDocument();
-    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    // Audit fix: a completed task is revalidated every 30 s instead of being
+    // polled every 2 s, so the revocation is observed on that cadence. The
+    // behaviour pinned (revoked content is removed, polling then stops) is
+    // unchanged.
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(screen.queryByText("Compare the published anchors")).not.toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("unavailable for this account");
-    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(getTask).toHaveBeenCalledTimes(2);
   });
 

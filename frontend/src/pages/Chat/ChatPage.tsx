@@ -65,6 +65,37 @@ import { useChatExports } from "./useChatExports";
 import { usePaperDraft } from "./usePaperDraft";
 import { useCollaboration } from "./useCollaboration";
 import { Icon } from "../../components/shell/Icon";
+import { NEW_CHAT_EVENT } from "../../components/shell/events";
+
+type SaveStatus = "saved" | "saving" | "unsaved" | "idle" | "local_only" | "failed";
+
+// A queued save belongs to the conversation, session and account it was
+// taken from. The backend replaces a session's messages wholesale, so a
+// payload sent under any other session id destroys that session.
+interface PendingSave {
+  data: PersistedChatMessage[];
+  // Server id of the session; null while the conversation was never saved.
+  sessionId: string | null;
+  conversation: number;
+  scope: string;
+}
+
+// Where a save actually landed. "local_fallback" is a signed-in user's save
+// the server did not take; it must never be reported as saved.
+type PersistOutcome =
+  | { target: "server" | "local"; id: string; title?: string }
+  | { target: "local_fallback" | "none"; retryable: boolean };
+
+const SERVER_SAVE_DEBOUNCE_MS = 5000;
+const SAVE_RETRY_DELAYS_MS = [10_000, 30_000, 60_000];
+// After this many retries the indicator stays on "not saved"; the next turn or a manual save tries again.
+const SAVE_MAX_RETRIES = 8;
+
+function isTransientSaveFailure(error: unknown): boolean {
+  const status = (error as { response?: { status?: number } } | null)?.response?.status;
+  // No response at all is a network failure; 4xx will not succeed on a retry.
+  return status === undefined || status >= 500 || status === 408 || status === 429;
+}
 
 // W6 (PART W): "Validate assumptions first" is the new first item in NextStepsPanel.
 // The B3/B4 regression surfaced a missing entry point for proactively verifying the
@@ -163,7 +194,9 @@ export default function ChatPage() {
   const [sessionSearch, setSessionSearch] = useState("");
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
-  const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "unsaved" | "idle">("idle");
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>("idle");
+  // True while a failed save of the conversation on screen has a retry scheduled.
+  const [saveRetryScheduled, setSaveRetryScheduled] = useState(false);
   const pythonSessionIdRef = useRef<string>(crypto.randomUUID());
   const freshChatRequestRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -213,17 +246,145 @@ export default function ChatPage() {
 
   const persistSession = useCallback(async (
     data: PersistedChatMessage[],
-    sessionId?: string | null,
-  ) => {
+    sessionId: string | null,
+    localCopyId: string,
+  ): Promise<PersistOutcome> => {
     if (user) {
       try {
-        return await saveChatSession(data, sessionId || undefined);
-      } catch {
-        return saveLocalChatSession(data, storageScope, sessionId);
+        const saved = await saveChatSession(data, sessionId || undefined);
+        return { target: "server", id: saved.id, title: saved.title };
+      } catch (error) {
+        // Keep a device-local copy, but report that the server has no save.
+        const local = saveLocalChatSession(data, storageScope, sessionId || localCopyId);
+        return { target: local.written ? "local_fallback" : "none", retryable: isTransientSaveFailure(error) };
       }
     }
-    return saveLocalChatSession(data, storageScope, sessionId);
+    const local = saveLocalChatSession(data, storageScope, sessionId);
+    return local.written ? { target: "local", id: local.id } : { target: "none", retryable: false };
   }, [storageScope, user]);
+
+  // Identity of the conversation on screen. It changes whenever the message
+  // list is replaced by another conversation (load, new chat, import), so a
+  // save response can tell whether its conversation is still the one shown.
+  const conversationRef = useRef(0);
+  const [conversation, setConversation] = useState(0);
+  // Session id the server (or local store) assigned to a conversation that
+  // started unsaved, so later saves of that conversation reuse it.
+  const conversationSessionIdsRef = useRef(new Map<number, string>());
+  const conversationLocalCopyIdsRef = useRef(new Map<number, string>());
+  const storageScopeRef = useRef(storageScope);
+  // Account whose history the message list was last loaded from.
+  const loadedScopeRef = useRef<string | null>(null);
+  useEffect(() => {
+    storageScopeRef.current = storageScope;
+  }, [storageScope]);
+
+  // Chat persistence: a single debounced scheduler replaces the old three-path
+  // write (astro_chat_history on every setMessages + astro_chat_autosave_draft
+  // at 3s + immediate server POST on loading-false).  localStorage is
+  // quota-guarded; server save is debounced 5s and flushed on tab hide/unload
+  // so we never lose the latest state but also don't hammer the API.
+  const serverSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSaveRef = useRef<PendingSave | null>(null);
+  // Saves run one at a time so a conversation's first save has returned its
+  // session id before the next save of that conversation is sent.
+  const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const saveRetryTimersRef = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const unmountedRef = useRef(false);
+  // The backend creates a session for an unknown id, so a queued save of a
+  // session the user deleted would bring it back.
+  const deletedSessionIdsRef = useRef(new Set<string>());
+
+  const runSaveRef = useRef<(payload: PendingSave, attempt?: number) => Promise<PersistOutcome | null>>(async () => null);
+  runSaveRef.current = (payload, attempt = 0) => {
+    const scheduledRetry = saveRetryTimersRef.current.get(payload.conversation);
+    if (scheduledRetry) {
+      clearTimeout(scheduledRetry);
+      saveRetryTimersRef.current.delete(payload.conversation);
+    }
+    const isShown = () => conversationRef.current === payload.conversation;
+    const run = async (): Promise<PersistOutcome | null> => {
+      // The account changed while this save waited; it must not be sent with
+      // the new account's credentials.
+      if (payload.scope !== storageScopeRef.current) return null;
+      if (isShown()) {
+        setSaveStatus("saving");
+        setSaveRetryScheduled(false);
+      }
+      const sessionId = payload.sessionId ?? conversationSessionIdsRef.current.get(payload.conversation) ?? null;
+      if (sessionId && deletedSessionIdsRef.current.has(sessionId)) return null;
+      let localCopyId = conversationLocalCopyIdsRef.current.get(payload.conversation);
+      if (!localCopyId) {
+        localCopyId = crypto.randomUUID();
+        conversationLocalCopyIdsRef.current.set(payload.conversation, localCopyId);
+      }
+      const outcome = await persistSession(payload.data, sessionId, localCopyId);
+      const newerSaveQueued = pendingSaveRef.current?.conversation === payload.conversation;
+      if ("id" in outcome) {
+        conversationSessionIdsRef.current.set(payload.conversation, outcome.id);
+        // Only the conversation on screen may be bound to the returned id: a
+        // late response for a conversation the user already left would
+        // otherwise make the next save overwrite that session.
+        if (isShown()) {
+          setCurrentSessionId(outcome.id);
+          if (outcome.title) setCurrentSessionTitle(outcome.title);
+          setSaveStatus(newerSaveQueued ? "unsaved" : "saved");
+        }
+        refreshSessions();
+        return outcome;
+      }
+      const willRetry = Boolean(user) && outcome.retryable && !newerSaveQueued
+        && !unmountedRef.current && attempt < SAVE_MAX_RETRIES;
+      if (willRetry) {
+        const delay = SAVE_RETRY_DELAYS_MS[Math.min(attempt, SAVE_RETRY_DELAYS_MS.length - 1)];
+        saveRetryTimersRef.current.set(payload.conversation, setTimeout(() => {
+          saveRetryTimersRef.current.delete(payload.conversation);
+          // A newer payload of the same conversation supersedes this one.
+          if (pendingSaveRef.current?.conversation === payload.conversation) return;
+          void runSaveRef.current(payload, attempt + 1);
+        }, delay));
+      }
+      if (isShown()) {
+        setSaveStatus(outcome.target === "local_fallback" ? "local_only" : "failed");
+        setSaveRetryScheduled(willRetry);
+      }
+      return outcome;
+    };
+    const queued = saveQueueRef.current.then(run, run);
+    saveQueueRef.current = queued.catch(() => null);
+    return queued;
+  };
+
+  const flushServerSaveRef = useRef<() => Promise<PersistOutcome | null>>(async () => null);
+  flushServerSaveRef.current = async () => {
+    const pending = pendingSaveRef.current;
+    if (!pending) return null;
+    pendingSaveRef.current = null;
+    if (serverSaveTimerRef.current) {
+      clearTimeout(serverSaveTimerRef.current);
+      serverSaveTimerRef.current = null;
+    }
+    return runSaveRef.current(pending);
+  };
+
+  // Call before the message list is replaced by another conversation. The
+  // outgoing conversation's queued save is sent now, under its own session id.
+  const switchConversation = useCallback(() => {
+    void flushServerSaveRef.current();
+    conversationRef.current += 1;
+    setConversation(conversationRef.current);
+    setSaveRetryScheduled(false);
+  }, []);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    const retryTimers = saveRetryTimersRef.current;
+    return () => {
+      unmountedRef.current = true;
+      retryTimers.forEach((timer) => clearTimeout(timer));
+      retryTimers.clear();
+    };
+  }, []);
 
   const ensurePersistedSession = useCallback(async () => {
     if (messages.length === 0) {
@@ -234,10 +395,12 @@ export default function ChatPage() {
     }
     const data = messages.map(serializeDisplayMessage);
     const saved = await saveChatSession(data, currentSessionId || undefined);
-    setCurrentSessionId(saved.id);
+    conversationSessionIdsRef.current.set(conversation, saved.id);
+    // The user may have opened another conversation while this was in flight.
+    if (conversationRef.current === conversation) setCurrentSessionId(saved.id);
     refreshSessions();
     return saved.id;
-  }, [currentSessionId, messages, refreshSessions, user, t]);
+  }, [conversation, currentSessionId, messages, refreshSessions, user, t]);
 
   const ensureResearchTaskSession = useCallback(async (goal: string) => {
     if (!user) throw new Error(t("tasks.channel.sign_in"));
@@ -246,12 +409,14 @@ export default function ChatPage() {
     const latestGoal = [...current].reverse().find((message) => message.role === "user")?.content;
     const next: DisplayMessage[] = latestGoal === goal ? current : [...current, { id: crypto.randomUUID(), role: "user", content: goal }];
     const saved = await saveChatSession(next.map(serializeDisplayMessage), currentSessionId || undefined);
+    // A save still queued for this conversation must reuse this session.
+    conversationSessionIdsRef.current.set(conversation, saved.id);
     if (!scope.active) throw new Error(t("tasks.channel.unavailable"));
     setMessages(next);
     setCurrentSessionId(saved.id);
     refreshSessions();
     return saved.id;
-  }, [user, t, messageScope, storageScope, messages, currentSessionId, refreshSessions]);
+  }, [user, t, messageScope, storageScope, messages, conversation, currentSessionId, refreshSessions]);
 
   useEffect(() => {
     if (!requestedTaskSessionId || !taskSessionOwnerId || authLoading) return;
@@ -260,12 +425,13 @@ export default function ChatPage() {
       if (!active) return;
       const loaded = session.messages.map(deserializeDisplayMessage);
       pythonSessionIdRef.current = crypto.randomUUID();
+      switchConversation();
       setMessages(loaded); setCurrentSessionId(session.id || requestedTaskSessionId);
       setCurrentSessionTitle(session.title || "");
       saveChatHistory(loaded, storageScope);
     }).catch(() => { if (active) showToast(taskSessionLoadError, "error"); });
     return () => { active = false; };
-  }, [requestedTaskSessionId, taskSessionOwnerId, authLoading, storageScope, showToast, taskSessionLoadError]);
+  }, [requestedTaskSessionId, taskSessionOwnerId, authLoading, storageScope, showToast, taskSessionLoadError, switchConversation]);
 
   const {
     paperModalOpen,
@@ -328,6 +494,19 @@ export default function ChatPage() {
     const scopedSessionId = localStorage.getItem(currentSessionKey);
     setCurrentSessionId(scopedSessionId);
     if (!scopedSessionId) setCurrentSessionTitle("");
+    if (loadedScopeRef.current !== storageScope) {
+      // Another account's history is being loaded. Saves queued for the
+      // previous account are discarded, never sent with this one's credentials.
+      loadedScopeRef.current = storageScope;
+      pendingSaveRef.current = null;
+      if (serverSaveTimerRef.current) {
+        clearTimeout(serverSaveTimerRef.current);
+        serverSaveTimerRef.current = null;
+      }
+      saveRetryTimersRef.current.forEach((timer) => clearTimeout(timer));
+      saveRetryTimersRef.current.clear();
+      switchConversation();
+    }
 
     // ── Phase 1 (sync): determine initialMessages ──
     const urlParams = new URLSearchParams(window.location.search);
@@ -337,6 +516,7 @@ export default function ChatPage() {
     let initialMessages: DisplayMessage[];
     if (newSession) {
       localStorage.removeItem("astro_chat_new_session");
+      switchConversation();
       initialMessages = [];
       messagesRef.current = [];
       setCurrentSessionId(null);
@@ -417,20 +597,25 @@ export default function ChatPage() {
           // Falls through to the in-UI "interrupted, retry" bubble if the
           // server has no newer reply either.
           if (needRefreshResume && last) {
-            const prevUser = initialMessages[initialMessages.length - 2];
-            if (prevUser) {
-              const idx = srvMsgs.findIndex(
-                (sm) => sm.role === "user" && sm.content === prevUser.content,
-              );
-              if (idx >= 0 && idx + 1 < srvMsgs.length && srvMsgs[idx + 1].role === "assistant") {
-                // Preserve saved validation evidence while retaining the pending bubble's identity.
-                const adopted: DisplayMessage = {
-                  ...deserializeDisplayMessage(srvMsgs[idx + 1]),
-                  id: last.id,
-                  actionResults: new Map(),
-                };
-                nextMessages = nextMessages.map((m) => (m.id === last.id ? adopted : m));
-              }
+            // Match on the turn id the pending bubble was created with. The
+            // prompt text is not an identity: an earlier turn with the same
+            // prompt would hand its old reply to this turn.
+            const turnId = last._turn_id;
+            const serverReply = turnId
+              ? srvMsgs.find((sm) => (
+                sm.role === "assistant"
+                && sm._turn_id === turnId
+                && !(sm as { _pending?: unknown })._pending
+              ))
+              : undefined;
+            if (serverReply) {
+              // Preserve saved validation evidence while retaining the pending bubble's identity.
+              const adopted: DisplayMessage = {
+                ...deserializeDisplayMessage(serverReply),
+                id: last.id,
+                actionResults: new Map(),
+              };
+              nextMessages = nextMessages.map((m) => (m.id === last.id ? adopted : m));
             }
           }
 
@@ -466,7 +651,7 @@ export default function ChatPage() {
         });
       })
       .catch(() => { /* keep locally-pruned state if server unreachable */ });
-  }, [storageScope, user, showToast]);
+  }, [storageScope, user, showToast, switchConversation]);
 
   useEffect(() => {
     localStorage.setItem("astro_chat_sidebar_collapsed", sidebarCollapsed ? "1" : "0");
@@ -489,39 +674,20 @@ export default function ChatPage() {
     }
   }, [currentSessionId, storageScope]);
 
-  // Chat persistence: a single debounced scheduler replaces the old three-path
-  // write (astro_chat_history on every setMessages + astro_chat_autosave_draft
-  // at 3s + immediate server POST on loading-false).  localStorage is
-  // quota-guarded; server save is debounced 5s and flushed on tab hide/unload
-  // so we never lose the latest state but also don't hammer the API.
-  const serverSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingSavePayloadRef = useRef<{ data: PersistedChatMessage[]; sessionId: string | null } | null>(null);
-
-  const flushServerSaveRef = useRef<() => Promise<void>>(async () => {});
-  flushServerSaveRef.current = async () => {
-    const pending = pendingSavePayloadRef.current;
-    if (!pending) return;
-    pendingSavePayloadRef.current = null;
-    if (serverSaveTimerRef.current) {
-      clearTimeout(serverSaveTimerRef.current);
-      serverSaveTimerRef.current = null;
-    }
-    setSaveStatus("saving");
-    try {
-      const res = await persistSession(pending.data, pending.sessionId) as { id: string; title?: string };
-      setCurrentSessionId(res.id);
-      if (res.title) setCurrentSessionTitle(res.title);
-      setSaveStatus("saved");
-      refreshSessions();
-    } catch {
-      setSaveStatus("unsaved");
-    }
-  };
-
   const handleSaveSession = async () => {
     if (messages.length === 0) return;
-    await flushServerSaveRef.current();
-    showToast(t(user ? "chat.ui.saved_chat" : "chat.ui.saved_local"));
+    // Save what is on screen now, not whatever an earlier turn left queued.
+    // A reply still streaming is saved when it completes.
+    const data = messages.filter((message) => !message._pending).map(serializeDisplayMessage);
+    if (data.length > 0) {
+      pendingSaveRef.current = { data, sessionId: currentSessionId, conversation, scope: storageScope };
+    }
+    const outcome = await flushServerSaveRef.current();
+    if (!outcome) return;
+    if (outcome.target === "server") showToast(t("chat.ui.saved_chat"));
+    else if (outcome.target === "local") showToast(t("chat.ui.saved_local"));
+    else if (outcome.target === "local_fallback") showToast(t("chat.ui.save_failed_toast"), "error");
+    else showToast(t("chat.ui.save_failed_nowhere_toast"), "error");
   };
 
   // Auto-save: queue a debounced server save after each AI response completes
@@ -534,14 +700,16 @@ export default function ChatPage() {
     prevLoadingRef.current = loading;
     if (wasLoading && !loading && messages.length >= 2) {
       const data = messages.map(serializeDisplayMessage);
-      pendingSavePayloadRef.current = { data, sessionId: currentSessionId };
+      // The payload keeps the session id and conversation it was taken from;
+      // it is never re-read from whatever is on screen when the timer fires.
+      pendingSaveRef.current = { data, sessionId: currentSessionId, conversation, scope: storageScope };
       setSaveStatus("saving");
       if (serverSaveTimerRef.current) clearTimeout(serverSaveTimerRef.current);
       serverSaveTimerRef.current = setTimeout(() => {
         void flushServerSaveRef.current();
-      }, 5000);
+      }, SERVER_SAVE_DEBOUNCE_MS);
     }
-  }, [currentSessionId, loading, messages]);
+  }, [conversation, currentSessionId, loading, messages, storageScope]);
 
   // Flush the debounced save on tab hide / unload so we never lose state.
   useEffect(() => {
@@ -564,11 +732,17 @@ export default function ChatPage() {
     }
   }, [messages.length, loading]);
 
+  const sessionLoadRequestRef = useRef(0);
   const handleLoadSession = async (id: string) => {
+    const request = ++sessionLoadRequestRef.current;
     try {
       const session = user ? await loadChatSession(id) : loadLocalChatSession(id, storageScope);
-      if (!session) return;
+      // Only the most recently clicked session may replace the conversation.
+      if (!session || request !== sessionLoadRequestRef.current) return;
       const loaded: DisplayMessage[] = session.messages.map(deserializeDisplayMessage);
+      switchConversation();
+      // A pending "new chat" no longer applies once a saved session is opened.
+      freshChatRequestRef.current = false;
       setMessages(loaded);
       setCurrentSessionId(id);
       setCurrentSessionTitle((session as { title?: string }).title || "");
@@ -584,6 +758,10 @@ export default function ChatPage() {
     // visually on the old session while they thought they had started a new
     // one. Existing chat persistence keeps prior sessions available from the
     // sidebar, so the primary action here must be deterministic.
+    // The chat being left keeps its queued save: it is sent now under its own
+    // session id instead of being dropped.
+    switchConversation();
+    sessionLoadRequestRef.current += 1;
     setMessages([]);
     messagesRef.current = [];
     setCurrentSessionId(null);
@@ -593,11 +771,6 @@ export default function ChatPage() {
     setInput("");
     freshChatRequestRef.current = true;
     pythonSessionIdRef.current = crypto.randomUUID();
-    pendingSavePayloadRef.current = null;
-    if (serverSaveTimerRef.current) {
-      clearTimeout(serverSaveTimerRef.current);
-      serverSaveTimerRef.current = null;
-    }
     clearFreshChatStorage(storageScope);
     // Stage 3 Bug 2: the 4 ADQL/search keys this used to clear (astro_last_adql,
     // astro_last_adql_rows, astro_adql_result_sets, astro_last_search) are no
@@ -607,7 +780,7 @@ export default function ChatPage() {
     localStorage.removeItem("astro_chat_new_session");
     localStorage.removeItem("astro_chat_open_session");
     window.history.replaceState(null, "", "/chat");
-  }, [storageScope]);
+  }, [storageScope, switchConversation]);
 
   const handleNewChat = (event?: MouseEvent<HTMLAnchorElement | HTMLButtonElement>) => {
     event?.preventDefault();
@@ -624,9 +797,14 @@ export default function ChatPage() {
       event.stopPropagation();
       startFreshChat();
     };
+    // Other shell surfaces (command palette) ask for a new chat while this
+    // page is already mounted, when the boot-time flag is no longer read.
+    const handleNewChatEvent = () => startFreshChat();
     document.addEventListener("click", handleFreshChatClick, true);
+    window.addEventListener(NEW_CHAT_EVENT, handleNewChatEvent);
     return () => {
       document.removeEventListener("click", handleFreshChatClick, true);
+      window.removeEventListener(NEW_CHAT_EVENT, handleNewChatEvent);
     };
   }, [startFreshChat]);
 
@@ -657,6 +835,10 @@ export default function ChatPage() {
       } else {
         deleteLocalChatSession(id, storageScope);
       }
+      deletedSessionIdsRef.current.add(id);
+      conversationSessionIdsRef.current.forEach((sessionId, conversationId) => {
+        if (sessionId === id) conversationSessionIdsRef.current.delete(conversationId);
+      });
       refreshSessions();
       if (currentSessionId === id) setCurrentSessionId(null);
     } catch { /* ignore */ }
@@ -675,6 +857,8 @@ export default function ChatPage() {
         const result = await importChatSession(data);
         const session = await loadChatSession(result.id);
         const loaded: DisplayMessage[] = session.messages.map(deserializeDisplayMessage);
+        switchConversation();
+        freshChatRequestRef.current = false;
         setMessages(loaded);
         setCurrentSessionId(result.id);
         pythonSessionIdRef.current = crypto.randomUUID();
@@ -696,6 +880,7 @@ export default function ChatPage() {
     loadChatSession(pendingSessionId)
       .then((session) => {
         const loaded: DisplayMessage[] = session.messages.map(deserializeDisplayMessage);
+        switchConversation();
         setMessages(loaded);
         setCurrentSessionId(pendingSessionId);
         pythonSessionIdRef.current = crypto.randomUUID();
@@ -704,7 +889,7 @@ export default function ChatPage() {
       .catch(() => {
         showToast(t("chat.ui.load_failed"), "error");
       });
-  }, [showToast, user, storageScope, t]);
+  }, [showToast, user, storageScope, t, switchConversation]);
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -792,10 +977,14 @@ export default function ChatPage() {
       freshChatRequestRef.current = false;
     }
 
+    // One id for the prompt and its reply, so a reload can tell which reply
+    // belongs to this turn even when the same prompt was sent before.
+    const turnId = crypto.randomUUID();
     const userMsg: DisplayMessage = {
       id: crypto.randomUUID(),
       role: "user",
       content: text,
+      _turn_id: turnId,
     };
     // Pending-marker for the assistant bubble — persisted immediately so that
     // a mid-stream reload knows "a reply was expected here".  Replaced with
@@ -806,6 +995,7 @@ export default function ChatPage() {
       content: "",
       _pending: { started_at: Date.now() },
       _thinking: [],
+      _turn_id: turnId,
     };
     const pendingId = pendingMarker.id;
 
@@ -930,6 +1120,10 @@ export default function ChatPage() {
           // iteration-cap truncation flag from the final SSE text frame.
           _validation: response.validation_summary,
           _truncated: response.hit_iteration_cap || undefined,
+          _turn_id: turnId,
+          // The stream ended without its completion frame: keep the text, but
+          // mark the reply as incomplete everywhere it is stored or shown.
+          _interrupted: response.interrupted || undefined,
         };
       }));
     } catch (err: unknown) {
@@ -940,6 +1134,7 @@ export default function ChatPage() {
           id: pendingId,
           role: "assistant",
           content: "⏹ Reply cancelled by user.",
+          _turn_id: turnId,
         };
         setMessages((prev) => prev.map((m) => (m.id === pendingId ? cancelledMsg : m)));
         return;
@@ -978,6 +1173,7 @@ export default function ChatPage() {
             : buildBackendFailureMessage(errorDetail, hint, t),
         actions: streamedActions.length > 0 ? streamedActions : undefined,
         _action_hint: !hasStreamedToolResults && errorClass === "payload_too_large" ? "new_chat" : undefined,
+        _turn_id: turnId,
       };
       setMessages((prev) => prev.map((m) => (m.id === pendingId ? errorMsg : m)));
       track("error.ai_failed", {
@@ -1114,12 +1310,21 @@ export default function ChatPage() {
                 title={t("chat.ui.rename")}
               >
                 {currentSessionTitle || t("chat.ui.new_chat")}
-                <span className="chat-header-rename-hint">✎</span>
+                {/* The heading itself is mouse-only; this button is the keyboard path. */}
+                <button
+                  type="button"
+                  className="chat-header-rename-hint chat-header-rename-btn"
+                  aria-label={t("chat.ui.rename_chat")}
+                  onClick={(e) => { e.stopPropagation(); setTitleDraft(currentSessionTitle || t("chat.ui.new_chat")); setEditingTitle(true); }}
+                >
+                  ✎
+                </button>
               </h2>
             ) : editingTitle ? (
               <input
                 autoFocus
                 className="chat-header-title-input"
+                aria-label={t("chat.ui.chat_title")}
                 value={titleDraft}
                 onChange={(e) => setTitleDraft(e.target.value)}
                 onBlur={() => handleRenameSession(titleDraft)}
@@ -1133,11 +1338,13 @@ export default function ChatPage() {
               <h2>{t("nav.ai_assistant")}</h2>
             )}
             <p className="chat-header-subtitle">
-              {currentSessionId && saveStatus !== "idle" && (
-                <span className={`chat-save-indicator chat-save-${saveStatus}`}>
+              {saveStatus !== "idle" && (currentSessionId || saveStatus === "local_only" || saveStatus === "failed") && (
+                <span className={`chat-save-indicator chat-save-${saveStatus}`} aria-live="polite">
                   {saveStatus === "saving" && `● ${t("chat.ui.saving")}`}
                   {saveStatus === "saved" && `● ${t("chat.ui.saved")}`}
                   {saveStatus === "unsaved" && `● ${t("chat.ui.unsaved")}`}
+                  {saveStatus === "local_only" && `● ${t("chat.ui.save_local_only")}${saveRetryScheduled ? ` · ${t("chat.ui.save_retrying")}` : ""}`}
+                  {saveStatus === "failed" && `● ${t("chat.ui.save_failed")}${saveRetryScheduled ? ` · ${t("chat.ui.save_retrying")}` : ""}`}
                 </span>
               )}
               {!currentSessionId && t("chat.ui.subtitle")}

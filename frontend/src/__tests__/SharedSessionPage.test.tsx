@@ -6,8 +6,10 @@
  * - assistant messages with stored auto-executed actions render the reused
  *   Chat ActionCard tool cards (read-only: no Execute button, no
  *   per-process provenance link);
- * - the per-message validation badge renders when the share payload
- *   carries _validation;
+ * - the stored _validation of a share payload is NOT rendered as a
+ *   validation badge (audit fix: saved messages are client-supplied, so on
+ *   a public page that field is not a server verdict); the truncation
+ *   caution still renders;
  * - old shares (messages without actions/_validation) render unchanged —
  *   prose only, no badge, no crash.
  */
@@ -143,12 +145,16 @@ describe("SharedSessionPage tool evidence", () => {
     expect(screen.queryByText(/chat\.provenance\.button/)).toBeNull();
   });
 
-  it("renders the validation badge from the share payload", async () => {
+  // Audit fix: this test used to assert that the stored `_validation` renders
+  // a "passed" badge. That field is stored exactly as the client submitted
+  // it, so the public page must not present it as a validation result.
+  it("does not render a validation badge from the share payload", async () => {
     renderSharedPage();
     await waitFor(() => {
-      expect(screen.getByText(/chat\.validation\.badge_passed/)).toBeTruthy();
+      expect(screen.getByText(/chat\.validation\.truncated/)).toBeTruthy();
     });
-    expect(screen.getByText(/chat\.validation\.truncated/)).toBeTruthy();
+    expect(screen.queryByText(/chat\.validation\.badge_/)).toBeNull();
+    expect(screen.getByText("chat.shared.unverified_body")).toBeTruthy();
   });
 
   it("renders legacy messages without actions or validation unchanged", async () => {
@@ -156,7 +162,8 @@ describe("SharedSessionPage tool evidence", () => {
     await waitFor(() => {
       expect(screen.getByText("Older prose-only reply.")).toBeTruthy();
     });
-    // Exactly one badge on the page — the legacy message has none.
-    expect(screen.getAllByText(/chat\.validation\.badge_/).length).toBe(1);
+    // No message gets a validation badge on the share page (audit fix: it
+    // used to be exactly one, rendered from the stored `_validation`).
+    expect(screen.queryAllByText(/chat\.validation\.badge_/).length).toBe(0);
   });
 });

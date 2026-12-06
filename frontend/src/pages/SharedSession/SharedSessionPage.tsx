@@ -13,16 +13,20 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import MarkdownText from "../../components/chat/MarkdownText";
 // Reuse the Chat page's extracted tool-evidence components (2026-07-03):
-// shared read-only links must show the same tool cards + validation badge
-// as the owner's chat, not bare AI prose.
+// shared read-only links must show the same tool cards as the owner's chat,
+// not bare AI prose. The validation badge is deliberately NOT derived from
+// the stored `_validation`: saved messages are stored as the client
+// submitted them, so on a public page that field is not a server verdict.
 import { ActionCard, ToolTurnSummary } from "../Chat/ActionCard";
 import { ValidationBadge } from "../Chat/ValidationBadge";
 import { deserializeDisplayMessage } from "../Chat/chatMessages";
+import { useI18n } from "../../i18n";
 
 export default function SharedSessionPage() {
   const { token = "" } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { t } = useI18n();
   const [payload, setPayload] = useState<SharedSessionPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -144,6 +148,23 @@ export default function SharedSessionPage() {
       <div className="workspace-layout">
         <div className="workspace-detail" style={{ display: "block" }}>
           <h3>Session Replay</h3>
+          <div
+            className="shared-session-unverified"
+            role="note"
+            aria-labelledby="shared-session-unverified-title"
+            style={{
+              margin: "8px 0 12px",
+              padding: "8px 12px",
+              border: "1px solid var(--line-strong)",
+              borderRadius: 6,
+              background: "var(--surface-2)",
+              color: "var(--text-2)",
+              fontSize: "0.85rem",
+            }}
+          >
+            <strong id="shared-session-unverified-title">{t("chat.shared.unverified_title")}</strong>{" "}
+            {t("chat.shared.unverified_body")}
+          </div>
           <div className="chat-messages" style={{ minHeight: 320 }}>
             {messages.map((message, index) => {
               const isAssistant = message.role === "assistant";
@@ -157,10 +178,11 @@ export default function SharedSessionPage() {
                         <>
                           <ToolTurnSummary actions={actions.length > 0 ? actions : undefined} />
                           <MarkdownText content={String(message.content || "")} />
-                          <ValidationBadge
-                            summary={message._validation}
-                            truncated={message._truncated}
-                          />
+                          {/* Cautions only: no stored validation summary is rendered here. */}
+                          <ValidationBadge truncated={message._truncated} />
+                          {message._interrupted && (
+                            <p className="chat-reply-interrupted" role="note">⚠ {t("chat.ui.reply_interrupted")}</p>
+                          )}
                         </>
                       ) : (
                         String(message.content || "").split("\n").map((line, i) => (

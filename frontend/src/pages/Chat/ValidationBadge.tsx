@@ -70,7 +70,8 @@ export function ValidationBadge({
   const style = state ? BADGE_STYLE[state] : null;
   const badgeLabel = state ? t(`chat.validation.badge_${state}`) : "";
   const regenCount = summary?.regen_count ?? 0;
-  const interventions = (summary?.interventions ?? []).filter(
+  // Stored summaries are untyped: a non-array here must not throw.
+  const interventions = (Array.isArray(summary?.interventions) ? summary.interventions : []).filter(
     (item) => item && typeof item === "object",
   );
 

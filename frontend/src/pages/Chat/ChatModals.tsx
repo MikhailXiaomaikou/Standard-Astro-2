@@ -62,6 +62,9 @@ export function ShareModal({
         <div className="viz-overlay" onClick={() => setShareModalOpen(false)}>
           <div
             className="viz-overlay-content"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Share And Snapshots"
             style={{ maxWidth: 920, width: "min(920px, 92vw)", maxHeight: "88vh", overflow: "auto" }}
             onClick={(event) => event.stopPropagation()}
           >
@@ -141,6 +144,7 @@ export function ShareModal({
                 <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
                   <input
                     className="search-input"
+                    aria-label="Snapshot name"
                     value={snapshotName}
                     onChange={(event) => setSnapshotName(event.target.value)}
                     placeholder='e.g. "before extinction correction"'
@@ -257,6 +261,9 @@ export function PaperDraftModal({
         <div className="viz-overlay" onClick={() => setPaperModalOpen(false)}>
           <div
             className="viz-overlay-content"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Paper Draft"
             style={{ maxWidth: 980, width: "min(980px, 92vw)", maxHeight: "88vh", overflow: "auto" }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -448,6 +455,7 @@ export function PaperDraftModal({
                 <div style={{ marginBottom: 12 }}>
                   <input
                     className="search-input"
+                    aria-label="Paper title"
                     style={{ width: "100%", fontSize: "1.05rem", fontWeight: 700 }}
                     value={String(paperEditorJson.title || "")}
                     onChange={(e) => setPaperEditorJson({ ...paperEditorJson, title: e.target.value })}
@@ -477,6 +485,7 @@ export function PaperDraftModal({
                 <div style={{ marginBottom: 10 }}>
                   <textarea
                     className="chat-input"
+                    aria-label={`Paper section: ${paperTab}`}
                     style={{ minHeight: 260, width: "100%" }}
                     value={getPaperSectionText(paperEditorJson, paperTab)}
                     onChange={(e) => setPaperEditorJson(setPaperSectionText(paperEditorJson, paperTab, e.target.value))}

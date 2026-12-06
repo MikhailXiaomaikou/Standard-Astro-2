@@ -206,8 +206,20 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
   }
 
   if (toolName === "replay_newton_sfr") {
-    return result.success === true && result.newton_sfr && typeof result.newton_sfr === "object" && !Array.isArray(result.newton_sfr)
-      ? <NewtonSfrReplayPanel result={result} showReport /> : <p>{t("tasks.newton.unverified")}</p>;
+    if (!(result.success === true && result.newton_sfr && typeof result.newton_sfr === "object" && !Array.isArray(result.newton_sfr))) {
+      return <p>{t("tasks.newton.unverified")}</p>;
+    }
+    // The live chat stream carries a bounded copy of the replay. Say what it
+    // leaves out instead of silently hiding the download.
+    const csvOmitted = typeof result.predictions_csv !== "string" && result.predictions_csv__preview__ != null;
+    const reportOmitted = typeof result.markdown !== "string" && result.markdown__preview__ != null;
+    return (
+      <>
+        <NewtonSfrReplayPanel result={result} showReport />
+        {csvOmitted && <p className="newton-sfr-help">{t("tasks.newton.csv_not_in_chat")}</p>}
+        {reportOmitted && <p className="newton-sfr-help">{t("tasks.newton.report_not_in_chat")}</p>}
+      </>
+    );
   }
 
   // Search results
@@ -240,7 +252,8 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
 
   // ADQL results
   if (toolName === "run_adql") {
-    const cols = (result.columns as string[]) || [];
+    // Stored or relayed payloads are not guaranteed to match the schema.
+    const cols = Array.isArray(result.columns) ? result.columns.map((c) => String(c)) : [];
     const rowCount = (result.row_count as number) || 0;
     const attemptLog = Array.isArray(result.attempt_log)
       ? (result.attempt_log as Array<Record<string, unknown>>)
@@ -366,7 +379,11 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
 
   // Literature
   if (toolName === "search_literature") {
-    const refs = (result.results as Array<Record<string, unknown>>) || [];
+    const refs = Array.isArray(result.results)
+      ? (result.results as unknown[]).filter(
+          (r): r is Record<string, unknown> => typeof r === "object" && r !== null,
+        )
+      : [];
     // Stage 5 (2026-05-19): inline link-chip helper. backend `_build_paper_links`
     // returns optional fields {pdf_url, arxiv_url, doi_url, ads_url}; render
     // any present field as a small chip the user can click directly.
@@ -643,9 +660,13 @@ export function AutoToolResult({ toolName, result }: { toolName: string; result:
       || String(errorClass || "").toLowerCase() === "timeout"
     );
     const isSynthetic = !fatalFailure && (status === "SYNTHETIC" || String(result.data_origin || "").toLowerCase() === "synthetic");
-    const stdout = result.stdout as string || "";
+    const stdout = typeof result.stdout === "string"
+      ? result.stdout
+      : result.stdout == null ? "" : JSON.stringify(result.stdout);
     const error = result.error as string | undefined;
-    const figures = (result.figures as string[]) || [];
+    const figures = Array.isArray(result.figures)
+      ? (result.figures as unknown[]).filter((f): f is string => typeof f === "string")
+      : [];
     const variables = result.variables as Record<string, string> | undefined;
     const variableTypes = result.variable_types as Record<string, string> | undefined;
     const tb = result.traceback as string | undefined;

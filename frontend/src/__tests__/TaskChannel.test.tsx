@@ -9,7 +9,10 @@ import type { ResearchTask, TaskResult } from "../api/researchTasks";
 const mock = vi.hoisted(() => ({ get: vi.fn(), events: vi.fn(), result: vi.fn(), create: vi.fn(), command: vi.fn(), list: vi.fn(), persist: vi.fn(),
   originalGet: vi.fn(), audit: vi.fn(), workspaces: vi.fn(), sources: vi.fn(), registry: vi.fn(), translate: (key: string) => key }));
 vi.mock("../i18n", () => ({ useI18n: () => ({ lang: "en", t: mock.translate }) }));
-vi.mock("../api/client", () => ({ getRuntimeConfig: async () => ({ research_tasks_enabled: true }), default: { get: mock.originalGet },
+// Audit fix: the composer now offers the Union3 workflow only when the server
+// reports research_tasks_union3_enabled, so the config used by the Union3
+// creation test below carries that flag.
+vi.mock("../api/client", () => ({ getRuntimeConfig: async () => ({ research_tasks_enabled: true, research_tasks_union3_enabled: true }), default: { get: mock.originalGet },
   getClaimAudit: mock.audit, listResearchWorkspaces: mock.workspaces, listSourceDocuments: mock.sources, listRegisteredWorkflows: mock.registry }));
 vi.mock("../api/researchTasks", () => ({ getTask: mock.get, getTaskEvents: mock.events, getTaskResult: mock.result,
   createTask: mock.create, taskCommand: mock.command, listTasks: mock.list, taskError: (_error: unknown, fallback: string) => fallback }));
@@ -194,11 +197,16 @@ describe("shared persisted research channel", () => {
     const details = summary.closest("details")!;
     fireEvent.click(summary);
     expect(details.open).toBe(true);
-    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    // Audit fix: a completed task is no longer polled every 2 s; it is
+    // revalidated every 30 s. The timers below follow that cadence; the
+    // behaviour pinned (report stays open across a poll, and is removed when
+    // revalidation fails) is unchanged.
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(mock.get).toHaveBeenCalledTimes(2);
     expect(screen.getByText("tasks.read_report").closest("details")).toBe(details);
     expect(details.open).toBe(true);
     mock.result.mockRejectedValue({ response: { status: 409 } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
     expect(screen.queryByText("A verified report to read")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "tasks.download_report" })).not.toBeInTheDocument();
   });

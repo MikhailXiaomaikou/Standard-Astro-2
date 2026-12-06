@@ -109,7 +109,7 @@ function ShellFooter() {
         <NavLink to="/help">{t("footer.link.docs")}</NavLink>
         <NavLink to="/privacy">{t("shell.footer.privacy")}</NavLink>
         <NavLink to="/team">{t("nav.team")}</NavLink>
-        <a href="https://github.com/MikhailXiaomaikou/Standard-Astro" target="_blank" rel="noreferrer">
+        <a href="https://github.com/MikhailXiaomaikou/Standard-Astro-2" target="_blank" rel="noreferrer">
           {t("shell.footer.source")}
         </a>
       </nav>

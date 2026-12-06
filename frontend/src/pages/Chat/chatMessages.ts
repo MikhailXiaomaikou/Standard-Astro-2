@@ -68,6 +68,8 @@ export function deserializeDisplayMessage(raw: PersistedChatMessage | Record<str
       ? raw._validation as DisplayMessage["_validation"]
       : undefined,
     _truncated: typeof raw._truncated === "boolean" ? raw._truncated : undefined,
+    ...(typeof raw._turn_id === "string" && raw._turn_id ? { _turn_id: raw._turn_id } : {}),
+    ...(raw._interrupted === true ? { _interrupted: true } : {}),
   };
 }
 
@@ -79,5 +81,8 @@ export function serializeDisplayMessage(message: DisplayMessage): PersistedChatM
     actions: message.actions,
     _validation: message._validation,
     _truncated: message._truncated,
+    // Optional markers are omitted when unset so older messages keep their stored shape.
+    ...(message._turn_id ? { _turn_id: message._turn_id } : {}),
+    ...(message._interrupted ? { _interrupted: true } : {}),
   };
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { getRuntimeConfig } from "../../api/client";
 import { createTask, taskError } from "../../api/researchTasks";
 import type { ResearchTask, TaskInputs, TaskWorkflow } from "../../api/researchTasks";
 import { useI18n } from "../../i18n";
@@ -20,7 +21,19 @@ export default function TaskComposer({ initialGoal = "", chatSessionId, ensureSe
   const request = useRef<{ signature: string; key: string; sessionId?: string | null } | null>(null);
   const active = useRef(false);
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
-  const valid = !!title.trim() && !!goal.trim() && (!("source_document_id" in inputs) || !!(workspaceId && inputs.source_document_id && inputs.candidate_id && inputs.workflow_key)) && (workflow !== "newton_sfr_replay" || ("study" in inputs && inputs.study === "sdss_newton_sfr_20261004"));
+  // Public server flags. Only Union3 execution has one; the other workflows
+  // are always offered. An unreadable configuration is not treated as "on".
+  const [union3, setUnion3] = useState<"checking" | "enabled" | "disabled" | "unconfirmed">("checking");
+  useEffect(() => {
+    let current = true;
+    getRuntimeConfig()
+      .then((config) => { if (current) setUnion3(config.research_tasks_union3_enabled === true ? "enabled" : "disabled"); })
+      .catch(() => { if (current) setUnion3("unconfirmed"); });
+    return () => { current = false; };
+  }, []);
+  const union3Blocked = union3 === "disabled" || union3 === "unconfirmed";
+  const workflowBlocked = workflow === "union3_registered" && union3Blocked;
+  const valid = !workflowBlocked && !!title.trim() && !!goal.trim() && (!("source_document_id" in inputs) || !!(workspaceId && inputs.source_document_id && inputs.candidate_id && inputs.workflow_key)) && (workflow !== "newton_sfr_replay" || ("study" in inputs && inputs.study === "sdss_newton_sfr_20261004"));
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy || !valid) return;
@@ -44,7 +57,8 @@ export default function TaskComposer({ initialGoal = "", chatSessionId, ensureSe
     {error && <p className="tasks-error" role="alert">{error}</p>}
     <label><span>{t("tasks.name")}</span><input required maxLength={180} value={title} disabled={busy} onChange={(event) => setTitle(event.target.value)} placeholder={t("tasks.name_placeholder")} /></label>
     <label><span>{t("tasks.goal")}</span><textarea required maxLength={4000} rows={3} value={goal} disabled={busy} onChange={(event) => setGoal(event.target.value)} placeholder={t("tasks.goal_placeholder")} /></label>
-    <label><span>{t("tasks.workflow")}</span><select disabled={busy} value={workflow} onChange={(event) => { const next = event.target.value as TaskWorkflow; setWorkflow(next); setInputs(initialTaskInputs(next)); setWorkspaceId(""); }}><option value="desi_dr2_bao_lcdm">{t("tasks.bao_method")}</option><option value="h0_anchor_comparison">{t("tasks.method")}</option><option value="union3_registered">{t("tasks.channel.union3")}</option><option value="newton_sfr_replay">{t("tasks.newton.title")}</option></select></label>
+    <label><span>{t("tasks.workflow")}</span><select disabled={busy} value={workflow} onChange={(event) => { const next = event.target.value as TaskWorkflow; setWorkflow(next); setInputs(initialTaskInputs(next)); setWorkspaceId(""); }}><option value="desi_dr2_bao_lcdm">{t("tasks.bao_method")}</option><option value="h0_anchor_comparison">{t("tasks.method")}</option><option value="union3_registered" disabled={union3Blocked}>{t("tasks.channel.union3")}{union3Blocked ? ` — ${t(union3 === "disabled" ? "tasks.workflow_not_enabled" : "tasks.workflow_unconfirmed")}` : ""}</option><option value="newton_sfr_replay">{t("tasks.newton.title")}</option></select></label>
+    {workflowBlocked && <p className="tasks-error" role="alert">{t("tasks.workflow_unavailable")}</p>}
     <div className="task-method"><strong>{t(method)}</strong><p>{t(workflow === "newton_sfr_replay" ? "tasks.newton.body" : workflow === "union3_registered" ? "tasks.channel.union3_body" : workflow === "h0_anchor_comparison" ? "tasks.method_body" : "tasks.bao_body")}</p></div>
     <fieldset disabled={busy}>{"source_document_id" in inputs ? <Union3SourcePicker workspaceId={workspaceId} setWorkspaceId={setWorkspaceId} value={inputs} onChange={setInputs} /> : <TaskInputsForm value={inputs} onChange={setInputs} disabled={busy} />}</fieldset>
     <p className="task-scope">{t(workflow === "newton_sfr_replay" ? "tasks.newton.scope" : workflow === "union3_registered" ? "tasks.channel.union3_scope" : workflow === "h0_anchor_comparison" ? "tasks.scope" : "tasks.bao_scope")}</p>

@@ -2,7 +2,8 @@
 // stats/citation modals) and the typed ActionResult switch.
 // Moved verbatim from ChatPage.tsx (behavior-preserving split).
 import { useState, useMemo, useEffect, lazy, Suspense } from "react";
-import { searchADS, getBibTeX, logOperation, type ADSReference } from "../../api/client";
+import { searchADS, getBibTeX, isAuthenticated, logOperation, type ADSReference } from "../../api/client";
+import { useI18n } from "../../i18n";
 import ErrorBoundary from "../../components/ErrorBoundary";
 
 export const PlotBuilder = lazy(() => import("../../components/viz/PlotBuilder"));
@@ -41,7 +42,7 @@ function StatsPanel({ rows, extraCols, onClose }: {
 
   return (
     <div className="viz-overlay" onClick={onClose}>
-      <div className="viz-overlay-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 700 }}>
+      <div className="viz-overlay-content" role="dialog" aria-modal="true" aria-label={`Statistics (${rows.length} objects)`} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 700 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
           <h3 style={{ margin: 0 }}>Statistics ({rows.length} objects)</h3>
           <button className="btn-secondary btn-small" onClick={onClose}>Close</button>
@@ -97,21 +98,40 @@ function QualBadge({ value }: { value: string }) {
   );
 }
 
+function isUnauthorized(error: unknown): boolean {
+  return (error as { response?: { status?: number } } | null)?.response?.status === 401;
+}
+
 function CitationModal({ objectName, onClose }: { objectName: string; onClose: () => void }) {
+  const { t } = useI18n();
   const [refs, setRefs] = useState<ADSReference[]>([]);
-  const [loading, setLoading] = useState(true);
+  // The citation routes require an account: without one, ask for sign-in
+  // instead of sending a request that can only be refused.
+  const [signInRequired, setSignInRequired] = useState(() => !isAuthenticated());
+  const [loading, setLoading] = useState(() => isAuthenticated());
   const [error, setError] = useState<string | null>(null);
   const [copiedBib, setCopiedBib] = useState<string | null>(null);
 
   /* eslint-disable react-hooks/set-state-in-effect */
   useEffect(() => {
     // Q3: async ADS fetch + reset loading/error on objectName change.
+    if (!isAuthenticated()) {
+      setSignInRequired(true);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setSignInRequired(false);
     searchADS(objectName)
       .then((data) => { if (!cancelled) setRefs(data); })
-      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : "Failed to query ADS"); })
+      .catch((e) => {
+        if (cancelled) return;
+        // An expired session is not an ADS failure.
+        if (isUnauthorized(e)) setSignInRequired(true);
+        else setError(e instanceof Error ? e.message : "Failed to query ADS");
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [objectName]);
@@ -124,6 +144,10 @@ function CitationModal({ objectName, onClose }: { objectName: string; onClose: (
       setCopiedBib(bibcode);
       setTimeout(() => setCopiedBib(null), 2000);
     } catch (e) {
+      if (isUnauthorized(e)) {
+        setSignInRequired(true);
+        return;
+      }
       // L5: previously silent.  Tell the user the copy failed so they can
       // try again (e.g., grant clipboard permission) or copy manually.
       const msg = e instanceof Error ? e.message : String(e);
@@ -133,15 +157,21 @@ function CitationModal({ objectName, onClose }: { objectName: string; onClose: (
 
   return (
     <div className="viz-overlay" onClick={onClose}>
-      <div className="viz-overlay-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 650 }}>
+      <div className="viz-overlay-content" role="dialog" aria-modal="true" aria-label={`References for ${objectName}`} onClick={(e) => e.stopPropagation()} style={{ maxWidth: 650 }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
           <h3 style={{ margin: 0 }}>References for {objectName}</h3>
           <button className="btn-secondary btn-small" onClick={onClose}>Close</button>
         </div>
+        {signInRequired && (
+          <div role="status">
+            <p>{t("chat.citations.sign_in_required")}</p>
+            <a className="btn-primary" href="/auth">{t("nav.sign_in")}</a>
+          </div>
+        )}
         {loading && <p>Loading references from NASA ADS...</p>}
         {error && <p style={{ color: "var(--danger)" }}>{error}</p>}
-        {!loading && refs.length === 0 && !error && <p>No references found.</p>}
-        {refs.map((ref) => (
+        {!loading && refs.length === 0 && !error && !signInRequired && <p>No references found.</p>}
+        {!signInRequired && refs.map((ref) => (
           <div key={ref.bibcode} style={{ marginBottom: 12, padding: 8, background: "color-mix(in srgb, var(--text) 4%, transparent)", borderRadius: 6 }}>
             <div style={{ fontWeight: 600, fontSize: "0.85rem" }}>{ref.title}</div>
             <div style={{ fontSize: "0.75rem", color: "var(--text-2)", marginTop: 2 }}>
@@ -418,7 +448,7 @@ ${trs}
               <th className="th-check">
                 <input type="checkbox" checked={allSelected}
                   ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                  onChange={toggleAll} className="row-checkbox" />
+                  onChange={toggleAll} className="row-checkbox" aria-label="Select all rows" />
               </th>
               <th>Name</th>
               <th>RA</th>
@@ -439,7 +469,7 @@ ${trs}
                 <tr key={globalIdx} className={selected.has(globalIdx) ? "row-selected" : ""}>
                   <td className="td-check">
                     <input type="checkbox" checked={selected.has(globalIdx)}
-                      onChange={() => toggleOne(globalIdx)} className="row-checkbox" />
+                      onChange={() => toggleOne(globalIdx)} className="row-checkbox" aria-label={`Select ${String(row.name ?? `row ${globalIdx + 1}`)}`} />
                   </td>
                   <td title={`${(row.source as string).toUpperCase()} | ${new Date().toISOString().slice(0, 10)}`}>{row.name as string}</td>
                   <td>{(row.ra as number)?.toFixed(5)}</td>

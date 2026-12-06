@@ -4,6 +4,7 @@
 import type { MouseEvent, RefObject } from "react";
 import type { ChatAction } from "../../api/client";
 import MarkdownText from "../../components/chat/MarkdownText";
+import ErrorBoundary from "../../components/ErrorBoundary";
 import { EvidenceReceiptCards } from "../../components/chat/EvidenceReceiptCard";
 import ResearchStepsCard, { isResearchTurn } from "../../components/chat/ResearchStepsCard";
 import type { ConversationProvenance } from "../../hooks/useConversationProvenance";
@@ -13,6 +14,23 @@ import { HonestAbstentionCard } from "./ChatPanels";
 import { ValidationBadge } from "./ValidationBadge";
 import type { DisplayMessage } from "./chatStorage";
 import type { ToastState } from "./chatHelpers";
+
+// Shown in place of a message whose stored data made its body throw while
+// rendering. The text stays readable; nothing about its validation or tool
+// evidence is claimed.
+function UnrenderableMessage({ content }: { content: unknown }) {
+  const { t } = useI18n();
+  return (
+    <div className="chat-message-body">
+      <div className="chat-message-content">
+        <p role="alert" className="chat-reply-interrupted">⚠ {t("chat.card.message_render_failed")}</p>
+        {typeof content === "string" && content
+          ? content.split("\n").map((line, i) => <p key={i}>{line || "\u00A0"}</p>)
+          : null}
+      </div>
+    </div>
+  );
+}
 
 export function ChatMessageList({
   messages,
@@ -46,11 +64,14 @@ export function ChatMessageList({
             <div className="chat-message-avatar">
               {msg.role === "user" ? "U" : "AI"}
             </div>
+            {/* One malformed stored message must not unwind to the route
+                boundary and replace the whole conversation. */}
+            <ErrorBoundary resetKey={msg} fallback={() => <UnrenderableMessage content={msg.content} />}>
             <div className="chat-message-body">
               <div className="chat-message-content">
                 {msg._pending ? (
                   <div>
-                    <em style={{ opacity: 0.7 }}>
+                    <em style={{ opacity: 0.7 }} aria-live="polite">
                       {/* E2.4: three-state banner.  (a) still receiving
                           events ⇒ "Thinking"; (b) old marker with no
                           events ever seen ⇒ "interrupted" (true error);
@@ -219,6 +240,9 @@ export function ChatMessageList({
                     <ValidationBadge summary={msg._validation} truncated={msg._truncated} />
                   </>
                 )}
+                {msg.role === "assistant" && !msg._pending && msg._interrupted && (
+                  <p className="chat-reply-interrupted" role="note">⚠ {t("chat.ui.reply_interrupted")}</p>
+                )}
                 {/* eslint-disable-next-line react-hooks/purity -- pre-split behavior kept verbatim: ChatPage.tsx used Date.now() here; the old god component was too complex for this lint pass to analyze, so the call was never flagged. */}
                 {msg._pending && Date.now() - msg._pending.started_at > 60_000 && (
                   <button
@@ -291,14 +315,20 @@ export function ChatMessageList({
                 </div>
               )}
             </div>
+            </ErrorBoundary>
           </div>
         ))}
 
+        {/* Always mounted, so assistive technology announces the change when a
+            reply starts being generated. */}
+        <div className="chat-sr-only" data-chat-status aria-live="polite">
+          {loading ? t("chat.ui.thinking") : ""}
+        </div>
         {loading && (
           <div className="chat-message assistant">
             <div className="chat-message-avatar">AI</div>
             <div className="chat-message-body">
-              <div className="chat-loading">
+              <div className="chat-loading" aria-hidden="true">
                 <span className="chat-loading-dot" />
                 <span className="chat-loading-dot" />
                 <span className="chat-loading-dot" />

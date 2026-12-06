@@ -11,6 +11,68 @@ import { useConversationProvenance, type ConversationProvenance } from "../../ho
 import { ActionResult, PlotBuilder } from "./ActionResultViews";
 import { AutoToolResult } from "./AutoToolResult";
 import { ProvenanceLink } from "./ProvenanceLink";
+import { useI18n } from "../../i18n";
+
+// Tool payloads come from the backend, from stored sessions and from imported
+// files, so a field can have any shape. These keep the card's own detail line
+// from throwing on a wrong type.
+function typedList<T>(value: unknown): T[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is T => item !== null && typeof item === "object")
+    : [];
+}
+
+function plainText(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "";
+}
+
+// Status fields of a tool result, read without trusting its shape.
+function rawToolStatus(action: ChatAction): string {
+  const result = (action as Record<string, unknown>).tool_result;
+  if (!result || typeof result !== "object") return "";
+  const record = result as Record<string, unknown>;
+  const parts: string[] = [];
+  for (const key of ["__tool_status__", "analysis_status", "data_origin", "chain_tier", "error_class"]) {
+    const value = record[key];
+    if (typeof value === "string" && value) parts.push(`${key}=${value.slice(0, 80)}`);
+  }
+  if (typeof record.success === "boolean") parts.push(`success=${record.success}`);
+  if (typeof record.error === "string" && record.error) parts.push(`error=${record.error.slice(0, 200)}`);
+  return parts.join(" · ");
+}
+
+// Shown in place of a tool result (or a whole card) that threw while
+// rendering. The raw status stays visible so a failed or synthetic result is
+// not mistaken for a normal one.
+function UnrenderableResult({ action, wholeCard = false }: { action: ChatAction; wholeCard?: boolean }) {
+  const { t } = useI18n();
+  const status = rawToolStatus(action);
+  const body = (
+    <div
+      role="alert"
+      className="chat-action-render-error"
+      style={{
+        padding: "6px 10px",
+        fontSize: "0.78rem",
+        lineHeight: 1.45,
+        border: "1px solid color-mix(in srgb, var(--danger) 40%, transparent)",
+        borderRadius: 4,
+        background: "var(--danger-soft)",
+        color: "var(--color-text-primary)",
+      }}
+    >
+      <strong>{t("chat.card.render_failed")}</strong>
+      {wholeCard && <> ({plainText((action as Record<string, unknown>).action) || "?"})</>}
+      <div>{t("chat.card.render_failed_body")}</div>
+      <div style={{ fontFamily: "var(--font-mono)", marginTop: 2 }}>
+        {t("chat.card.raw_status")}: {status || t("chat.card.raw_status_none")}
+      </div>
+    </div>
+  );
+  return wholeCard ? <div className="chat-action-card tool-failed">{body}</div> : body;
+}
 
 function isNumericSanityWarning(message: string): boolean {
   const text = message.toLowerCase();
@@ -487,43 +549,43 @@ function ActionCardInner({
       <div className="chat-action-detail">
         {action.action === "search" && (
           <span>
-            Query: <strong>{action.query as string}</strong> | Sources:{" "}
-            {(action.sources as string[])?.join(", ") || "all"}
+            Query: <strong>{plainText(action.query)}</strong> | Sources:{" "}
+            {(Array.isArray(action.sources) ? action.sources.map(plainText).filter(Boolean).join(", ") : plainText(action.sources)) || "all"}
           </span>
         )}
         {action.action === "adql" && (
-          <code className="chat-action-code">{action.query as string}</code>
+          <code className="chat-action-code">{plainText(action.query)}</code>
         )}
         {action.action === "run_pipeline" && (
           <span>
-            {((action.nodes as Array<{ type: string }>) || [])
-              .map((n) => n.type)
+            {typedList<{ type?: unknown }>(action.nodes)
+              .map((n) => plainText(n.type))
               .join(" → ")}
           </span>
         )}
         {action.action === "explain" && (
-          <span>Topic: {action.topic as string}</span>
+          <span>Topic: {plainText(action.topic)}</span>
         )}
         {action.action === "plot" && (
-          <span>Chart: {(action.chart_type as string) || "auto"}</span>
+          <span>Chart: {plainText(action.chart_type) || "auto"}</span>
         )}
         {action.action === "arxiv" && (
-          <span>Paper: {action.arxiv_id as string}</span>
+          <span>Paper: {plainText(action.arxiv_id)}</span>
         )}
         {action.action === "generate_pipeline" && (
           <span>
             <strong>{String(action.name || "")}</strong>
             {action.description ? <> — {String(action.description)}</> : null}
             <br />
-            {((action.dag as { nodes: Array<{ type: string }> })?.nodes || [])
-              .map((n: { type: string }) => n.type)
+            {typedList<{ type?: unknown }>((action.dag as { nodes?: unknown } | null | undefined)?.nodes)
+              .map((n) => plainText(n.type))
               .join(" → ")}
           </span>
         )}
         {action.action === "modify_pipeline" && (
           <span>
-            {((action.modifications as Array<{ action: string }>) || [])
-              .map((m: { action: string }) => m.action)
+            {typedList<{ action?: unknown }>(action.modifications)
+              .map((m) => plainText(m.action))
               .join(", ")}
             {action.explanation ? <> — {String(action.explanation)}</> : null}
           </span>
@@ -552,7 +614,12 @@ function ActionCardInner({
             summary={conversationProvenance || toolProvenance}
             onCopied={onCopyAcknowledgement}
           />
-          <AutoToolResult toolName={action.action} result={autoResult} />
+          {/* The result body is rendered from an untyped payload. If it
+              throws, only this body is replaced: the header above keeps the
+              tool name and its failed / synthetic badge. */}
+          <ErrorBoundary resetKey={autoResult} fallback={() => <UnrenderableResult action={action} />}>
+            <AutoToolResult toolName={action.action} result={autoResult} />
+          </ErrorBoundary>
           {/* 2026-07-03: provenance-ledger entry point for the run_id shown
               in this result's reproducibility envelope. Hidden in read-only
               (shared) views — the ledger is per-process on the owner's
@@ -570,7 +637,23 @@ function ActionCardInner({
 // focus/keyboard interactions (the "ref_60/ref_116 not found" error the
 // reviewer saw).  Memo keyed on stable identity: tool name + reproducibility
 // run_id when present, else the action index.
-export const ActionCard = memo(ActionCardInner, (prev, next) => {
+type ActionCardProps = Parameters<typeof ActionCardInner>[0];
+
+// Last line of defence for one card: whatever throws inside it (header,
+// provenance hooks, manual result view) is contained to this card instead of
+// unwinding to the route boundary and replacing the whole chat page.
+function GuardedActionCard(props: ActionCardProps) {
+  return (
+    <ErrorBoundary
+      resetKey={props.action}
+      fallback={() => <UnrenderableResult action={props.action} wholeCard />}
+    >
+      <ActionCardInner {...props} />
+    </ErrorBoundary>
+  );
+}
+
+export const ActionCard = memo(GuardedActionCard, (prev, next) => {
   if (prev.action !== next.action) return false;
   if (prev.index !== next.index) return false;
   if (prev.executing !== next.executing) return false;

@@ -31,6 +31,7 @@
 .task-workspace textarea { resize: vertical; line-height: 1.65; }
 .task-workspace :is(button, a):focus-visible, .tasks-sidebar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .task-input-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.task-input-note { grid-column: 1 / -1; margin: -14px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-3); }
 .task-method { padding: 16px 18px; margin-top: 26px; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 20%, transparent); border-left: 3px solid var(--accent); border-radius: 12px; font-size: 13px; }
 .task-method p { margin: 7px 0 0; line-height: 1.7; color: var(--text-2); }
 .task-scope { padding: 12px 0; font-size: 12px; line-height: 1.8; color: var(--text-2); }

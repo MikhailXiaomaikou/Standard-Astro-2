@@ -443,11 +443,15 @@ describe("Auth helper functions", () => {
     vi.unstubAllGlobals();
   });
 
-  it("sendChatMessage retries one cold-start stream failure", async () => {
+  // Audit fix: this test used to pin a blind replay of the chat-turn POST
+  // after a 503. A gateway error does not prove the backend never started
+  // the turn and the endpoint cannot deduplicate, so the failure is now
+  // reported (with the outage banner) instead of sending the turn twice.
+  it("sendChatMessage reports a cold-start failure without replaying the chat turn", async () => {
     vi.useFakeTimers();
     const { sendChatMessage } = await import("../api/client");
 
-    const sseBody = 'data: {"type":"text","content":"awake"}\n\n';
+    const sseBody = 'data: {"type":"text","content":"awake"}\n\ndata: {"type":"done"}\n\n';
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       start(controller) {
@@ -471,12 +475,13 @@ describe("Auth helper functions", () => {
       });
     vi.stubGlobal("fetch", mockFetch);
 
-    const pending = sendChatMessage([{ role: "user", content: "hello" }]);
+    const pending = sendChatMessage([{ role: "user", content: "hello" }])
+      .then((value) => ({ value }), (reason: Error) => ({ reason }));
     await vi.advanceTimersByTimeAsync(5000);
-    const result = await pending;
+    const settled = await pending;
 
-    expect(result.reply).toBe("awake");
-    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect("reason" in settled && settled.reason.message).toBe("warming");
+    expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(waking).toHaveBeenCalledTimes(1);
 
     window.removeEventListener("astro:backend-waking", waking);

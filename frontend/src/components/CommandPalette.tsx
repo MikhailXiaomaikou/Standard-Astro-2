@@ -4,7 +4,7 @@ import { useI18n } from "../i18n";
 import { NAV_ROUTES, isNavRouteEnabled } from "../routes";
 import { useRuntimeConfig } from "../hooks/useRuntimeConfig";
 import { Icon, type IconName } from "./shell/Icon";
-import { OPEN_COMMAND_PALETTE_EVENT, TOGGLE_THEME_EVENT } from "./shell/events";
+import { NEW_CHAT_EVENT, OPEN_COMMAND_PALETTE_EVENT, TOGGLE_THEME_EVENT } from "./shell/events";
 
 interface Command {
   id: string;
@@ -47,8 +47,11 @@ export default function CommandPalette() {
         labelKey: "cmd.new_chat",
         categoryKey: "cmd.cat_action",
         action: () => {
+          // The flag covers a chat page that mounts after this navigation; the
+          // event covers one that is already mounted and no longer reads it.
           localStorage.setItem("astro_chat_new_session", "1");
           navigate("/chat");
+          window.dispatchEvent(new Event(NEW_CHAT_EVENT));
         },
         keywords: "create conversation",
         icon: "chat",
