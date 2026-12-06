@@ -3,14 +3,14 @@
 import asyncio
 import json
 import logging
-import os
 from collections import defaultdict
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
-from app.auth import decode_token
+from app.auth import decode_token, resolve_token_user
+from app.config import is_production
 from app.cors import get_cors_origins
 from app.models.database import async_session
 from app.models.schemas import PipelineRun, TeamMember
@@ -27,7 +27,7 @@ _WS_CLOSE_FORBIDDEN = 4403
 
 def _is_production() -> bool:
     """Return whether hosted-production transport rules must apply."""
-    return os.getenv("ENV", "dev").strip().lower() in {"prod", "production"}
+    return is_production()
 
 
 def _ws_origin_allowed(websocket: WebSocket) -> bool:
@@ -110,6 +110,16 @@ async def _authorize_team_member(user_id: str, team_id: str) -> bool:
         return result.scalar_one_or_none() is not None
 
 
+async def _require_active_ws_account(token: str) -> None:
+    """Apply the HTTP dependency's account checks to a WebSocket token.
+
+    A signature check alone would keep a disabled or deleted account connected
+    until its token expires.
+    """
+    async with async_session() as db:
+        await resolve_token_user(token, db)
+
+
 async def _authenticate_ws(websocket: WebSocket):
     """Verify the browser origin and JWT carried on the WebSocket upgrade.
 
@@ -143,6 +153,7 @@ async def _authenticate_ws(websocket: WebSocket):
         return None
     try:
         user_id = decode_token(token)
+        await _require_active_ws_account(token)
     except HTTPException:
         await websocket.close(code=_WS_CLOSE_UNAUTHORIZED, reason="invalid token")
         return None

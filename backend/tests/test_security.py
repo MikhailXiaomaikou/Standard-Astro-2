@@ -62,10 +62,10 @@ class TestAuthSecurity:
 
     async def test_token_with_bad_sub_claim(self, app_client):
         """A token whose 'sub' claim is not a valid UUID must be rejected."""
-        from jose import jwt as jose_jwt
+        import jwt as pyjwt
         from app.config import settings
 
-        bad_token = jose_jwt.encode(
+        bad_token = pyjwt.encode(
             {"sub": "not-a-uuid", "exp": 9999999999},
             settings.jwt_secret,
             algorithm=settings.jwt_algorithm,

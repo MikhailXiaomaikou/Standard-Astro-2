@@ -610,15 +610,88 @@ def _pk_clause(table: Any, values: set[tuple[Any, ...]]) -> Any:
     return tuple_(*columns).in_(list(values))
 
 
+def _survives_parent_deletion(foreign_key: Any) -> bool:
+    """Whether the schema keeps the child row and clears this reference.
+
+    ``ON DELETE SET NULL`` marks a shared record that merely names an account:
+    an append-only ledger event, a review of someone else's work, a registry
+    entry.  Such a row is anonymised, never erased with the account.
+    """
+
+    return str(foreign_key.ondelete or "").strip().upper() == "SET NULL"
+
+
+def _selected_parent_values(
+    foreign_key: Any,
+    selected: dict[str, set[tuple[Any, ...]]],
+) -> set[Any] | None:
+    """Selected parent key values a foreign key points at, if any."""
+
+    parent_table = foreign_key.column.table
+    parent_rows = selected.get(parent_table.name)
+    if not parent_rows:
+        return None
+    parent_primary_key = list(parent_table.primary_key.columns)
+    target_index = next(
+        (
+            index
+            for index, column in enumerate(parent_primary_key)
+            if column is foreign_key.column
+            or (
+                column.name == foreign_key.column.name
+                and column.table.name == foreign_key.column.table.name
+            )
+        ),
+        None,
+    )
+    if target_index is None:
+        # Standard Astro currently references primary keys only.
+        # Refuse to infer an unsafe relationship if that changes.
+        return None
+    return {row[target_index] for row in parent_rows}
+
+
+async def _detach_surviving_references(
+    db: AsyncSession,
+    selected: dict[str, set[tuple[Any, ...]]],
+) -> int:
+    """Clear ``ON DELETE SET NULL`` references to rows about to be erased.
+
+    Run before any delete and stated explicitly, so anonymisation does not
+    depend on the database enforcing the foreign-key action.
+    """
+
+    detached = 0
+    for table in Base.metadata.tables.values():
+        if table.name == "account_deletion_tombstones":
+            continue
+        for foreign_key in table.foreign_keys:
+            if not _survives_parent_deletion(foreign_key) or not foreign_key.parent.nullable:
+                continue
+            parent_values = _selected_parent_values(foreign_key, selected)
+            if not parent_values:
+                continue
+            result = await db.execute(
+                update(table)
+                .where(foreign_key.parent.in_(parent_values))
+                .values({foreign_key.parent: None})
+            )
+            detached += int(result.rowcount or 0)
+    return detached
+
+
 async def _connected_rows(
     db: AsyncSession,
     user_id: uuid.UUID,
 ) -> dict[str, set[tuple[Any, ...]]]:
-    """Find every row reachable through a foreign key from this account.
+    """Find every account-owned row reachable through a foreign key.
 
     This follows child references rather than maintaining a fragile hand-made
     table list. New owner-scoped tables therefore join account erasure as soon
     as they declare their foreign key to ``users`` or another owned record.
+    References declared ``ON DELETE SET NULL`` are not followed: those rows are
+    shared records that outlive the account (see
+    ``_detach_surviving_references``).
     """
 
     selected: dict[str, set[tuple[Any, ...]]] = defaultdict(set)
@@ -634,28 +707,11 @@ async def _connected_rows(
                 continue
             predicates = []
             for foreign_key in table.foreign_keys:
-                parent_table = foreign_key.column.table
-                parent_rows = selected.get(parent_table.name)
-                if not parent_rows:
+                if _survives_parent_deletion(foreign_key):
                     continue
-                parent_primary_key = list(parent_table.primary_key.columns)
-                target_index = next(
-                    (
-                        index
-                        for index, column in enumerate(parent_primary_key)
-                        if column is foreign_key.column
-                        or (
-                            column.name == foreign_key.column.name
-                            and column.table.name == foreign_key.column.table.name
-                        )
-                    ),
-                    None,
-                )
-                if target_index is None:
-                    # Standard Astro currently references primary keys only.
-                    # Refuse to infer an unsafe relationship if that changes.
+                parent_values = _selected_parent_values(foreign_key, selected)
+                if not parent_values:
                     continue
-                parent_values = {row[target_index] for row in parent_rows}
                 predicates.append(foreign_key.parent.in_(parent_values))
             if not predicates:
                 continue
@@ -1040,6 +1096,8 @@ async def erase_account_data(
                 raise AccountDeletionLeaseLost(
                     "Account deletion worker lost its lease before row erasure"
                 )
+
+            await _detach_surviving_references(session, selected)
 
             rows_deleted = 0
             # Reverse dependency order deletes children before their parents.

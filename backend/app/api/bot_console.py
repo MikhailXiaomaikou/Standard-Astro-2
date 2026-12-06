@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.auth import get_current_user
+from app.middleware.host_guard import host_header_hostname, is_loopback_host_header
 from app.models.schemas import User
 from app.rate_limit import limiter
 from app.services import local_bot_console as console
@@ -126,6 +128,26 @@ async def require_console_runtime_enabled() -> None:
         raise HTTPException(status_code=404, detail="Not found")
 
 
+def _host_names_local_console(host_header: str | None) -> bool:
+    """Whether a request was addressed to this machine's local console.
+
+    A loopback peer is not enough: a page on any site can re-point its own
+    DNS name at 127.0.0.1 (DNS rebinding) and is then same-origin, so it sends
+    neither an ``Origin`` header nor a cross-origin preflight.  Its ``Host``
+    header still carries the foreign name.  Hosts of operator-configured
+    ``LOCAL_CONTROL_ORIGINS`` stay accepted.
+    """
+
+    if is_loopback_host_header(host_header):
+        return True
+    hostname = host_header_hostname(host_header)
+    configured = {
+        (urlsplit(origin).hostname or "").lower()
+        for origin in console.allowed_local_origins()
+    }
+    return bool(hostname) and hostname in configured
+
+
 async def require_local_operator(
     request: Request,
     _runtime_enabled: None = Depends(require_console_runtime_enabled),
@@ -143,6 +165,9 @@ async def require_local_operator(
 
     peer = request.client.host if request.client is not None else None
     if not console.is_loopback_peer(peer):
+        raise HTTPException(status_code=403, detail="Local operator access required")
+
+    if not _host_names_local_console(request.headers.get("host")):
         raise HTTPException(status_code=403, detail="Local operator access required")
 
     origin = request.headers.get("origin")

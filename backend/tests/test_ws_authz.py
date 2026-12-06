@@ -22,6 +22,17 @@ class _FakeWebSocket:
         self.close_args = kwargs
 
 
+async def _account_is_active(_token: str) -> None:
+    """Stand-in for the account lookup of the WebSocket handshake.
+
+    2026-12 security audit: after decoding the token the handshake now also
+    resolves the account (active, current credential, not deleted).  The
+    transport tests below stub the decoder with fake tokens, so they stub
+    that lookup as well; the lookup itself is covered in
+    test_auditfix_auth_token_binding.py.
+    """
+
+
 @pytest.mark.asyncio
 async def test_ws_auth_rejects_query_jwt_in_production(monkeypatch):
     """Access JWTs must not be carried in production URLs and proxy logs."""
@@ -54,6 +65,7 @@ async def test_ws_auth_keeps_query_jwt_for_local_development(monkeypatch):
     user_id = uuid.uuid4()
     monkeypatch.setenv("ENV", "dev")
     monkeypatch.setattr(ws, "decode_token", lambda token: user_id if token == "dev-token" else None)
+    monkeypatch.setattr(ws, "_require_active_ws_account", _account_is_active)
     websocket = _FakeWebSocket(
         query_params={"token": "dev-token"},
         headers={"origin": "http://localhost:5220"},
@@ -72,6 +84,7 @@ async def test_ws_auth_accepts_bearer_subprotocol_in_production(monkeypatch):
     monkeypatch.setenv("ENV", "production")
     monkeypatch.setenv("CORS_ORIGINS", "https://allowed.example")
     monkeypatch.setattr(ws, "decode_token", lambda token: user_id if token == "header-token" else None)
+    monkeypatch.setattr(ws, "_require_active_ws_account", _account_is_active)
     websocket = _FakeWebSocket(
         headers={
             "origin": "https://allowed.example",
@@ -119,6 +132,7 @@ async def test_ws_auth_allows_non_browser_client_without_origin(monkeypatch):
     monkeypatch.setenv("ENV", "production")
     monkeypatch.setenv("CORS_ORIGINS", "https://allowed.example")
     monkeypatch.setattr(ws, "decode_token", lambda _token: user_id)
+    monkeypatch.setattr(ws, "_require_active_ws_account", _account_is_active)
     websocket = _FakeWebSocket(
         headers={"sec-websocket-protocol": "bearer, header-token"}
     )

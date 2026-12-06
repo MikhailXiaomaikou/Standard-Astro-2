@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import get_current_user, get_optional_user
 from app.models.database import get_db
 from app.models.schemas import ChatSession, PipelineRun, RunResult, User
+from app.rate_limit import limiter
 
 router = APIRouter(prefix="/api/export", tags=["export"])
 
@@ -1204,10 +1205,24 @@ async def export_report_latex(req: LatexReportRequest):
     )
 
 
+# One export may spend at most this many requests of the server's ADS key.
+_MAX_ADS_BIBTEX_LOOKUPS = 50
+
+
 @router.post("/report/bibtex")
-async def export_report_bibtex(req: BibTeXRequest):
-    """Extract all ADS bibcodes from chat messages and return a .bib file."""
+@limiter.limit("10/minute")
+async def export_report_bibtex(
+    request: Request,
+    req: BibTeXRequest,
+    user: User | None = Depends(get_optional_user),
+):
+    """Extract all ADS bibcodes from chat messages and return a .bib file.
+
+    Only signed-in callers spend the server's ADS key, and each export spends
+    a bounded number of requests.  Everyone else gets the offline stub entry.
+    """
     import re as _re
+    from urllib.parse import quote as _quote
 
     bibcode_pattern = _re.compile(r"\b(\d{4}[A-Za-z][A-Za-z&.]+\.+\S+)")
     bibcodes: list[str] = []
@@ -1246,19 +1261,23 @@ async def export_report_bibtex(req: BibTeXRequest):
         # .bib file is directly usable with bibtex.  Falls back to a
         # stub only when ADS is unreachable / ADS_API_KEY is unset.
         import os as _os
-        ads_key = _os.getenv("ADS_API_KEY", "").strip()
+        ads_key = _os.getenv("ADS_API_KEY", "").strip() if user is not None else ""
         ads_client = None
         if ads_key:
             import httpx as _httpx
             ads_client = _httpx.AsyncClient(timeout=10.0)
+        ads_lookups = 0
         try:
             for bib in unique_bibcodes:
                 safe_key = bib.replace("&", "_").replace(".", "_")
                 entry = None
-                if ads_client is not None:
+                if ads_client is not None and ads_lookups < _MAX_ADS_BIBTEX_LOOKUPS:
+                    ads_lookups += 1
                     try:
+                        # The identifier comes from request text; quote it so
+                        # it stays one path segment of the export endpoint.
                         resp = await ads_client.get(
-                            f"https://api.adsabs.harvard.edu/v1/export/bibtex/{bib}",
+                            f"https://api.adsabs.harvard.edu/v1/export/bibtex/{_quote(str(bib), safe='')}",
                             headers={"Authorization": f"Bearer {ads_key}"},
                         )
                         if resp.status_code == 200:

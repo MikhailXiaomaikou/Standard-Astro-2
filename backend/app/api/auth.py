@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,9 +20,10 @@ from app.auth import (
     hash_password,
     local_dev_no_auth_enabled,
     require_not_tombstoned,
+    resolve_token_user,
     verify_password,
 )
-from app.config import settings
+from app.config import runtime_environment, settings
 from app.models.database import get_db
 from app.models.claim_audit_records import Invitation
 from app.models.schemas import SetupKey, User
@@ -30,6 +31,8 @@ from app.rate_limit import limiter
 from app.utils.usernames import (
     INTERNAL_EMAIL_DOMAIN,
     internal_email_for_username,
+    is_placeholder_email,
+    is_privileged_username,
     normalize_username,
     preferred_username,
     username_from_email,
@@ -178,18 +181,40 @@ async def _unique_username(db: AsyncSession, *candidates: str, fallback: str = "
     base = base[:_USERNAME_MAX_LENGTH]
     candidate = base
     suffix = 2
-    while await _username_exists(db, candidate):
+    # Derived names come from profile data the caller controls (a Google
+    # display name, a key label), so they must never land on an allowlisted
+    # username.
+    while is_privileged_username(candidate) or await _username_exists(db, candidate):
         suffix_str = str(suffix)
         trimmed = base[: max(1, _USERNAME_MAX_LENGTH - len(suffix_str))].rstrip("._-") or fallback
         candidate = f"{trimmed}{suffix_str}"
         suffix += 1
     return candidate
 
+
+async def _require_reserved_username_authorization(request: Request, username: str) -> None:
+    """Let only an operator create or rename an account into an allowlisted name.
+
+    ``ADMIN_USERNAMES`` and the reviewer allowlists grant rights to whoever
+    holds a listed username, and usernames are self-chosen.  Claiming one
+    therefore needs the admin bootstrap secret.  Without it the answer is the
+    same as for a name that is already taken, so the allowlist stays private.
+    """
+
+    if not is_privileged_username(username):
+        return
+    try:
+        await _require_admin(request)
+    except HTTPException as exc:
+        raise HTTPException(status_code=400, detail="Username already registered") from exc
+
+
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
 async def register(request: Request, req: RegisterRequest, db: AsyncSession = Depends(get_db)):
     _require_open_signup()
     username = _clean_username(req.username)
+    await _require_reserved_username_authorization(request, username)
     existing = await db.execute(select(User).where(User.username == username))
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Username already registered")
@@ -214,7 +239,7 @@ async def register(request: Request, req: RegisterRequest, db: AsyncSession = De
         await db.rollback()
         raise HTTPException(status_code=400, detail="Username already registered") from exc
 
-    token = create_access_token(user.id)
+    token = create_access_token(user)
     return TokenResponse(access_token=token)
 
 
@@ -232,8 +257,17 @@ async def login(request: Request, req: LoginRequest, db: AsyncSession = Depends(
         raise HTTPException(status_code=401, detail="Invalid username or password")
 
     await require_not_tombstoned(user, db)
-    token = create_access_token(user.id)
+    token = create_access_token(user)
     return TokenResponse(access_token=token)
+
+
+def _google_email_is_verified(value: object) -> bool:
+    """Google's tokeninfo endpoint returns ``email_verified`` as a string.
+
+    A truthiness test would accept the string ``"false"``.
+    """
+
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
 
 
 @router.post("/google", response_model=TokenResponse)
@@ -249,16 +283,26 @@ async def google_login(request: Request, req: GoogleLoginRequest, db: AsyncSessi
     # Verify Google ID token via Google's tokeninfo endpoint
     google_payload = await _verify_google_token(req.credential)
 
-    google_id = google_payload["sub"]
-    email = google_payload.get("email", "")
-    email_verified = google_payload.get("email_verified", False)
-    display_name = google_payload.get("name", "")
-    avatar_url = google_payload.get("picture", "")
+    google_id = str(google_payload.get("sub") or "").strip()
+    email = str(google_payload.get("email") or "").strip().lower()
+    display_name = str(google_payload.get("name") or "")
+    avatar_url = str(google_payload.get("picture") or "")
 
-    if not email or not email_verified:
+    if not google_id:
+        raise HTTPException(status_code=401, detail="Invalid Google token")
+    if not email or not _google_email_is_verified(google_payload.get("email_verified")):
         raise HTTPException(status_code=400, detail="Google account email is not verified")
+    if is_placeholder_email(email):
+        # Username accounts hold generated addresses in this domain.  They are
+        # not mailboxes, so a provider asserting one proves nothing about who
+        # owns the matching account.
+        raise HTTPException(
+            status_code=400,
+            detail="This Google account cannot be used to sign in",
+        )
 
-    # 1. Check if user exists by google_id
+    # 1. The Google subject id is the only identity binding.  Accounts created
+    # through Google carry it from creation.
     result = await db.execute(select(User).where(User.google_id == google_id))
     user = result.scalar_one_or_none()
 
@@ -279,30 +323,27 @@ async def google_login(request: Request, req: GoogleLoginRequest, db: AsyncSessi
         if avatar_url and user.avatar_url != avatar_url:
             user.avatar_url = avatar_url
         await db.commit()
-        return TokenResponse(access_token=create_access_token(user.id))
+        return TokenResponse(access_token=create_access_token(user))
 
-    # 2. Check if user exists by email (link Google to existing account)
-    result = await db.execute(select(User).where(User.email == email))
+    # 2. An account that already uses this address but is not bound to this
+    # Google identity is never linked by e-mail match.  The model records no
+    # proof that its owner controls the mailbox, so linking would hand the
+    # account to whoever presents a matching Google address.
+    result = await db.execute(
+        select(User).where(func.lower(User.email) == email).limit(1)
+    )
     user = result.scalar_one_or_none()
 
     if user:
         if str(user.account_status or "").upper() != "ACTIVE":
             raise HTTPException(status_code=401, detail="Account is disabled")
-        await require_not_tombstoned(user, db)
-        user.google_id = google_id
-        if not user.username:
-            user.username = await _unique_username(
-                db,
-                display_name,
-                username_from_email(email),
-                fallback="google-user",
-            )
-        if not user.display_name:
-            user.display_name = display_name
-        if not user.avatar_url:
-            user.avatar_url = avatar_url
-        await db.commit()
-        return TokenResponse(access_token=create_access_token(user.id))
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "An account with this email already exists and is not linked "
+                "to this Google identity. Sign in with its username and password."
+            ),
+        )
 
     # 3. Create new user (handle race condition with concurrent requests).
     # Existing linked accounts can always sign in; only account creation is
@@ -331,17 +372,19 @@ async def google_login(request: Request, req: GoogleLoginRequest, db: AsyncSessi
         await db.commit()
         await db.refresh(user)
     except IntegrityError:
-        # Concurrent request already created this user — look them up again
+        # A concurrent request for the same Google identity already created
+        # the account.  Only that identity's own row may be returned; a row
+        # that merely shares the address or username belongs to someone else.
         await db.rollback()
         result = await db.execute(select(User).where(User.google_id == google_id))
         user = result.scalar_one_or_none()
         if user is None:
-            result = await db.execute(select(User).where(User.email == email))
-            user = result.scalar_one_or_none()
-        if user is None:
-            raise HTTPException(status_code=500, detail="Account creation failed. Please try again.")
+            raise HTTPException(status_code=409, detail="Account creation failed. Please try again.")
+        if str(user.account_status or "").upper() != "ACTIVE":
+            raise HTTPException(status_code=401, detail="Account is disabled")
+        await require_not_tombstoned(user, db)
 
-    return TokenResponse(access_token=create_access_token(user.id))
+    return TokenResponse(access_token=create_access_token(user))
 
 
 async def _verify_google_token(id_token: str) -> dict:
@@ -451,7 +494,7 @@ async def setup_key_login(request: Request, req: SetupKeyRequest, db: AsyncSessi
     await db.commit()
     await db.refresh(user)
 
-    token = create_access_token(user.id)
+    token = create_access_token(user)
     return TokenResponse(access_token=token)
 
 
@@ -467,8 +510,7 @@ async def _require_admin(request: Request):
     if local_dev_no_auth_enabled():
         return
 
-    import os
-    _env = os.getenv("ENV", "").strip().lower()
+    _env = runtime_environment(default="")
     if not settings.admin_secret:
         if _env == "dev":
             import logging as _log
@@ -522,9 +564,7 @@ async def require_admin_any(
         ):
             return None
     # dev bypass: ENV=dev with empty admin_secret allows through
-    import os as _os_local
-    _env = _os_local.getenv("ENV", "").strip().lower()
-    if not settings.admin_secret and _env == "dev":
+    if not settings.admin_secret and runtime_environment(default="") == "dev":
         return None
 
     # ── path 2: JWT + ADMIN_USERNAMES or subscription_tier
@@ -532,35 +572,19 @@ async def require_admin_any(
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
         try:
-            from app.auth import (
-                decode_token,
-                require_active_account,
-                require_not_tombstoned,
-            )
-            from app.models.schemas import User
-            from sqlalchemy import select
-
-            user_id = decode_token(token)  # returns uuid.UUID or raises
-            user = (
-                await db.execute(select(User).where(User.id == user_id))
-            ).scalar_one_or_none()
-            if user is not None:
-                # A JWT remains cryptographically valid until its expiry.  The
-                # database status and restore-safe tombstone are therefore the
-                # authority for every admin request too, not only normal user
-                # endpoints.
-                user = await require_not_tombstoned(
-                    require_active_account(user),
-                    db,
-                )
-                import os
-                admin_usernames = {
-                    u.strip()
-                    for u in os.getenv("ADMIN_USERNAMES", "").split(",")
-                    if u.strip()
-                }
-                if user.username in admin_usernames or user.subscription_tier == "admin":
-                    return None
+            # A JWT remains cryptographically valid until its expiry.  The
+            # database status, the current credential and the restore-safe
+            # tombstone are therefore the authority for every admin request
+            # too, not only normal user endpoints.
+            user = await resolve_token_user(token, db)
+            import os
+            admin_usernames = {
+                u.strip()
+                for u in os.getenv("ADMIN_USERNAMES", "").split(",")
+                if u.strip()
+            }
+            if user.username in admin_usernames or user.subscription_tier == "admin":
+                return None
         except Exception as e:
             # Bearer-token admin check is best-effort fallback to the
             # X-Admin-Secret header. Any failure (bad token, db error)
@@ -813,6 +837,8 @@ async def redeem_invitation(
         ).scalar_one_or_none()
         if user is None or str(user.account_status or "").upper() != "ACTIVE":
             raise HTTPException(status_code=409, detail="Migration account is unavailable")
+        if username != user.username:
+            await _require_reserved_username_authorization(request, username)
         conflict = (
             await db.execute(
                 select(User.id).where(
@@ -846,6 +872,7 @@ async def redeem_invitation(
             if sibling.used_by is None and sibling.revoked_at is None:
                 sibling.revoked_at = now
     else:
+        await _require_reserved_username_authorization(request, username)
         if await _username_exists(db, username):
             raise HTTPException(status_code=400, detail="Username already registered")
         user = User(
@@ -866,7 +893,7 @@ async def redeem_invitation(
     except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(status_code=409, detail="Invitation redemption conflict") from exc
-    return TokenResponse(access_token=create_access_token(user.id))
+    return TokenResponse(access_token=create_access_token(user))
 
 
 @router.post("/subscribe")

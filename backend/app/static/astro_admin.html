@@ -5,7 +5,7 @@
   <title>Astro Platform · Admin Dashboard</title>
   <!-- T9 (PART T): CSP 限制 script/style/connect 来源. file:// 场景下
        'self' 作用弱, 但仍是一层 defense-in-depth 防 XSS 后拉远程脚本. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plot.ly; style-src 'self' 'unsafe-inline'; connect-src 'self' https://astro-backend-h4x1.onrender.com http://localhost:8000 http://127.0.0.1:8000; img-src 'self' data: https:; font-src 'self' data:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.plot.ly; style-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:8000 http://127.0.0.1:8000; img-src 'self' data: https:; font-src 'self' data:;">
   <!-- T7 (PART T): Plotly CDN 加 SRI, 防 CDN 劫持后偷 admin secret.
        固定 2.35.0 版本, 若升级版本需要同步更新 integrity. -->
   <script src="https://cdn.plot.ly/plotly-2.35.0.min.js"
@@ -192,9 +192,9 @@
 
 <header>
   <h1>Astro Platform · Admin</h1>
-  <div class="sub">桌面管理面板 — 双击此 HTML 文件即可使用 · 数据连 Render production</div>
+  <div class="sub">管理面板 — 默认连接提供本页面的后端 (same origin)。托管后端请直接打开 <code>{后端地址}/admin</code>；本地打开 HTML 文件时只能连接本机后端 (http://localhost:8000 或 http://127.0.0.1:8000)</div>
   <div class="config-bar">
-    <label>Backend URL <input id="cfg-url" value="https://astro-backend-h4x1.onrender.com"></label>
+    <label>Backend URL <input id="cfg-url" value="" placeholder="http://localhost:8000"></label>
     <label>Admin Secret <input id="cfg-secret" class="secret" type="password" placeholder="X-Admin-Secret"></label>
     <button onclick="saveConfigAndLoad()">保存并加载</button>
     <button onclick="clearConfig()" style="background:transparent;color:var(--ink-2);border:1px solid var(--rule);">清除</button>
@@ -278,18 +278,27 @@
 
 <script>
 // ───────────────────────────── 配置 + 内存 secret ─────────────────────────────
-const LS_URL = 'astro_admin_url';
+const LS_URL = 'astro_admin_backend_url';
+const LEGACY_LS_URL = 'astro_admin_url';
 const LEGACY_LS_SECRET = 'astro_admin_secret';
 // Older releases persisted the administrator credential. Purge it eagerly;
 // browser Storage is readable by any same-origin script.
 localStorage.removeItem(LEGACY_LS_SECRET);
-// 默认 URL: HTML 从 http(s) 后端托管时直接用 window.location.origin,
-// bookmark 此 URL 就永远是最新 HTML + 正确 backend. file:// 双击打开
-// 时 fallback 到 Render production.
+// Older releases defaulted to, and then persisted, a fixed third-party
+// hosted backend. The admin secret is sent to whatever URL is configured,
+// so a URL saved by those releases is discarded rather than trusted.
+localStorage.removeItem(LEGACY_LS_URL);
+// Default backend: the origin that served this page. Opened from file://
+// there is no such origin, so the operator must enter the backend URL; the
+// page never falls back to a built-in remote host. The page's
+// Content-Security-Policy (connect-src) lets it talk only to its own origin
+// and to a local backend, so the admin secret cannot be sent anywhere else.
+// _ALLOWED_BACKENDS mirrors that policy to explain a refused URL up front.
+const _LOCAL_BACKENDS = ['http://localhost:8000', 'http://127.0.0.1:8000'];
 const _DEFAULT_URL = (
   typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')
     ? window.location.origin
-    : 'https://astro-backend-h4x1.onrender.com'
+    : ''
 );
 let CONFIG = {
   url: localStorage.getItem(LS_URL) || _DEFAULT_URL,
@@ -302,6 +311,17 @@ function $(id) { return document.getElementById(id); }
 function saveConfigAndLoad() {
   CONFIG.url = $('cfg-url').value.trim().replace(/\/$/, '');
   CONFIG.secret = $('cfg-secret').value.trim();
+  if (!CONFIG.url) { alert('请填 Backend URL (enter the backend URL)'); return; }
+  const allowedBackends = _LOCAL_BACKENDS.concat(_DEFAULT_URL ? [_DEFAULT_URL] : []);
+  if (!allowedBackends.includes(CONFIG.url)) {
+    alert(
+      '此页面只能连接提供它的后端或本机后端 (' + allowedBackends.join(', ') + ')。\n'
+      + '要管理托管后端，请直接打开 ' + CONFIG.url + '/admin。\n\n'
+      + 'This page can only reach the backend that served it or a local backend. '
+      + 'To manage a hosted backend, open ' + CONFIG.url + '/admin instead.'
+    );
+    return;
+  }
   if (!CONFIG.secret) { alert('请填 admin secret'); return; }
   localStorage.setItem(LS_URL, CONFIG.url);
   loadAll();

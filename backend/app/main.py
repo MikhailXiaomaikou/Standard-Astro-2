@@ -1,10 +1,11 @@
 import asyncio
 import logging
-import os as _os
 
 from contextlib import asynccontextmanager
 
-if _os.getenv("ENV") == "production":
+from app.config import is_production
+
+if is_production():
     from app.logging_config import setup_logging
     setup_logging(json_format=True, level="INFO")
 
@@ -73,7 +74,12 @@ from app.config import settings
 from app.logging_config import CorrelationIdMiddleware
 from app.models.database import engine, Base, async_session
 from app.rate_limit import limiter
+from app.auth import get_current_user
 from app.middleware.event_tracking import EventTrackingMiddleware
+from app.middleware.host_guard import (
+    LocalNoAuthHostGuardMiddleware,
+    parse_allowed_hosts,
+)
 from app.middleware.request_body_limit import RequestBodyLimitMiddleware
 from app.services.event_collector import event_collector, periodic_flush
 from app.services.provenance_v2.registry_loader import check_freshness
@@ -333,6 +339,12 @@ def _enforce_provenance_registry_freshness(*, warn_days: int = 180) -> None:
 async def lifespan(app: FastAPI):
     _enforce_provenance_registry_freshness()
 
+    # A misspelt ASTRO_COSMOLOGY must stop the service at startup rather than
+    # fail (or, as it used to, silently become planck18) on the first request.
+    from app.services.cosmology import default_cosmology_name
+
+    default_cosmology_name()
+
     # The Reader accepts no client-supplied PDF text.  Install the sole
     # production loader only inside the application lifespan so importing
     # Alembic metadata and test modules never performs network/storage setup.
@@ -348,8 +360,7 @@ async def lifespan(app: FastAPI):
     # schema is managed via Alembic; re-running create_all on every startup
     # takes DDL locks (noticeable stalls on PostgreSQL with a large schema)
     # and can mask drift between the model layer and the migration history.
-    _env = _os.getenv("ENV", "dev")
-    if _env != "production":
+    if not is_production():
         from app.services.research_tasks.schema import upgrade_legacy_task_schema
 
         async with engine.begin() as conn:
@@ -539,11 +550,29 @@ async def _warmup_cii_caches() -> None:
         logger.warning("warmup_cii: top-level failure: %s", exc)
 
 
+def api_docs_urls(enabled: bool) -> dict[str, str | None]:
+    """FastAPI documentation routes, or none of them when disabled.
+
+    The schema lists every route, parameter and model, including internal
+    callbacks, so hosted production serves it only on explicit opt-in
+    (``API_DOCS_ENABLED``).
+    """
+
+    if enabled:
+        return {
+            "docs_url": "/docs",
+            "redoc_url": "/redoc",
+            "openapi_url": "/openapi.json",
+        }
+    return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+
+
 app = FastAPI(
     title="Standard Astro 2.1",
     version="2.1.1",
     description="AI-native platform for professional astronomers — data discovery, analysis & pipelines",
     lifespan=lifespan,
+    **api_docs_urls(settings.api_docs_enabled),
 )
 
 # ── Request monitoring ──
@@ -618,6 +647,17 @@ app.add_middleware(CorrelationIdMiddleware)
 # callbacks have exact 4 MiB / 10 MiB caps; no broad internal prefix is exempt.
 app.add_middleware(RequestBodyLimitMiddleware)
 
+# DNS rebinding makes a hostile page same-origin with a local backend, so
+# neither CORS nor an Origin check applies.  Local no-auth mode therefore only
+# answers requests addressed to a loopback host, and an operator-supplied
+# ALLOWED_HOSTS list is enforced for every request.
+_ALLOWED_HOSTS = parse_allowed_hosts(settings.allowed_hosts)
+app.add_middleware(LocalNoAuthHostGuardMiddleware, allowed_hosts=_ALLOWED_HOSTS)
+if _ALLOWED_HOSTS:
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=_ALLOWED_HOSTS)
+
 # ── Security response headers ──
 
 
@@ -684,7 +724,9 @@ app.include_router(automation_router)
 app.include_router(bot_console_router)
 app.include_router(arxiv_router)
 app.include_router(auth_router)
-app.include_router(citations_router)
+# These lookups are paid for with the server's ADS API key, so they are not
+# offered to anonymous callers.  Local no-auth mode still resolves a user.
+app.include_router(citations_router, dependencies=[Depends(get_current_user)])
 app.include_router(comments_router)
 app.include_router(admin_comments_router)
 app.include_router(config_router)
@@ -762,7 +804,10 @@ app.include_router(inference_router)
 # surface; implementations and tests remain in the tree and remount via
 # ZERO_CALLER_ROUTERS_ENABLED=1.
 if settings.zero_caller_routers_enabled:
-    app.include_router(citation_graph_router)
+    # Also ADS-key funded: same sign-in requirement as the citation routes.
+    app.include_router(
+        citation_graph_router, dependencies=[Depends(get_current_user)]
+    )
     app.include_router(crossmatch_router)
     app.include_router(integration_router)
     app.include_router(isochrones_router)

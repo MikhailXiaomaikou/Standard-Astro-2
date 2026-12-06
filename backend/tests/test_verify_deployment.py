@@ -64,6 +64,7 @@ def _install_http_responses(monkeypatch, responses):
     monkeypatch.setattr(verify_deployment.httpx, "get", fake_get)
     monkeypatch.delenv("ADMIN_SECRET", raising=False)
     monkeypatch.delenv("EXPECTED_COMMIT", raising=False)
+    monkeypatch.delenv("API_DOCS_ENABLED", raising=False)
     return calls
 
 
@@ -132,3 +133,53 @@ def test_verify_allows_loopback_url_without_expected_commit(monkeypatch):
     assert verify_deployment.verify(LOCAL_BASE_URL) is True
     assert calls.count(f"{LOCAL_BASE_URL}/health/ready") == 1
     assert calls.count(f"{LOCAL_BASE_URL}/health/deep") == 1
+
+
+_DOCS_PATHS = ("/openapi.json", "/docs", "/redoc")
+
+
+def _with_docs_status(status_by_path: dict[str, int]) -> dict[str, httpx.Response]:
+    responses = _responses()
+    for path, status in status_by_path.items():
+        responses[f"{BASE_URL}{path}"] = httpx.Response(status, text="x")
+    return responses
+
+
+def test_verify_accepts_production_default_with_api_docs_disabled(monkeypatch):
+    # ENV=production disables /openapi.json, /docs and /redoc unless
+    # API_DOCS_ENABLED is set; a healthy deployment answers 404 on all three.
+    responses = _with_docs_status({path: 404 for path in _DOCS_PATHS})
+    _install_http_responses(monkeypatch, responses)
+
+    assert verify_deployment.verify(BASE_URL, expected_commit=COMMIT_A) is True
+
+
+def test_verify_rejects_api_docs_endpoints_that_disagree(monkeypatch):
+    responses = _with_docs_status({"/openapi.json": 200, "/docs": 404, "/redoc": 404})
+    _install_http_responses(monkeypatch, responses)
+
+    assert verify_deployment.verify(BASE_URL, expected_commit=COMMIT_A) is False
+
+
+def test_verify_rejects_api_docs_server_error(monkeypatch):
+    responses = _with_docs_status({path: 500 for path in _DOCS_PATHS})
+    _install_http_responses(monkeypatch, responses)
+
+    assert verify_deployment.verify(BASE_URL, expected_commit=COMMIT_A) is False
+
+
+@pytest.mark.parametrize(
+    ("declared", "status", "expected"),
+    [
+        ("false", 404, True),
+        ("false", 200, False),
+        ("true", 200, True),
+        ("true", 404, False),
+    ],
+)
+def test_verify_enforces_declared_api_docs_state(monkeypatch, declared, status, expected):
+    responses = _with_docs_status({path: status for path in _DOCS_PATHS})
+    _install_http_responses(monkeypatch, responses)
+    monkeypatch.setenv("API_DOCS_ENABLED", declared)
+
+    assert verify_deployment.verify(BASE_URL, expected_commit=COMMIT_A) is expected

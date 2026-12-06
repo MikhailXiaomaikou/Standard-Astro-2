@@ -2,13 +2,14 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select, delete, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import get_current_user
 from app.models.database import get_db
+from app.rate_limit import limiter
 from app.models.schemas import (
     DataFile,
     Friendship,
@@ -163,15 +164,41 @@ async def _find_team_owner(user: User, db: AsyncSession) -> uuid.UUID:
     If the user owns a team, return their id.
     If the user is a member of a team, return that team's owner_id.
     Otherwise, return the user's own id (they can start a team).
+
+    A user can be a member of several teams, so the membership lookup must
+    not assume a single row; the earliest membership is used.
     """
-    # Check if user is a member of another team
-    result = await db.execute(
-        select(TeamMember).where(TeamMember.member_id == user.id)
+    owns_members = await db.execute(
+        select(TeamMember.id).where(TeamMember.owner_id == user.id).limit(1)
     )
-    membership = result.scalar_one_or_none()
-    if membership:
-        return membership.owner_id
-    return user.id
+    if owns_members.scalar_one_or_none() is not None:
+        return user.id
+    result = await db.execute(
+        select(TeamMember.owner_id)
+        .where(TeamMember.member_id == user.id)
+        .order_by(TeamMember.created_at, TeamMember.id)
+        .limit(1)
+    )
+    owner_id = result.scalar_one_or_none()
+    return owner_id if owner_id is not None else user.id
+
+
+async def _has_accepted_friendship(
+    db: AsyncSession, user_id: uuid.UUID, other_id: uuid.UUID
+) -> bool:
+    """Whether the two accounts are friends, in either request direction."""
+    result = await db.execute(
+        select(Friendship.id)
+        .where(
+            Friendship.status == "accepted",
+            or_(
+                (Friendship.from_user_id == user_id) & (Friendship.to_user_id == other_id),
+                (Friendship.from_user_id == other_id) & (Friendship.to_user_id == user_id),
+            ),
+        )
+        .limit(1)
+    )
+    return result.scalar_one_or_none() is not None
 
 
 async def _require_team_access(db: AsyncSession, team_id: str, user: User) -> uuid.UUID:
@@ -232,11 +259,20 @@ async def invite_member(
     # Look up the user by email
     result = await db.execute(select(User).where(User.email == req.email))
     target = result.scalar_one_or_none()
-    if not target:
-        raise HTTPException(status_code=404, detail="User not found with that email")
 
-    if target.id == user.id:
+    if target is not None and target.id == user.id:
         raise HTTPException(status_code=400, detail="Cannot invite yourself")
+
+    # Team membership changes what the added account sees and shares, so it
+    # needs that account's consent.  The model has no pending-invite state;
+    # an accepted friendship is the consent it does record.  Unknown addresses
+    # and non-friends get the same answer, so this endpoint can neither probe
+    # for accounts nor return the id of someone who has not agreed.
+    if target is None or not await _has_accepted_friendship(db, user.id, target.id):
+        raise HTTPException(
+            status_code=403,
+            detail="You can only add a user who has an accepted friend request with you",
+        )
 
     # Check if already a team member
     result = await db.execute(
@@ -300,18 +336,17 @@ async def remove_member(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Remove a team member (owner only)."""
+    """Remove a team member (owner), or leave a team (the member themselves)."""
     mid = uuid.UUID(member_id)
+    may_remove = or_(TeamMember.owner_id == user.id, TeamMember.member_id == user.id)
     result = await db.execute(
-        select(TeamMember).where(TeamMember.id == mid, TeamMember.owner_id == user.id)
+        select(TeamMember).where(TeamMember.id == mid, may_remove)
     )
     member = result.scalar_one_or_none()
     if not member:
         raise HTTPException(status_code=404, detail="Team member not found")
 
-    await db.execute(
-        delete(TeamMember).where(TeamMember.id == mid, TeamMember.owner_id == user.id)
-    )
+    await db.execute(delete(TeamMember).where(TeamMember.id == mid, may_remove))
     await db.commit()
     return {"deleted": True}
 
@@ -611,9 +646,13 @@ async def list_shared_datasets(
 def _friendship_to_response(
     friendship: Friendship, other_user: User, direction: str
 ) -> FriendResponse:
+    # The other account's id is disclosed only once that person acted: they
+    # sent the request, or they accepted ours.  A request we merely sent must
+    # not turn an address into an account id.
+    disclose_id = direction == "received" or friendship.status == "accepted"
     return FriendResponse(
         id=str(friendship.id),
-        user_id=str(other_user.id),
+        user_id=str(other_user.id) if disclose_id else "",
         email=other_user.email,
         status=friendship.status,
         direction=direction,
@@ -622,12 +661,21 @@ def _friendship_to_response(
 
 
 @router.post("/friends/request", response_model=FriendResponse)
+@limiter.limit("10/minute")
 async def send_friend_request(
+    request: Request,
     req: FriendRequest,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Send a friend request to another user by email."""
+    """Send a friend request to another user by email.
+
+    The 404 for an unknown address tells the caller whether an account
+    exists. Removing that needs requests addressed to an e-mail rather than
+    to an account row, which the schema does not have, so the endpoint is
+    rate limited per account instead: probing is slow, and every hit on a
+    real account leaves a pending request its owner can see.
+    """
     result = await db.execute(select(User).where(User.email == req.email))
     target = result.scalar_one_or_none()
     if not target:

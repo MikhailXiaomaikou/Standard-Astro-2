@@ -485,7 +485,13 @@ def test_local_worker_requires_digest_pin_cosign_and_hardened_container():
         encoding="utf-8"
     )
     assert "cosign verify" in preflight
-    assert "MikhailXiaomaikou/Standard-Astro" in preflight
+    # The signing workflows run in this repository, so that is the only
+    # identity the preflight may trust; the predecessor repository's name is a
+    # prefix of it and must not be accepted on its own.
+    assert preflight.count(
+        "https://github.com/MikhailXiaomaikou/Standard-Astro-2/.github/workflows/"
+    ) == 2
+    assert "MikhailXiaomaikou/Standard-Astro/" not in preflight
     assert "refs/tags/v" in preflight
     assert (
         "foundry-formal-worker.yml@refs/heads/main$" in preflight

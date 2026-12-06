@@ -11,7 +11,7 @@ from celery.beat import PersistentScheduler
 from celery.schedules import crontab
 from celery.signals import worker_ready
 
-from app.config import settings
+from app.config import is_production, settings
 # Worker and Beat must fail boot on the same invalid Registry release as API.
 from app.services import workflow_registry_v2 as _workflow_registry_v2  # noqa: F401
 from app.services.foundry_registry_activation import (
@@ -305,7 +305,7 @@ def _write_beat_release_lease(owner: str) -> str:
     if _BEAT_OWNER.fullmatch(normalized_owner) is None:
         raise ValueError("Beat release lease owner must be 32 lowercase hex chars")
     commit = _runtime_commit()
-    if commit == "unknown" and os.getenv("ENV", "dev").lower() == "production":
+    if commit == "unknown" and is_production():
         raise RuntimeError("Beat release lease requires a full Git SHA")
 
     client = redis.Redis.from_url(

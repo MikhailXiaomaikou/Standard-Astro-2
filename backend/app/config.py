@@ -3,6 +3,7 @@ import binascii
 import json
 import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -11,9 +12,96 @@ from pydantic_settings import BaseSettings
 _PROJECT_DIR = Path(__file__).resolve().parent.parent.parent
 _LOCAL_RUNTIME_DIR = _PROJECT_DIR / ".local" / "runtime"
 
-_ENV = os.getenv("ENV", "dev").strip().lower()
-if _ENV == "prod":
-    _ENV = "production"
+_ENVIRONMENT_ALIASES = {"prod": "production"}
+_KNOWN_ENVIRONMENTS = frozenset({"dev", "development", "local", "test", "production"})
+# Variables a hosting platform injects into every service it runs. Their
+# presence means the process is reachable as a hosted deployment even when the
+# operator forgot to declare ENV.
+_HOSTED_PLATFORM_MARKERS = ("RENDER", "RENDER_SERVICE_ID", "RENDER_SERVICE_NAME")
+# Local-only switches that are read with os.getenv at call time. Each entry is
+# (name, whether any non-empty value enables it at its point of use).
+_LOCAL_ONLY_ENV_FLAGS = (
+    ("LOCAL_DEV_NO_AUTH", False),
+    ("KIMI_CLI_ENABLED", False),
+    ("DEBUG_LAST_PROMPT", True),
+    ("ALLOW_STREAM_DEBUG_ENDPOINT", True),
+)
+_TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes", "on"})
+
+
+def normalize_environment(value: str | None) -> str:
+    """Return the canonical spelling of an ENV value (``prod`` -> ``production``)."""
+
+    name = str(value or "").strip().lower()
+    return _ENVIRONMENT_ALIASES.get(name, name)
+
+
+def runtime_environment(default: str = "dev") -> str:
+    """Canonical runtime environment, read from ``ENV`` at call time.
+
+    Every production guard must compare against this value (or use
+    ``is_production``) instead of the raw variable, so that ``ENV=prod`` and
+    ``ENV= Production `` cannot skip a guard that ``ENV=production`` applies.
+    """
+
+    return normalize_environment(os.getenv("ENV", default))
+
+
+def is_production() -> bool:
+    """Whether hosted-production rules apply to this process."""
+
+    return runtime_environment() == "production"
+
+
+def _local_only_flags_enabled(environ: Mapping[str, str]) -> list[str]:
+    enabled = []
+    for name, any_value_enables in _LOCAL_ONLY_ENV_FLAGS:
+        value = str(environ.get(name) or "").strip()
+        if not value:
+            continue
+        if any_value_enables or value.lower() in _TRUTHY_ENV_VALUES:
+            enabled.append(name)
+    return enabled
+
+
+def validate_runtime_environment(
+    env_name: str,
+    environ: Mapping[str, str] | None = None,
+) -> None:
+    """Refuse environment combinations that would silently skip production guards."""
+
+    environ = os.environ if environ is None else environ
+    if env_name not in _KNOWN_ENVIRONMENTS:
+        raise ValueError(
+            "ENV must be one of dev, development, local, test, or production "
+            "(alias: prod). An unrecognized value would skip the production "
+            "startup checks without enabling the development fallbacks."
+        )
+    if env_name != "production":
+        markers = [
+            name
+            for name in _HOSTED_PLATFORM_MARKERS
+            if str(environ.get(name) or "").strip()
+        ]
+        if markers:
+            raise ValueError(
+                "ENV must be 'production' on a hosted platform (found "
+                + ", ".join(markers)
+                + "). Without it the service would start with development "
+                "defaults: public signup, generated secrets, and open debug "
+                "surfaces."
+            )
+        return
+    enabled = _local_only_flags_enabled(environ)
+    if enabled:
+        raise ValueError(
+            ", ".join(enabled)
+            + " must not be set in production: these switches are local-only "
+            "development aids."
+        )
+
+
+_ENV = runtime_environment()
 
 _APP_ROLES = {"api", "migration", "control_worker", "beat", "science_worker"}
 _SCIENCE_EXECUTION_BACKENDS = {"celery", "https_worker"}
@@ -185,6 +273,17 @@ class Settings(BaseSettings):
     # opt-in because a mistaken topology assumption makes client-IP quotas
     # spoofable.
     trusted_proxy_mode: str = "none"
+
+    # Comma-separated Host header allowlist (TrustedHostMiddleware syntax,
+    # e.g. "api.example.org,*.example.org"). Empty leaves Host unchecked,
+    # except that local no-auth mode and the local Bot Console always require
+    # a loopback Host. Include the hostname your platform's health checker
+    # uses before setting it.
+    allowed_hosts: str = ""
+
+    # Interactive API documentation (/docs, /redoc, /openapi.json) lists every
+    # route and schema. It is off in production unless explicitly enabled.
+    api_docs_enabled: bool = _ENV != "production"
 
     # Max FITS upload size in bytes (default 100 MB)
     max_upload_size: int = 100 * 1024 * 1024
@@ -368,6 +467,8 @@ class Settings(BaseSettings):
             not kwargs or "app_role" in kwargs or "APP_ROLE" in os.environ
         )
         super().__init__(**kwargs)
+
+        validate_runtime_environment(_ENV)
 
         self.app_role = str(self.app_role or "").strip().lower()
         if not self.app_role:

@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_admin_any
-from app.auth import decode_token, get_current_user, require_active_account, require_not_tombstoned
+from app.auth import get_current_user, resolve_token_user
 from app.config import settings
 from app.models.claim_audit_records import ClaimAudit
 from app.models.database import get_db
@@ -399,11 +399,9 @@ async def _admin_actor(request: Request, db: AsyncSession) -> tuple[str, uuid.UU
     if not auth_header.startswith("Bearer "):
         return "AI_SERVICE", None
     try:
-        user_id = decode_token(auth_header[7:])
-        user = await db.get(User, user_id)
-        if user is None:
-            return "AI_SERVICE", None
-        user = await require_not_tombstoned(require_active_account(user), db)
+        # Same authority as every HTTP dependency: a token issued before a
+        # password change must not keep Foundry authority.
+        user = await resolve_token_user(auth_header[7:], db)
         return "HUMAN_ADMIN", user.id
     except HTTPException:
         return "AI_SERVICE", None
@@ -448,9 +446,7 @@ async def require_foundry_human_reviewer(
     if not auth_header.startswith("Bearer "):
         raise HTTPException(status_code=403, detail="A human reviewer JWT is required")
     try:
-        user_id = decode_token(auth_header[7:])
-        user = await db.get(User, user_id)
-        user = await require_not_tombstoned(require_active_account(user), db)
+        user = await resolve_token_user(auth_header[7:], db)
     except HTTPException as exc:
         raise HTTPException(status_code=403, detail="A human reviewer JWT is required") from exc
     if user.username not in _human_reviewer_usernames():

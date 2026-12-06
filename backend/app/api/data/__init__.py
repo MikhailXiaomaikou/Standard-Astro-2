@@ -1224,10 +1224,16 @@ async def get_object_detail(
     name: str = Query(..., description="Object name (e.g. M31, NGC 1068)"),
     ra: float | None = Query(None),
     dec: float | None = Query(None),
+    user: User | None = Depends(get_optional_user),
 ):
     """Aggregate all available information about an astronomical object."""
+    # Literature references spend the server's ADS key, so only signed-in
+    # callers get them.  The two variants are cached separately.
+    include_references = user is not None
     # Cache
-    ck = cache_key("object_detail", name=name, ra=ra, dec=dec)
+    ck = cache_key(
+        "object_detail", name=name, ra=ra, dec=dec, references=include_references
+    )
     cached = await cache_get(ck)
     if cached is not None:
         return ObjectDetailResponse(**cached)
@@ -1274,6 +1280,8 @@ async def get_object_detail(
             return []
 
     async def _get_refs():
+        if not include_references:
+            return []
         try:
             from app.api.citations import _search_ads_sync
             loop = asyncio.get_running_loop()

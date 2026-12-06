@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select, text
 
 from app.auth import get_current_user
+from app.config import is_production
 from app.models.schemas import User
 
 logger = logging.getLogger(__name__)
@@ -329,7 +330,7 @@ def _probe_storage() -> tuple[bool, str]:
             root.mkdir(parents=True, exist_ok=True)
             if expected_mount_raw:
                 root.resolve().relative_to(expected_mount)
-            elif os.getenv("ENV", "dev").lower() == "production":
+            elif is_production():
                 return False, "persistent_mount_not_configured"
 
         probe = _round_trip_storage()
@@ -527,7 +528,7 @@ async def health_deep():
     raw_release_commit = str(runtime_version["commit"] or "unknown").strip().lower()
     release_known = _FULL_GIT_SHA.fullmatch(raw_release_commit) is not None
     release_commit = raw_release_commit if release_known else "unknown"
-    production = os.getenv("ENV", "dev").lower() == "production"
+    production = is_production()
 
     db_ok = await _probe_database()
     result["components"]["db"] = "ok" if db_ok else "fail"
@@ -535,7 +536,7 @@ async def health_deep():
         result["ok"] = False
 
     schema_ok, schema_status = await _probe_schema_head()
-    if not schema_ok and os.getenv("ENV", "dev").lower() != "production":
+    if not schema_ok and not is_production():
         # Local SQLite is intentionally create_all-managed. Still expose the
         # mismatch, but reserve deploy blocking for Alembic-managed production.
         schema_status = "unmanaged_dev"

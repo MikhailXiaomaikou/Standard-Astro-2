@@ -1,11 +1,18 @@
 """Post-deployment verification script.
 
 Checks liveness, bounded traffic readiness, full deployment readiness, release
-identity, API documentation, and optional admin statistics.
+identity, API documentation exposure, and optional admin statistics.
+
+The interactive API documentation is off by default when ``ENV=production``
+(``API_DOCS_ENABLED``), so ``/openapi.json``, ``/docs`` and ``/redoc`` answer
+either 200 (served) or 404 (disabled). Both are healthy as long as the three
+agree. Set ``API_DOCS_ENABLED`` for this script to the value the deployment
+uses to make the check strict.
 
 Usage:
     python scripts/verify_deployment.py https://your-backend-url.com
     EXPECTED_COMMIT=<full-sha> python scripts/verify_deployment.py <url>
+    API_DOCS_ENABLED=false python scripts/verify_deployment.py <url>
     python scripts/verify_deployment.py  # defaults to localhost:8000
 """
 
@@ -47,6 +54,21 @@ def _response_payload(response: httpx.Response) -> dict[str, Any]:
     return detail if isinstance(detail, dict) else data
 
 
+_DOCS_ENDPOINTS = (
+    ("OpenAPI schema", "/openapi.json"),
+    ("Swagger docs", "/docs"),
+    ("ReDoc", "/redoc"),
+)
+
+
+def _expected_docs_status() -> int | None:
+    """Status the API-docs endpoints must return, or None when not declared."""
+    raw = (os.getenv("API_DOCS_ENABLED") or "").strip().lower()
+    if not raw:
+        return None
+    return 200 if raw in {"1", "true", "yes", "on"} else 404
+
+
 def _commit(payload: dict[str, Any] | None) -> str:
     if not payload:
         return "unknown"
@@ -72,9 +94,6 @@ def verify(base_url: str, *, expected_commit: str | None = None) -> bool:
 
     checks = [
         ("Liveness", f"{base_url}/health", 200),
-        ("OpenAPI schema", f"{base_url}/openapi.json", 200),
-        ("Swagger docs", f"{base_url}/docs", 200),
-        ("ReDoc", f"{base_url}/redoc", 200),
     ]
 
     passed = 0
@@ -108,6 +127,33 @@ def verify(base_url: str, *, expected_commit: str | None = None) -> bool:
             record(name, False, "timeout (30s)")
         except Exception as e:
             record(name, False, str(e))
+
+    # API documentation is disabled by default in production, so 404 is a
+    # healthy answer. What is never healthy: a server error, or the three
+    # endpoints disagreeing about whether documentation is served.
+    expected_docs = _expected_docs_status()
+    docs_statuses: dict[str, int] = {}
+    for name, path in _DOCS_ENDPOINTS:
+        try:
+            resp = httpx.get(f"{base_url}{path}", timeout=30, follow_redirects=True)
+            docs_statuses[name] = resp.status_code
+        except httpx.ConnectError:
+            record(name, False, "connection refused")
+        except httpx.TimeoutException:
+            record(name, False, "timeout (30s)")
+        except Exception as e:
+            record(name, False, str(e))
+    observed = set(docs_statuses.values())
+    for name, status in docs_statuses.items():
+        if expected_docs is not None:
+            record(name, status == expected_docs, f"{status} (expected {expected_docs})")
+        elif status not in (200, 404):
+            record(name, False, f"{status} (expected 200 or 404)")
+        elif len(observed) != 1:
+            record(name, False, f"{status} (API docs endpoints disagree: {sorted(observed)})")
+        else:
+            state = "served" if status == 200 else "disabled"
+            record(name, True, f"{status} (API docs {state})")
 
     if health_payload:
         print(f"\n  Version: {health_payload.get('version', 'unknown')}")

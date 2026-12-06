@@ -5,8 +5,8 @@ IMAGE=${ASTRO_WORKER_IMAGE:-}
 COMMIT=${GIT_COMMIT:-}
 COMPOSE_FILE=${ASTRO_WORKER_COMPOSE_FILE:-deploy/compose.worker.yml}
 OIDC_ISSUER=https://token.actions.githubusercontent.com
-STABLE_CERTIFICATE_IDENTITY='^https://github.com/MikhailXiaomaikou/Standard-Astro/.github/workflows/worker-image.yml@refs/tags/v[^/]+$'
-FOUNDRY_CERTIFICATE_IDENTITY='^https://github.com/MikhailXiaomaikou/Standard-Astro/.github/workflows/foundry-formal-worker.yml@refs/heads/main$'
+STABLE_CERTIFICATE_IDENTITY='^https://github.com/MikhailXiaomaikou/Standard-Astro-2/.github/workflows/worker-image.yml@refs/tags/v[^/]+$'
+FOUNDRY_CERTIFICATE_IDENTITY='^https://github.com/MikhailXiaomaikou/Standard-Astro-2/.github/workflows/foundry-formal-worker.yml@refs/heads/main$'
 
 require_full_commit() {
   value=$1

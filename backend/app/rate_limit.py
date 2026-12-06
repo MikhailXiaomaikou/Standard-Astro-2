@@ -17,12 +17,15 @@ def get_rate_limit_key(request: Request) -> str:
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
         try:
-            from jose import jwt
+            import jwt
 
             from app.config import settings
 
             payload = jwt.decode(
-                token, settings.jwt_secret, algorithms=[settings.jwt_algorithm]
+                token,
+                settings.jwt_secret,
+                algorithms=[settings.jwt_algorithm],
+                options={"verify_iat": False},
             )
             user_id = payload.get("sub")
             if user_id:

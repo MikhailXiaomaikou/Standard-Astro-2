@@ -1,12 +1,18 @@
 import pytest
 
+# 2026-12 security audit: local no-auth mode only answers requests addressed
+# to a loopback host (DNS-rebinding defence), so the positive cases below say
+# which local address they use.  Foreign hosts are covered in
+# test_auditfix_auth_host_header.py.
+_LOCAL_HOST = {"Host": "127.0.0.1:8020"}
+
 
 @pytest.mark.asyncio
 async def test_local_dev_no_auth_exposes_profile_without_token(app_client, monkeypatch):
     monkeypatch.setenv("ENV", "dev")
     monkeypatch.setenv("LOCAL_DEV_NO_AUTH", "1")
 
-    resp = await app_client.get("/api/auth/me")
+    resp = await app_client.get("/api/auth/me", headers=_LOCAL_HOST)
 
     assert resp.status_code == 200
     data = resp.json()
@@ -21,7 +27,11 @@ async def test_local_dev_no_auth_allows_admin_dependency_without_secret(app_clie
     monkeypatch.setenv("LOCAL_DEV_NO_AUTH", "1")
     monkeypatch.setattr("app.api.auth.settings.admin_secret", "", raising=False)
 
-    resp = await app_client.post("/api/auth/generate-setup-keys", json={"count": 1, "label": "local"})
+    resp = await app_client.post(
+        "/api/auth/generate-setup-keys",
+        json={"count": 1, "label": "local"},
+        headers=_LOCAL_HOST,
+    )
 
     assert resp.status_code == 200
     keys = resp.json()

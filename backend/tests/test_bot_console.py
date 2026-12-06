@@ -67,6 +67,19 @@ def local_console_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("LOCAL_CONTROL_ORIGINS", raising=False)
 
 
+@pytest.fixture
+def app_client(app_client):
+    """Address the console the way a browser on this machine does.
+
+    2026-12 security audit: the console now refuses a request whose Host
+    header does not name a loopback host (DNS-rebinding defence).  The shared
+    client defaults to ``http://test``, so these tests state a local address;
+    foreign hosts are covered in test_auditfix_auth_host_header.py.
+    """
+    app_client.headers["Host"] = "127.0.0.1:8020"
+    return app_client
+
+
 @pytest.mark.asyncio
 async def test_all_console_endpoints_require_authentication(app_client) -> None:
     responses = [
