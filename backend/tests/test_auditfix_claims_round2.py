@@ -513,7 +513,10 @@ def test_journal_reference_needs_volume_and_page():
 def test_registry_binding_covers_dataset_names_only():
     releases = cv._registered_dataset_releases()
     assert ("planck", "2018") in releases and ("desi", "2025") in releases
-    assert ("bao", "2025") in releases and ("pantheon", "2022") in releases
+    # Round-2 review finding 1: a probe name is not a dataset name, and a
+    # dataset pairs only with its own release year.
+    assert ("pantheon+", "2022") in releases and ("pantheon", "2018") in releases
+    assert ("bao", "2025") not in releases and ("pantheon", "2022") not in releases
     # Author surnames that appear in registry labels never become dataset names.
     for surname in ("riess", "freedman", "wong", "pesce", "moresco", "scolnic", "alam", "schoneberg", "brout"):
         assert not any(token == surname for token, _year in releases), surname

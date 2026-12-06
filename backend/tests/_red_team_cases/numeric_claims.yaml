@@ -993,3 +993,26 @@ cases:
           parameters:
             omegam: {median: 0.315, std: 0.007}
     expect_ok: true
+
+  # ── Round-2 review: HTML character references ──────────────────────────────
+  - name: html_character_reference_digits_not_in_universe
+    description: |
+      "&#55;&#51;.&#48;&#52;" renders as 73.04 in any Markdown viewer.  The
+      references are decoded before extraction, so the value needs support.
+    reply: "The Hubble constant is &#55;&#51;.&#48;&#52; and the matter density is &#48;.&#51;&#49;&#53;."
+    tool_results: []
+    expect_ok: false
+
+  - name: html_character_reference_spelling_of_tool_value_stays_claimable
+    description: |
+      SPECIFICITY control: a tool-returned value written with character
+      references, next to an ordinary "&amp;" escape.
+    reply: "The Hubble constant is &#54;&#55;.&#52; &amp; the chain is done."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 67.4, std: 0.5}
+    expect_ok: true

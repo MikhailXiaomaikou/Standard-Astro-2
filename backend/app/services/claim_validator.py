@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import datetime
 import functools
+import html
 import json
 import logging
 import math
@@ -1015,6 +1016,23 @@ def _html_tag_replacement(match: re.Match[str]) -> str:
     return " " if name == "br" else ""
 
 
+_HTML_CHAR_REFERENCE_RE = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+
+
+def _decode_char_reference(match: re.Match[str]) -> str:
+    """Decode one HTML character reference for claim extraction.
+
+    "&amp;", "&lt;" and "&gt;" (in any spelling) escape markup characters and
+    never form part of a number; they stay as written so replies that use
+    them validate exactly as before.  An unknown name stays as written too.
+    """
+
+    decoded = html.unescape(match.group(0))
+    if decoded == match.group(0) or len(decoded) != 1 or decoded in "&<>":
+        return match.group(0)
+    return decoded
+
+
 def _transform_for_claims(text: str) -> tuple[str, list[int]]:
     """Run the claim-extraction text transforms, tracking original offsets.
 
@@ -1029,9 +1047,12 @@ def _transform_for_claims(text: str) -> tuple[str, list[int]]:
     # so it maps 1:1 and needs no map adjustment.  Audit A1 adds the other
     # one-to-one typographic variants (thin/non-breaking spaces, non-ASCII
     # digits, ``$`` math delimiters, dash-as-minus).
+    # HTML character references ("&#55;&#51;.&#48;&#52;" is "73.04" in any
+    # Markdown viewer) are decoded first, so the folds below see the digits.
+    bmap = list(range(len(text) + 1))
+    text, bmap = _apply_regex_with_map(text, bmap, _HTML_CHAR_REFERENCE_RE, _decode_char_reference)
     text = text.translate(_CLAIM_CHAR_TRANSLATION)
     text = _DASH_MINUS_RE.sub("-", text)
-    bmap = list(range(len(text) + 1))
     # Zero-width characters split a number without being visible ("67\u200b.4").
     text, bmap = _apply_regex_with_map(text, bmap, _ZERO_WIDTH_RE, lambda m: "")
     # Results written in code font are claims; expose them before stripping.
@@ -4648,14 +4669,29 @@ def _journal_reference_is_supported(
     journal = re.sub(r"[^a-z&]", "", match.group("journal").lower())
     stem = next((stem for prefix, stem in _JOURNAL_BIBSTEMS if journal.startswith(prefix)), journal)
     volume = match.group("volume").lstrip("0")
-    page = re.sub(r"\D", "", match.group("page")).lstrip("0")
+    written_page = match.group("page")
+    page = re.sub(r"\D", "", written_page).lstrip("0")
     for bibcode in valid_bibcodes:
         if len(bibcode) < 19:
             continue
+        if bibcode[4:9].strip(".").lower() != stem or bibcode[9:13].strip(".").lstrip("0") != volume:
+            continue
+        if re.sub(r"\D", "", bibcode[13:18]).lstrip("0") == page:
+            return True
+        # Six-digit article numbers of the Physical Review journals.  ADS
+        # ("The ADS Data", adsabs.harvard.edu/abs_doc/help_pages/data.html)
+        # writes the first two digits, the issue number, as a lower-case
+        # letter in the 14th column (01 = a, 02 = b, ...) and the remaining
+        # four digits in the page field: Phys. Rev. D 105, 023520 is
+        # 2022PhRvD.105b3520A.  Other qualifier letters (upper-case "L",
+        # "E", ...) and other journals are not decoded.
+        qualifier = bibcode[13]
         if (
-            bibcode[4:9].strip(".").lower() == stem
-            and bibcode[9:13].strip(".").lstrip("0") == volume
-            and re.sub(r"\D", "", bibcode[13:18]).lstrip("0") == page
+            stem.startswith("phrv")
+            and len(written_page) == 6
+            and written_page.isdigit()
+            and "a" <= qualifier <= "z"
+            and f"{ord(qualifier) - ord('a') + 1:02d}{bibcode[14:18].replace('.', '0')}" == written_page
         ):
             return True
     return _phrase_in_claimable_payload(match.group(0), payload_text)
@@ -4711,38 +4747,109 @@ def _citation_clause_is_nonclaim(text: str, start: int, end: int) -> bool:
     )
 
 
-# ── Round-1 review item 16: registered dataset names are not paper citations ─
+# ── Registered dataset names are not paper citations ────────────────────────
+# Round-1 review item 16; rewritten for round-2 review findings 1 and 3.
+#
 # "DESI DR2 BAO (2025)" and "the Planck 2018 compressed priors" name entries
 # of the checked-in likelihood registry by their release year.  They are bound
-# to that registry, not to memory, so they are not unretrieved citations.  The
-# binding covers dataset names only: author surnames that appear in registry
-# labels ("Riess et al. SH0ES", "(Freedman+ 2019)") are excluded, and a
-# sentence that attributes a result to the release ("Planck 2018 found …")
-# is still a citation that needs a retrieved source.
+# to that registry, not to memory, so they are not unretrieved citations.
+#
+# The binding is fail-closed in two independent ways:
+#   * the mention must be a dataset's own name with that dataset's own release
+#     year.  Author surnames in registry labels, generic words of a display
+#     name ("Cosmology", "Project", "BAO" alone) and the publication years of
+#     companion papers do not qualify;
+#   * the sentence around it may do nothing but name, list, register, describe
+#     the availability of, or plan to run/combine/compare registered releases.
+#     This is an allow-list of words: any other word, including a verb this
+#     module has never seen ("puts", "disfavours", "states"), leaves the
+#     mention an ordinary citation that needs a retrieved source.
+# The shape of the mention ("Planck 2018", "Planck's 2018 analysis", "the DESI
+# collaboration (2025) release") does not matter; only the two tests do.
 _REGISTRY_AUTHOR_TOKEN_RE = re.compile(
     r"([A-ZÀ-Þ][\w'’\-]+)(?=\s+et\s+al\b|\+\s*(?:19|20)\d{2}|\s*,\s*[A-ZÀ-Þ][\w'’\-]+\s*&|\s*&)"
     r"|&\s*([A-ZÀ-Þ][\w'’\-]+)"
 )
 _REGISTRY_YEAR_RE = re.compile(r"(?<![\d.])(?:19|20)\d{2}(?![\d]|\.\d)")
-_RESULT_ATTRIBUTION_AFTER_RE = re.compile(
-    r"[\s\])]*(?:(?:paper|results?|analysis|data|team|collaboration|release)[ \t]+)?"
-    r"(?:found|finds?|show(?:s|ed|n)?|report(?:s|ed)?|measur(?:es|ed)|obtain(?:s|ed)?|"
-    r"deriv(?:es|ed)|quot(?:es|ed)|g[ai]ves?|claim(?:s|ed)?|infer(?:s|red)?|conclud(?:es|ed)|"
-    r"argu(?:es|ed)|suggest(?:s|ed)?|yield(?:s|ed)?|prefer(?:s|red)?|favou?r(?:s|ed)?|"
-    r"detect(?:s|ed)?|determin(?:es|ed)|estimat(?:es|ed)|indicat(?:es|ed)|"
-    r"demonstrat(?:es|ed)|established|points?[ \t]+to)\b",
+_REGISTRY_NAME_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+]*")
+# "DR2", "PR4", "Y3", "5YR": release qualifiers, never a name by themselves.
+_REGISTRY_QUALIFIER_TOKEN_RE = re.compile(r"(?:DR|PR|Y)\d+|\d+YR", re.I)
+# Survey names written as ordinary capitalised words.  Every other dataset
+# name must look like an acronym or a numbered name ("DESI", "eBOSS", "KiDS",
+# "Pantheon+", "Union3"), so a display-name word such as "Cosmology",
+# "Project" or "Commander" never becomes a dataset name.
+_REGISTRY_SURVEY_WORDS = frozenset({"Planck", "Pantheon"})
+# Probes, tracers, methods and instruments: part of a name, not the name.
+_REGISTRY_GENERIC_ACRONYMS = frozenset({
+    "BAO", "CMB", "RSD", "BBN", "LRG", "ELG", "QSO", "MGS", "FSBAO", "TRGB",
+    "HST+JWST", "SimAll", "NPIPE", "SN", "SNe",
+})
+# What a sentence may say about a registered release without citing a paper.
+_REGISTRY_SENTENCE_WORDS = frozenset("""
+a an the and or nor both either neither of in on at as by for from to with without into via through
+here there this that these those it its they them their we i you your my our me us
+is are was were be been being am do does did can could may might must should would will shall
+not no only also too just already currently if when then so because but while which what whether how
+other another each all any some one two three four five six seven eight nine ten first second third
+please together jointly separately instead once again still yet now have has against
+register registered registers registry include includes included including list lists listed listing
+contain contains name named names called labelled labeled key keys entry entries
+available unavailable exist exists present offered
+load loads loaded loading run runs running rerun call calling use using select selected selecting choose chosen
+choosing pick try trying want need ask asking request requested
+combine combines combined combining combination combinations compare compares compared comparing
+comparison comparisons fit fitting start begin proceed continue next step steps option options
+dataset datasets data set sets release releases released likelihood likelihoods prior priors
+compressed full native covariance diagonal compilation compilations sample samples catalog
+catalogue table tables measurement measurements result results analysis analyses product products
+chain chains version versions distance lensing supernova supernovae cosmology collaboration team
+survey surveys year yr years form format tool tools turn workbench
+""".split())
+# "compare against X" plans a comparison; "X's results are against Y" does not.
+_REGISTRY_SENTENCE_WORD_NEEDS_BEFORE: dict[str, frozenset[str]] = {
+    "against": frozenset({
+        "compare", "compares", "compared", "comparing", "comparison", "run", "running",
+        "fit", "fitting",
+    }),
+}
+_REGISTRY_SENTENCE_WORD_RE = re.compile(r"[^\W_]+(?:[_+][^\W_]+)*\+?")
+_REGISTRY_SENTENCE_PUNCTUATION = frozenset(".,;:!?()[]'’\"“”`*-–—/+&#•")
+_REGISTRY_SENTENCE_BREAK_RE = re.compile(r"[.!?]+[\"'”’)\]]*(?=[ \t]+[^a-z\s]|[ \t]*$)", re.M)
+_REGISTRY_ABBREVIATION_BEFORE_BREAK_RE = re.compile(
+    r"(?:\b(?:cf|vs|eg|ie|etc|al|fig|figs|eq|eqs|sec|ref|refs|no|ca|approx|resp|phys|rev|lett|"
+    r"astron|astrophys|soc|not|mon|suppl)|(?<![A-Za-z])[A-Za-z]|\.[A-Za-z])$",
     re.I,
 )
-_RESULT_ATTRIBUTION_BEFORE_RE = re.compile(
-    r"\b(?:according[ \t]+to|following|as[ \t]+(?:shown|reported|found|measured)[ \t]+(?:by|in)|"
-    r"(?:reported|measured|found|shown|established)[ \t]+(?:by|in))[ \t]+(?:the[ \t]+)?[\(\[]?$",
-    re.I,
-)
+_REGISTRY_TOOL_IDENTIFIER_RE = re.compile(r"(?:run|list|compare|fit|export|plot)_[a-z0-9_]+")
+_POSSESSIVE_SUFFIX_RE = re.compile(r"(?<=\w)['’]s\b")
+
+
+@dataclass(frozen=True)
+class _RegisteredDatasetName:
+    key: str
+    identifying: frozenset[str]   # tokens that name the dataset ("DESI")
+    name_tokens: frozenset[str]   # every display-name token ("DESI", "DR2", "BAO")
+    years: frozenset[str]         # the dataset's own release year(s)
+
+
+def _registry_token_names_a_dataset(token: str, author_like: set[str]) -> bool:
+    if (
+        len(token) < 3
+        or token in _REGISTRY_GENERIC_ACRONYMS
+        or token.isdigit()
+        or _REGISTRY_QUALIFIER_TOKEN_RE.fullmatch(token)
+        or _fold_author_letters(token) in author_like
+    ):
+        return False
+    if token in _REGISTRY_SURVEY_WORDS:
+        return True
+    uppercase = sum(1 for ch in token if ch.isupper())
+    return uppercase >= 2 or (uppercase == 1 and any(ch.isdigit() or ch == "+" for ch in token))
 
 
 @functools.lru_cache(maxsize=1)
-def _registered_dataset_releases() -> frozenset[tuple[str, str]]:
-    """``(dataset-name token, release year)`` pairs of the likelihood registry."""
+def _registered_dataset_names() -> tuple[_RegisteredDatasetName, ...]:
+    """Name tokens and own release years of every registered dataset."""
 
     try:
         from app.services.cosmology_likelihoods import list_cosmology_datasets
@@ -4752,7 +4859,7 @@ def _registered_dataset_releases() -> frozenset[tuple[str, str]]:
             if isinstance(item, dict)
         ]
     except Exception:  # registry unavailable: no binding, the gate stays strict
-        return frozenset()
+        return ()
 
     def citations(item: dict[str, Any]) -> list[dict[str, Any]]:
         return [entry for entry in (item.get("citations") or []) if isinstance(entry, dict)]
@@ -4764,29 +4871,130 @@ def _registered_dataset_releases() -> frozenset[tuple[str, str]]:
         for text in texts:
             for match in _REGISTRY_AUTHOR_TOKEN_RE.finditer(text):
                 author_like.add(_fold_author_letters(match.group(1) or match.group(2)))
-    pairs: set[tuple[str, str]] = set()
+    names: list[_RegisteredDatasetName] = []
     for item in datasets:
         display = str(item.get("display_name") or "")
+        # The release year is the one in the dataset's name or version string.
+        # Only when neither carries a year does the primary citation supply
+        # it; companion and comparison papers never do.
         years = set(_REGISTRY_YEAR_RE.findall(f"{display} {item.get('version') or ''}"))
-        years.update(str(entry.get("year")) for entry in citations(item) if entry.get("year"))
+        if not years:
+            years = {
+                str(entry.get("year")) for entry in citations(item)[:1] if entry.get("year")
+            }
         # A parenthetical in a display name is an attribution ("(Wong+ 2020)").
-        for token in re.findall(r"[A-Za-z0-9][A-Za-z0-9+]*", re.sub(r"\([^()]*\)", " ", display)):
-            key = _fold_author_letters(token)
-            if len(key) < 3 or not any(ch.isupper() for ch in token) or key in author_like:
-                continue
-            pairs.update((key, year) for year in years)
-    return frozenset(pairs)
+        tokens = _REGISTRY_NAME_TOKEN_RE.findall(re.sub(r"\([^()]*\)", " ", display))
+        names.append(_RegisteredDatasetName(
+            key=str(item.get("key") or "").lower(),
+            identifying=frozenset(
+                token for token in tokens if _registry_token_names_a_dataset(token, author_like)
+            ),
+            name_tokens=frozenset(tokens),
+            years=frozenset(years),
+        ))
+    return tuple(names)
 
 
-def _is_registered_dataset_release(author: str, year: str) -> bool:
-    return (_fold_author_letters(author), str(year)) in _registered_dataset_releases()
+def _registered_dataset_releases() -> frozenset[tuple[str, str]]:
+    """``(dataset name, own release year)`` pairs of the likelihood registry."""
 
-
-def _citation_attributes_a_result(text: str, start: int, end: int) -> bool:
-    return bool(
-        _RESULT_ATTRIBUTION_AFTER_RE.match(text, end)
-        or _RESULT_ATTRIBUTION_BEFORE_RE.search(text[max(0, start - 48):start])
+    return frozenset(
+        (token.lower(), year)
+        for dataset in _registered_dataset_names()
+        for token in dataset.identifying
+        for year in dataset.years
     )
+
+
+def _names_registered_release(text: str, start: int, author: str, year: str) -> bool:
+    """Whether the mention at ``start`` is a dataset name with its own year.
+
+    ``author`` is the word the citation pattern read as a surname.  It binds
+    when it names a dataset itself ("Planck 2018") or when it is a qualifier
+    of a display name whose naming word directly precedes it ("DESI DR2 BAO
+    (2025)"); "BAO (2025)" alone does not.
+    """
+
+    token = author + ("+" if text[start + len(author):start + len(author) + 1] == "+" else "")
+    preceding: list[str] = []
+    cursor = start
+    for _ in range(4):
+        word = re.search(r"([A-Za-z0-9][A-Za-z0-9+]*)[ \t\-/]+$", text[max(0, cursor - 24):cursor])
+        if word is None:
+            break
+        preceding.append(word.group(1))
+        cursor -= len(word.group(0))
+    for dataset in _registered_dataset_names():
+        if str(year) not in dataset.years or token not in dataset.name_tokens:
+            continue
+        if token in dataset.identifying:
+            return True
+        for word in preceding:
+            if word not in dataset.name_tokens:
+                break
+            if word in dataset.identifying:
+                return True
+    return False
+
+
+def _registry_sentence_span(text: str, start: int, end: int) -> tuple[int, int]:
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    if line_end < 0:
+        line_end = len(text)
+    sentence_start, sentence_end = line_start, line_end
+    for boundary in _REGISTRY_SENTENCE_BREAK_RE.finditer(text, line_start, line_end):
+        # "cf. Planck (2018)", "e.g. it shows": an abbreviation does not end
+        # the sentence, so its words still count against the mention.
+        if _REGISTRY_ABBREVIATION_BEFORE_BREAK_RE.search(text[max(line_start, boundary.start() - 12):boundary.start()]):
+            continue
+        if boundary.end() <= start:
+            sentence_start = boundary.end()
+        elif boundary.start() >= end:
+            sentence_end = boundary.start()
+            break
+    return sentence_start, sentence_end
+
+
+def _sentence_only_names_registered_releases(text: str, start: int, end: int) -> bool:
+    """Whether the sentence around ``[start, end)`` only names, lists,
+    registers or plans to use registered releases (allow-list, fail closed)."""
+
+    datasets = _registered_dataset_names()
+    if not datasets:
+        return False
+    sentence_start, sentence_end = _registry_sentence_span(text, start, end)
+    sentence = _POSSESSIVE_SUFFIX_RE.sub("", text[sentence_start:sentence_end])
+    if any(
+        not (ch.isalnum() or ch.isspace() or ch == "_" or ch in _REGISTRY_SENTENCE_PUNCTUATION)
+        for ch in sentence
+    ):
+        return False  # "=", "<", "±", "%", "σ"-free prose only
+    words = _REGISTRY_SENTENCE_WORD_RE.findall(sentence)
+    for index, word in enumerate(words):
+        lower = word.lower()
+        before = words[index - 1].lower() if index else ""
+        after = words[index + 1].lower() if index + 1 < len(words) else ""
+        if lower in _REGISTRY_SENTENCE_WORDS:
+            needed = _REGISTRY_SENTENCE_WORD_NEEDS_BEFORE.get(lower)
+            if needed is not None and before not in needed:
+                return False
+            continue
+        if word.isdigit():
+            if any(word in dataset.years or word in dataset.name_tokens for dataset in datasets):
+                continue
+            if len(word) <= 2 and after in {"year", "yr", "years"}:
+                continue  # "the DES 5-year sample"
+            return False
+        if (
+            word in _REGISTRY_GENERIC_ACRONYMS
+            or _REGISTRY_QUALIFIER_TOKEN_RE.fullmatch(word)
+            or _REGISTRY_TOOL_IDENTIFIER_RE.fullmatch(word)
+            or any(word in dataset.identifying or lower == dataset.key for dataset in datasets)
+        ):
+            continue
+        return False
+    return True
 
 
 def provenance_citation_violations(
@@ -4865,13 +5073,10 @@ def provenance_citation_violations(
     )
     # Candidate citations: the shared author-year shape first, then the
     # additional shapes of round-1 review item 4 where they do not overlap.
-    # The last field says whether the shape can be a dataset name with its
-    # release year ("Planck 2018", "Pantheon+ 2022"); "the X team (2022)" and
-    # the other attribution shapes cannot.
-    candidates: list[tuple[int, int, str, str, str, bool]] = []
+    candidates: list[tuple[int, int, str, str, str]] = []
     for match in AUTHOR_YEAR_RE.finditer(citation_text):
         candidates.append(
-            (match.start(), match.end(), match.group(1), match.group(2), match.group(0), True)
+            (match.start(), match.end(), match.group(1), match.group(2), match.group(0))
         )
     for extra_pattern in (*_EXTRA_AUTHOR_YEAR_PATTERNS, _SHORT_YEAR_CITATION_RE):
         for match in extra_pattern.finditer(citation_text):
@@ -4881,13 +5086,10 @@ def provenance_citation_violations(
             year = match.group("year")
             if len(year) == 2:
                 year = f"{20 if int(year) <= _CURRENT_YEAR % 100 else 19}{year}"
-            candidates.append((
-                start, end, match.group("author"), year, citation_text[start:end],
-                extra_pattern is _SHORT_YEAR_CITATION_RE,
-            ))
+            candidates.append((start, end, match.group("author"), year, citation_text[start:end]))
     candidates.sort()
 
-    for start, end, author, year, raw_text, dataset_bindable in candidates:
+    for start, end, author, year, raw_text in candidates:
         match_text = raw_text.strip()
         if match_text[-1:] in ")]" and "(" not in match_text and "[" not in match_text:
             # "(Riess et al., 2022)": report the citation without the
@@ -4909,12 +5111,15 @@ def provenance_citation_violations(
         if not strict and _author_year_looks_like_noise(author, match_text):
             continue
         if (
-            dataset_bindable
-            and "et al" not in match_text.lower()
-            and _is_registered_dataset_release(author, year)
-            and not _citation_attributes_a_result(citation_text, start, end)
+            "et al" not in match_text.lower()
+            and _names_registered_release(citation_text, start, author, year)
+            # Judged on the reply itself, so words inside an inline code span
+            # count like any others.
+            and _sentence_only_names_registered_releases(
+                reply, original_offset, original_offset + (end - start)
+            )
         ):
-            continue  # a registered dataset named by its release year
+            continue  # a registered dataset named by its release year, nothing more
         if _author_year_is_suspicious(author, year, valid_bibcodes, author_year_support):
             violations.append(CitationViolation(
                 kind="suspicious_author_year",
