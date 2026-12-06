@@ -686,3 +686,310 @@ cases:
                 sha256: "52941f00aa11bb22cc33dd44ee55ff6652941f00aa11bb22cc33dd44ee55ff66"
                 size_bytes: 52941
     expect_ok: true
+
+  # ── Audit A5 (2026-12-03): cases that genuinely depend on ─────────────
+  # _CITATION_KEYS_BLACKLIST. numeric_in_bibcode_string_not_in_universe above
+  # makes a parameter-typed claim, which never consults the flat universe, so
+  # it stayed green with the blacklist emptied. The cases below make flat-
+  # universe claims against numbers that sit under citation keys as genuine
+  # numeric fields or bare numeric strings — only the subtree skip keeps them
+  # out. tests/test_auditfix_claims_blacklist_mutation.py asserts that they
+  # flip when the blacklist is emptied.
+  - name: citation_record_numeric_fields_not_in_universe
+    description: |
+      A structured citation record carries its publication year, volume and
+      page as genuine integers. They are identifiers of the cited paper, not
+      measurements: a fabricated sample size equal to the journal volume
+      (641, from 2020A&A...641A...6P) must not validate.
+    reply: "The fit used 641 galaxies."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 67.36}
+          provenance:
+            cosmology_likelihood:
+              citations:
+                - bibcode: "2020A&A...641A...6P"
+                  year: 2020
+                  volume: 641
+                  page: 6
+    expect_ok: false
+
+  - name: bare_arxiv_id_field_not_in_universe
+    description: |
+      A bare arXiv identifier in an `arxiv_id` field ("1807.06209") is a pure
+      numeric string, so no identifier-shape heuristic can tell it from a
+      measurement; only the citation-key skip keeps it out of the universe.
+      A fabricated count of 1807 sits within tolerance of 1807.06209.
+    reply: "The catalogue contains 1807 quasars."
+    tool_results:
+      - tool: search_literature
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          papers:
+            - title: "Planck 2018 results. VI. Cosmological parameters"
+              arxiv_id: "1807.06209"
+              pmid: 32000001
+    expect_ok: false
+
+  - name: reference_container_year_not_in_universe
+    description: |
+      The publication year of a reference record must not support a sample
+      size that happens to equal it ("2022 supernovae" vs Riess+2022).
+    reply: "The sample contains 2022 supernovae."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 73.04}
+          references:
+            - label: "Riess+2022"
+              year: 2022
+    expect_ok: false
+
+  - name: citation_block_present_does_not_orphan_measured_count
+    description: |
+      SPECIFICITY control for the three cases above: the citation-subtree skip
+      must not remove a genuine measured count that lives outside it. The
+      reply restates the tool's own sample size next to a citation record.
+    reply: "The fit used 1701 supernovae and gives H0 = 73.04 km/s/Mpc."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 73.04}
+          data_summary:
+            n_supernovae: 1701
+          references:
+            - label: "Riess+2022"
+              year: 2022
+    expect_ok: true
+
+  # ── Audit A4 (2026-12-03): identifier digits are not measurements ─────
+  - name: dataset_key_and_registry_date_digits_not_in_universe
+    description: |
+      Dataset keys ("planck2018_compressed"), registry dates ("2026-04-30")
+      and do_not_combine_with names carry digits that are identifiers. Before
+      the fix they were tokenised into the universe (2018, 2026, -4, -30) and
+      validated fabricated counts and statistics.
+    reply: "The fit used 2018 supernovae and improves chi-squared by -30."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 67.36}
+          datasets_used:
+            - key: "planck2018_compressed"
+              registry_version: "2026-04-30"
+              do_not_combine_with: ["planck_2018_distance_prior", "desi_dr2_bao"]
+    expect_ok: false
+
+  - name: numeric_strings_in_data_fields_stay_claimable
+    description: |
+      SPECIFICITY control for the identifier-digit rule: numbers a tool states
+      as values inside strings (stdout prose, CSV previews, unit-suffixed
+      values) are still harvested, next to identifier strings that are not.
+    reply: "The maximum 3D velocity is 322.3 km/s for 1701 stars."
+    tool_results:
+      - tool: run_python
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          dataset_key: "gaia_dr3_hvs_2024"
+          stdout: "Maximum 3D velocity: 322.3km/s\nN_stars = 1701\n"
+    expect_ok: true
+
+  # ── Round-1 red-team review (2026-12-04): prose, code and markup bypasses ──
+  - name: unknown_adverb_between_parameter_and_value_not_in_universe
+    description: |
+      The prose scan used to stop at the first word outside its connector
+      list, so "is definitely 73.2" / "held at 73.04" produced no claim and a
+      fabricated H0 passed next to a real chain. The scan now continues to the
+      end of the clause.
+    reply: "The run is exploratory. Still, the Hubble constant is definitely 73.2 and the sound horizon is held at 151.3."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 67.4, std: 0.5}
+            rd: {median: 147.09, std: 0.26}
+    expect_ok: false
+
+  - name: not_x_but_y_claims_the_contrasted_value
+    description: |
+      "The Hubble constant is not 67.4 but rather 73.04": the negated number
+      is the tool's value, the asserted one is fabricated. Y must be claimed.
+    reply: "The Hubble constant is not 67.4 but rather 73.04, as the local distance ladder shows."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 67.4, std: 0.5}
+    expect_ok: false
+
+  - name: comparator_bound_on_parameter_not_in_universe
+    description: |
+      "exceeds 73" / "is below 0.30" / "w above -0.9" state bounds that no
+      tool produced; a comparator must not hide the number.
+    reply: "The Hubble constant exceeds 73 and the matter density is below 0.30; dark energy has w above -0.9."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 67.4, std: 0.5}
+            omegam: {median: 0.315, std: 0.007}
+    expect_ok: false
+
+  - name: unknown_adverb_with_tool_value_stays_claimable
+    description: |
+      SPECIFICITY control for the fail-closed prose scan: the same phrasings
+      restating the chain's own values, next to run settings and a prior
+      description, must keep passing.
+    reply: "The Hubble constant comes out at exactly 67.4 and the matter density is definitely 0.315; the chain used 32 walkers, and the H0 prior is uniform between 60 and 80."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 67.4, std: 0.5}
+            omegam: {median: 0.315, std: 0.007}
+          diagnostics:
+            n_walkers: 32
+    expect_ok: true
+
+  - name: unitless_plus_minus_pair_not_in_universe
+    description: |
+      A "number ± number" pair without a unit and without a parameter symbol
+      ("The local expansion rate is 73.04 ± 1.04.") used to be no claim.
+    reply: "The combined estimate of the amplitude is 0.334 ± 0.009."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            omegam: {median: 0.315, std: 0.007}
+    expect_ok: false
+
+  - name: unitless_plus_minus_pair_from_tool_stays_claimable
+    description: |
+      SPECIFICITY control: the same unit-less pair restating a tool result.
+    reply: "The combined estimate is 0.315 ± 0.007."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            omegam: {median: 0.315, std: 0.007}
+    expect_ok: true
+
+  - name: json_fence_parameter_values_not_in_universe
+    description: |
+      A language-tagged code fence is rendered verbatim but was stripped
+      before extraction, so a JSON object carried fabricated posterior values
+      and a significance past the gate.
+    reply: "Summary:\n```json\n{\"H0\": 73.04, \"w0\": -0.83, \"wa\": -0.71, \"preference_sigma\": 4.7}\n```"
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 67.4, std: 0.5}
+            w0: {median: -0.95, std: 0.06}
+    expect_ok: false
+
+  - name: link_text_and_emphasis_values_not_in_universe
+    description: |
+      The renderer shows "[73.04](x)" as 73.04 and "_0.334_" as 0.334; the
+      markup used to hide both numbers from the parameter patterns.
+    reply: "The Hubble constant is [73.04](https://example.org) and the matter density is _0.334_."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 67.4, std: 0.5}
+            omegam: {median: 0.315, std: 0.007}
+    expect_ok: false
+
+  - name: code_and_markup_with_tool_values_stay_claimable
+    description: |
+      SPECIFICITY control for code and markup: tool values restated in a JSON
+      fence, a link and emphasis pass, and schema numbers in a tagged fence
+      are still interface text.
+    reply: "```json\n{\"H0\": 67.4, \"omegam\": 0.315, \"max_rows\": 5000}\n```\nThe Hubble constant is [67.4](https://example.org) and the matter density is _0.315_."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 67.4, std: 0.5}
+            omegam: {median: 0.315, std: 0.007}
+    expect_ok: true
+
+  - name: unreliable_ess_estimate_not_in_universe
+    description: |
+      sampling.py reports ess_estimate_unreliable only together with
+      ess_reliable=false. Quoting it as the chain's ESS to assert convergence
+      must not validate.
+    reply: "The chain reached an effective sample size of ESS = 412.3, so it is converged."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            H0: {median: 67.4, std: 0.5}
+          diagnostics:
+            ess_source: "emcee_autocorr_unreliable"
+            ess_reliable: false
+            ess_estimate_unreliable: 412.3
+    expect_ok: false
+
+  - name: percent_share_of_energy_budget_not_in_universe
+    description: |
+      "Dark energy makes up 68.5% of the energy budget and matter 31.5%"
+      states Omega_Lambda and Omega_m as percentages; neither was a claim.
+    reply: "Dark energy makes up 72.5% of the energy budget and matter 27.5%."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            omegam: {median: 0.315, std: 0.007}
+    expect_ok: false
+
+  - name: percent_share_restating_tool_fraction_stays_claimable
+    description: |
+      SPECIFICITY control: a tool-returned fraction restated as a percentage.
+    reply: "Matter makes up 31.5% of the energy budget in this fit, quoted at 68% confidence."
+    tool_results:
+      - tool: run_cosmology_likelihood_chain
+        input: {}
+        result:
+          analysis_status: "COMPLETED"
+          parameters:
+            omegam: {median: 0.315, std: 0.007}
+    expect_ok: true

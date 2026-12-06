@@ -6,6 +6,7 @@ Moved verbatim from app/api/chat.py (2026-07-03 god-file split).
 
 import math
 import re
+from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import Any
 
 from app.services.agent_runtime.prompt_routing import (
@@ -13,6 +14,95 @@ from app.services.agent_runtime.prompt_routing import (
     COSMOLOGY_PLUS_RELEASE_FAMILIES,
     _dataset_mention_is_non_execution,
 )
+
+
+# Samplers report these ``ess_source`` values with a null ESS.  The raw figure
+# of an unreliable estimate (``ess_estimate_unreliable``) is a diagnostic and
+# is never rendered as an effective sample size.
+_UNVERIFIED_ESS_NOTES = {
+    "autocorr_failed": "ESS unavailable (autocorrelation failed; convergence unverified)",
+    "emcee_autocorr_unreliable": (
+        "ESS unverified (chain too short for a reliable autocorrelation estimate)"
+    ),
+}
+
+
+def _raw_chain_diagnostics(result: Any) -> dict[str, Any]:
+    diagnostics = result.get("chain_diagnostics") if isinstance(result, dict) else None
+    return diagnostics if isinstance(diagnostics, dict) else {}
+
+
+def _unverified_ess_note(diagnostics: dict[str, Any]) -> str | None:
+    """Reason to show instead of an ESS number, or None when ESS was measured."""
+    note = _UNVERIFIED_ESS_NOTES.get(str(diagnostics.get("ess_source") or ""))
+    if note is None and diagnostics.get("ess_reliable") is False:
+        note = _UNVERIFIED_ESS_NOTES["emcee_autocorr_unreliable"]
+    return note
+
+
+# Gate reasons that must never be folded into a "+N more" tail: they say the
+# convergence evidence itself is missing, which changes how every other
+# number in the cell should be read.
+_PRIORITY_GATE_REASONS = (
+    "emcee_autocorr_time_unreliable",
+    "ess_unknown",
+)
+
+
+def _gate_reasons_for_summary(reasons: list[str], limit: int = 4) -> tuple[list[str], int]:
+    """Reasons to print and how many were left out; priority reasons always print."""
+    priority = [reason for reason in reasons if reason in _PRIORITY_GATE_REASONS]
+    others = [reason for reason in reasons if reason not in _PRIORITY_GATE_REASONS]
+    shown = priority + others[: max(limit - len(priority), 0)]
+    return shown, len(reasons) - len(shown)
+
+
+def _matrix_not_run_lines(matrix: dict[str, Any] | None) -> list[str]:
+    """Bullets naming every requested input and plan candidate that did not run.
+
+    ``run_research_matrix`` reports these in ``inputs_not_run`` and
+    ``plan_candidates_not_run``. A summary that leaves them out reads as if
+    the whole request had been analysed.
+    """
+    if not isinstance(matrix, dict):
+        return []
+    lines: list[str] = []
+    requested = [
+        item for item in matrix.get("inputs_not_run") or []
+        if isinstance(item, dict) and item.get("key")
+    ]
+    if requested:
+        shown = [
+            "{kind} `{key}` ({reason})".format(
+                kind=str(item.get("kind") or "input"),
+                key=str(item.get("key")),
+                reason=str(item.get("reason") or "no reason recorded"),
+            )
+            for item in requested[:8]
+        ]
+        lines.append(
+            "- Requested but NOT run: "
+            + "; ".join(shown)
+            + ("." if len(requested) <= 8 else f"; +{len(requested) - 8} more.")
+        )
+    candidates = [
+        item for item in matrix.get("plan_candidates_not_run") or []
+        if isinstance(item, dict) and item.get("key")
+    ]
+    if candidates:
+        shown = [
+            "`{key}` ({reason})".format(
+                key=str(item.get("key")),
+                reason=str(item.get("reason") or "no reason recorded"),
+            )
+            for item in candidates[:8]
+        ]
+        lines.append(
+            "- Datasets the plan listed that were NOT run: "
+            + "; ".join(shown)
+            + ("." if len(candidates) <= 8 else f"; +{len(candidates) - 8} more.")
+        )
+    return lines
 
 
 def _tool_grounded_timeout_summary(tool_results: list[dict], timeout_s: int) -> str:
@@ -271,17 +361,260 @@ def _statistics_tool_grounded_summary(tool_results: list[dict]) -> str | None:
     )
 
 
+_SCALAR_OPERATIONS = frozenset({"ratio", "difference", "product", "weighted_mean"})
+# Source identifiers the platform's own prompt parser writes for user-typed
+# values.  Any other text on a user_supplied source was written by the model.
+_PLATFORM_USER_SOURCE_IDENTIFIERS = frozenset(
+    {
+        "values in current user prompt",
+        "fixed comparator in current prompt",
+        "user-supplied quantity in current prompt",
+    }
+)
+
+
+def _scalar_result_repeats_an_input(
+    operation: str, quantities: Any, result: dict[str, Any]
+) -> bool:
+    """True when the operation hands one of its own inputs back unchanged.
+
+    Audit A8: "5.3 x 1", "5.3 / 1", "5.3 - 0" or the mean of two copies of 5.3
+    derive nothing, so their output is the supplied number and not a verified
+    value.  A genuine result that merely coincides with an input ("10 - 5")
+    is not an identity and stays reportable.
+    """
+    value = result.get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    values: list[float] = []
+    for quantity in quantities if isinstance(quantities, list) else []:
+        raw = quantity.get("value") if isinstance(quantity, dict) else None
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            return False
+        values.append(float(raw))
+    if len(values) < 2:
+        return False
+
+    def same(left: float, right: float) -> bool:
+        return math.isclose(abs(left), abs(right), rel_tol=1e-9, abs_tol=1e-12)
+
+    def others_are(index: int, neutral: float) -> bool:
+        return all(
+            same(other, neutral) for position, other in enumerate(values) if position != index
+        )
+
+    result_value = float(value)
+    if operation == "ratio":
+        return same(values[1], 1.0) and same(result_value, values[0])
+    if operation in {"product", "difference"}:
+        neutral = 1.0 if operation == "product" else 0.0
+        return any(
+            same(result_value, candidate) and others_are(index, neutral)
+            for index, candidate in enumerate(values)
+        )
+    if operation == "weighted_mean":
+        return others_are(0, values[0]) and same(result_value, values[0])
+    return False
+
+
+def _stated_decimal_places(supplied: float) -> int | None:
+    """Decimal places at which a supplied number is compared with a result.
+
+    The places of its shortest decimal form, and never fewer than three
+    significant digits, so a coarse input ("73") does not swallow a visible
+    change ("73.3").  ``None`` for zero, which states no scale.
+    """
+    if not math.isfinite(supplied) or supplied == 0:
+        return None
+    try:
+        exponent = Decimal(repr(float(supplied))).normalize().as_tuple().exponent
+    except (InvalidOperation, ValueError):
+        return None
+    typed = max(0, -exponent) if isinstance(exponent, int) else 0
+    return max(typed, 2 - math.floor(math.log10(abs(supplied))))
+
+
+def _rounded_magnitude(number: float, places: int) -> Decimal | None:
+    try:
+        return abs(Decimal(repr(float(number)))).quantize(
+            Decimal(1).scaleb(-places), rounding=ROUND_HALF_EVEN
+        )
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _displays_as_supplied(number: Any, supplied: Any) -> bool:
+    """True when ``number`` rounds to ``supplied`` at its stated precision."""
+    if any(
+        isinstance(item, bool) or not isinstance(item, (int, float))
+        for item in (number, supplied)
+    ):
+        return False
+    places = _stated_decimal_places(float(supplied))
+    if places is None or not math.isfinite(float(number)):
+        return False
+    rounded = _rounded_magnitude(float(number), places)
+    return rounded is not None and rounded == _rounded_magnitude(float(supplied), places)
+
+
+def _scalar_result_restates_a_rounded_input(
+    operation: str, quantities: Any, result: dict[str, Any]
+) -> bool:
+    """True when the result is one of the inputs again once it is rounded.
+
+    Round-1 review item 7: the exact identity check let "73.04 - 0.0000001",
+    "73.04 x 1.000001" or the weighted mean of 73.04 +/- 1.04 with
+    12 +/- 100000 print the supplied number as a result.  The comparison is
+    made at the precision the input was given with.  A result that merely
+    coincides with an input ("10 - 5", "9 / 3", the mean of 4, 5 and 6) is
+    arithmetic and stays reportable: the other operands are not negligible.
+    """
+    value = result.get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    values: list[float] = []
+    uncertainties: list[float] = []
+    for quantity in quantities if isinstance(quantities, list) else []:
+        raw = quantity.get("value") if isinstance(quantity, dict) else None
+        spread = quantity.get("standard_uncertainty") if isinstance(quantity, dict) else None
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            return False
+        values.append(float(raw))
+        uncertainties.append(
+            float(spread)
+            if isinstance(spread, (int, float)) and not isinstance(spread, bool)
+            else 0.0
+        )
+    if len(values) < 2:
+        return False
+    result_value = float(value)
+
+    if operation == "ratio":
+        return _displays_as_supplied(result_value, values[0])
+    if operation == "product":
+        return any(_displays_as_supplied(result_value, candidate) for candidate in values)
+    if operation == "difference":
+        # The input passes through when every other term vanishes at the
+        # precision of its value or of its error bar.
+        for index in range(len(values)):
+            places = [
+                item
+                for item in (
+                    _stated_decimal_places(values[index]),
+                    _stated_decimal_places(uncertainties[index]),
+                )
+                if item is not None
+            ]
+            if places and all(
+                _rounded_magnitude(other, max(places)) == 0
+                for position, other in enumerate(values)
+                if position != index
+            ):
+                return True
+        return False
+    if operation == "weighted_mean":
+        result_uncertainty = result.get("standard_uncertainty")
+        # One input dominates: neither the mean nor its error bar moved.
+        if any(
+            _displays_as_supplied(result_value, candidate)
+            and _displays_as_supplied(result_uncertainty, uncertainties[index])
+            for index, candidate in enumerate(values)
+        ):
+            return True
+        # Copies of one number, written slightly differently.
+        return _displays_as_supplied(result_value, values[0]) and all(
+            _displays_as_supplied(other, values[0]) for other in values[1:]
+        )
+    return False
+
+
+def _scalar_number_repeats_an_input(number: Any, quantities: Any) -> bool:
+    """True when ``number`` equals a value or uncertainty the call supplied."""
+    if isinstance(number, bool) or not isinstance(number, (int, float)):
+        return True
+    for quantity in quantities if isinstance(quantities, list) else []:
+        if not isinstance(quantity, dict):
+            continue
+        for key in ("value", "standard_uncertainty"):
+            raw = quantity.get(key)
+            if not isinstance(raw, (int, float)) or isinstance(raw, bool):
+                continue
+            if math.isclose(
+                abs(float(number)), abs(float(raw)), rel_tol=1e-9, abs_tol=1e-12
+            ) or _displays_as_supplied(number, raw):
+                return True
+    return False
+
+
+_SCALAR_WITHHELD_EXACT = "restates_input"
+_SCALAR_WITHHELD_ROUNDED = "restates_input_at_stated_precision"
+_SCALAR_WITHHELD_DISPLAY = {
+    _SCALAR_WITHHELD_EXACT: (
+        "Not reported: the calculation returns one of its own inputs unchanged."
+    ),
+    _SCALAR_WITHHELD_ROUNDED: (
+        "Not reported: the calculation returns one of its own inputs at the "
+        "precision that input was given with."
+    ),
+}
+
+
+def _scalar_receipt_withholding_restated_input(receipt: Any, call_input: Any = None) -> Any:
+    """Return the receipt without a result that only restates an input.
+
+    The receipt card renders ``result.rounded_display`` directly, so the
+    restated number is removed from the payload itself and not only from the
+    text receipt.  A derived standardized difference stays unless it is the
+    restated number again.  Receipts that derive a new value, abstentions and
+    receipts already withheld are returned unchanged.
+    """
+    if not isinstance(receipt, dict) or not isinstance(receipt.get("result"), dict):
+        return receipt
+    result = receipt["result"]
+    if result.get("withheld_reason") in _SCALAR_WITHHELD_DISPLAY:
+        return receipt
+    operation = str(receipt.get("operation") or "")
+    quantities = receipt.get("inputs") or (
+        call_input.get("quantities") if isinstance(call_input, dict) else None
+    )
+    if _scalar_result_repeats_an_input(operation, quantities, result):
+        reason = _SCALAR_WITHHELD_EXACT
+    elif _scalar_result_restates_a_rounded_input(operation, quantities, result):
+        reason = _SCALAR_WITHHELD_ROUNDED
+    else:
+        return receipt
+    withheld: dict[str, Any] = {
+        "value": None,
+        "standard_uncertainty": None,
+        "unit": result.get("unit"),
+        "rounded_display": _SCALAR_WITHHELD_DISPLAY[reason],
+        "withheld_reason": reason,
+    }
+    standardized = result.get("standardized_difference_abs")
+    if standardized is not None and not _scalar_number_repeats_an_input(
+        standardized, quantities
+    ):
+        withheld["standardized_difference_abs"] = standardized
+        if result.get("standardized_difference_display") is not None:
+            withheld["standardized_difference_display"] = result[
+                "standardized_difference_display"
+            ]
+    return {**receipt, "result": withheld, "calculation_status": "identity_only"}
+
+
 def _scalar_verification_tool_grounded_summary(
     tool_results: list[dict],
 ) -> str | None:
     """Render only fields stamped into the compact deterministic receipt."""
     receipt: dict[str, Any] | None = None
+    call_input: Any = None
     for entry in reversed(tool_results or []):
         if entry.get("tool") != "verify_scalar_derivation":
             continue
         result = entry.get("result")
         if isinstance(result, dict):
             receipt = result
+            call_input = entry.get("input")
             break
     if not receipt:
         return None
@@ -295,6 +628,7 @@ def _scalar_verification_tool_grounded_summary(
             f"- Safe next step: {receipt.get('safe_fallback') or 'supply the missing inputs and rerun'}."
         )
 
+    receipt = _scalar_receipt_withholding_restated_input(receipt, call_input)
     result = receipt["result"]
     source_status = str(receipt.get("source_status") or "unavailable")
     source_line = (
@@ -314,6 +648,16 @@ def _scalar_verification_tool_grounded_summary(
         digest = str(source.get("sha256") or "unavailable")
         if len(digest) > 16:
             digest = digest[:16] + "…"
+        if str(source.get("kind") or "") == "user_supplied":
+            # Not fetched, so identifier and locator are caller-written text;
+            # only the platform parser's own identifiers are shown.
+            identifier = str(source.get("identifier") or "")
+            if identifier not in _PLATFORM_USER_SOURCE_IDENTIFIERS:
+                identifier = "values supplied with the request"
+            source_items.append(
+                f"user_supplied:{identifier} (not fetched; status={source.get('status')})"
+            )
+            continue
         source_items.append(
             f"{source.get('kind') or 'source'}:{source.get('identifier') or source.get('id')} "
             f"({locator}; {method}; SHA-256 {digest}; status={source.get('status')})"
@@ -323,20 +667,47 @@ def _scalar_verification_tool_grounded_summary(
         for item in receipt.get("assumptions") or []
         if item
     ]
+    operation = str(receipt.get("operation") or "")
+    withheld_reason = result.get("withheld_reason")
+    identity = withheld_reason in _SCALAR_WITHHELD_DISPLAY
+    if identity:
+        # The number is the caller's own input: it is not printed as a result,
+        # and neither is a derived line that would only repeat it.
+        result_line = (
+            "- Result: not reported. This "
+            + (operation if operation in _SCALAR_OPERATIONS else "operation")
+            + " returns one of its own inputs unchanged"
+            + (
+                " at the precision that input was given with"
+                if withheld_reason == _SCALAR_WITHHELD_ROUNDED
+                else ""
+            )
+            + ", so it derives no new value and verifies nothing beyond the "
+            "number that was supplied."
+        )
+        status_line = f"- Calculation status: identity_only; disposition={disposition}."
+    else:
+        result_line = (
+            f"- Result: {result.get('rounded_display') or (_fmt_tool_number(result.get('value')) + ' +/- ' + _fmt_tool_number(result.get('standard_uncertainty')))}."
+        )
+        status_line = (
+            f"- Calculation status: {receipt.get('calculation_status')}; disposition={disposition}."
+        )
     lines = [
         "Deterministic source-check receipt:",
         "",
-        f"- Result: {result.get('rounded_display') or (_fmt_tool_number(result.get('value')) + ' +/- ' + _fmt_tool_number(result.get('standard_uncertainty')))}.",
+        result_line,
         f"- Formula: {receipt.get('formula') or 'not reported'}; operation={receipt.get('operation')}.",
-        f"- Calculation status: {receipt.get('calculation_status')}; disposition={disposition}.",
+        status_line,
         f"- Source status: {source_status}. {source_line}",
     ]
-    if result.get("standardized_difference_abs") is not None:
+    standardized = result.get("standardized_difference_abs")
+    if standardized is not None:
         lines.append(
             "- Standardized absolute difference: "
-            f"{_fmt_tool_number(result.get('standardized_difference_abs'))} sigma."
+            f"{_fmt_tool_number(standardized)} sigma."
         )
-    if result.get("independent_standard_uncertainty") is not None:
+    if result.get("independent_standard_uncertainty") is not None and not identity:
         model = receipt.get("uncertainty_model")
         matrix = model.get("matrix") if isinstance(model, dict) else None
         rho: float | None = None
@@ -947,11 +1318,21 @@ def _cosmology_tool_grounded_summary(
                 f"km s⁻¹ Mpc⁻¹, or {_fmt_tool_number(delta_pct)}% relative "
                 "to the baseline"
             )
+            not_independent = str(anchor.get("anchors_not_independent") or "").strip()
+            if not_independent:
+                # Never print a sigma for anchors the tool declared dependent,
+                # whatever else the result carries.
+                sigma = None
             if isinstance(sigma, (int, float)):
                 comparison_line += (
                     f"; naive independent-Gaussian separation = {_fmt_tool_number(sigma)}σ"
                 )
             lines.append(comparison_line + ".")
+            if not_independent:
+                lines.append(
+                    "- No tension or sigma separation is reported: the two anchors are "
+                    f"not independent measurements ({not_independent})."
+                )
             refs = [
                 str(manifest.get("bibcode") or "").strip()
                 for manifest in (current, target)
@@ -1101,12 +1482,17 @@ def _research_tool_grounded_summary(tool_results: list[dict]) -> str | None:
                 if isinstance(s8, dict) and s8.get("median") is not None:
                     parts.append(f"S8 median {_fmt_tool_number(s8.get('median'))}")
                 if isinstance(diagnostics, dict):
-                    ess = diagnostics.get("proposal_ess")
-                    if ess is None:
+                    # The note carries no number, so it is read from the raw
+                    # diagnostics even when the matrix is not claimable.
+                    ess_note = _unverified_ess_note(_raw_chain_diagnostics(result))
+                    ess = None if ess_note else diagnostics.get("proposal_ess")
+                    if ess is None and not ess_note:
                         ess = diagnostics.get("ess_bulk")
                     rhat = diagnostics.get("rhat")
                     if ess is not None:
                         parts.append(f"ESS {_fmt_tool_number(ess)}")
+                    elif ess_note:
+                        parts.append(ess_note)
                     if rhat is not None:
                         parts.append(f"Rhat {_fmt_tool_number(rhat)}")
                 ready_cell_summaries.append(" · ".join(parts))
@@ -1128,8 +1514,11 @@ def _research_tool_grounded_summary(tool_results: list[dict]) -> str | None:
                 )
                 if execution_level == "executed_not_ready" or diagnostics:
                     detail_parts = [label]
-                    ess = diagnostics.get("proposal_ess")
-                    if ess is None:
+                    # Number-free, so shown for a do-not-claim matrix too
+                    # (its ``diagnostics`` above is deliberately empty).
+                    ess_note = _unverified_ess_note(_raw_chain_diagnostics(result))
+                    ess = None if ess_note else diagnostics.get("proposal_ess")
+                    if ess is None and not ess_note:
                         ess = diagnostics.get("ess_bulk")
                     rhat = diagnostics.get("rhat")
                     threshold = (
@@ -1156,13 +1545,13 @@ def _research_tool_grounded_summary(tool_results: list[dict]) -> str | None:
                                 )
                         else:
                             detail_parts.append(f"ESS {_fmt_tool_number(ess)}")
-                    elif diagnostics.get("ess_source") == "autocorr_failed":
-                        # 2026-06-12: the ess_unknown path reports ess=None —
-                        # without this branch the cell collapses to a bare
-                        # "not claimable" with no reason at all.
-                        detail_parts.append(
-                            "ESS unavailable (autocorrelation failed; convergence unverified)"
-                        )
+                    elif ess_note:
+                        # 2026-06-12: the ess_unknown path (and, since the
+                        # 50-tau reliability rule, the unreliable-estimate
+                        # path) reports ess=None — without this branch the
+                        # cell collapses to a bare "not claimable" with no
+                        # reason at all.
+                        detail_parts.append(ess_note)
                     if rhat is not None:
                         detail_parts.append(f"Rhat {_fmt_tool_number(rhat)}")
                     publication_gate = (
@@ -1179,14 +1568,11 @@ def _research_tool_grounded_summary(tool_results: list[dict]) -> str | None:
                         diagnostics.get("publication_blocker") or ""
                     ).strip()
                     if gate_reasons:
+                        shown_reasons, hidden_reasons = _gate_reasons_for_summary(gate_reasons)
                         detail_parts.append(
                             "publication gate: "
-                            + ", ".join(f"`{reason}`" for reason in gate_reasons[:4])
-                            + (
-                                ""
-                                if len(gate_reasons) <= 4
-                                else f", +{len(gate_reasons) - 4} more"
-                            )
+                            + ", ".join(f"`{reason}`" for reason in shown_reasons)
+                            + ("" if hidden_reasons <= 0 else f", +{hidden_reasons} more")
                         )
                     elif publication_blocker:
                         detail_parts.append(publication_blocker)
@@ -1233,10 +1619,22 @@ def _research_tool_grounded_summary(tool_results: list[dict]) -> str | None:
             ),
             "",
         ])
-    lines.extend([
-        "What can be tested now",
-        "- The research plan and matrix have been built from registered datasets and controlled runners.",
-    ])
+    matrix_failed = isinstance(matrix, dict) and matrix.get("success") is False
+    lines.append("What can be tested now")
+    if matrix_failed:
+        matrix_error = str(matrix.get("error") or "the request could not be run").strip()
+        lines.append(
+            "- The research matrix was NOT run: "
+            + matrix_error.rstrip(".")
+            + ". Nothing was executed, so this turn has no posterior, fit, or "
+            "comparison result from it."
+        )
+    else:
+        lines.append(
+            "- The research plan and matrix have been built from registered datasets and controlled runners."
+        )
+    not_run_lines = _matrix_not_run_lines(matrix)
+    lines.extend(not_run_lines)
     readiness = (plan or {}).get("partial_pass_readiness")
     if isinstance(readiness, dict):
         status = (
@@ -1303,8 +1701,15 @@ def _research_tool_grounded_summary(tool_results: list[dict]) -> str | None:
             + "; ".join(config_only_summaries[:5])
             + ("." if len(config_only_summaries) <= 5 else f"; +{len(config_only_summaries) - 5} more.")
         )
-    if not executed_not_ready_summaries and not config_only_summaries:
+    if matrix_failed:
+        lines.append("- No matrix cell was generated.")
+    elif not executed_not_ready_summaries and not config_only_summaries:
         lines.append("- All planned matrix cells that were generated are runnable in the current compressed layer.")
+    if not_run_lines and not matrix_failed:
+        lines.append(
+            "- Part of the request was not run (listed under \"What can be tested now\"); "
+            "the cells above do not cover it."
+        )
 
     # 2026-06-12: the phase-1 gate now runs flat-DE extension cells, so
     # model_comparisons reaches the summary. Render verdicts ONLY from

@@ -120,6 +120,40 @@ _REAL_DATA_SOURCE_PATTERNS = {
     "latest_sdss_sql": ("get_cached_results", "get_adql_results", "latest_sdss_sql"),
     "latest_high_velocity_stars": ("get_cached_results", "get_adql_results", "latest_high_velocity_stars"),
 }
+# Declarations that carry their target inline.  Like the fixed names above,
+# each one promises a specific kind of real read, so the code must contain a
+# matching reader (audit 2026-12: these forms used to be "free-form").
+_PREFIXED_DATA_SOURCE_READER_TOKENS = {
+    "cached:": (
+        "get_cached_results", "get_adql_results", "get_adql_result_sets",
+        "get_search_results", "get_latest_adql_result",
+    ),
+    "fits:": ("load_fits", "fits", "getdata", "CCDData", "Table", "QTable"),
+    "user_file:": (
+        "read_csv", "read_parquet", "load_csv", "load_votable", "read_table",
+        "read_json", "read_excel", "read_feather", "read_hdf", "loadtxt",
+        "genfromtxt", "load_fits", "fits", "Table", "QTable", "open",
+    ),
+}
+
+
+def _data_source_prefix(data_source: str) -> str | None:
+    for prefix in _PREFIXED_DATA_SOURCE_READER_TOKENS:
+        if data_source.startswith(prefix) and data_source[len(prefix):].strip():
+            return prefix
+    return None
+
+
+def _data_source_is_recognised(data_source: str) -> bool:
+    """Is this one of the declarations the tool schema defines?"""
+    return (
+        data_source in _VALID_DATA_SOURCES
+        or _data_source_prefix(data_source) is not None
+        # An empty cached: key keeps its dedicated cached_key_not_found error.
+        or data_source.startswith("cached:")
+    )
+
+
 _PLATFORM_REAL_DATA_READER_TOKENS = {
     # These helpers themselves trigger real archive / MAST / platform cache reads.
     # Even if the model declares data_source='latest_search' instead of
@@ -329,6 +363,31 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
             # Still couldn't tell — default to synthetic (safer).
             data_source = "none_not_analyzing_real_data"
 
+    # G1.1b: the declaration must be one the schema defines.  An unknown
+    # string used to fall through every check below (no reader match, no
+    # SYNTHETIC banner), so any made-up label ran as if it were real data.
+    if not _data_source_is_recognised(data_source):
+        try:
+            from app.observability.metrics import record_counter
+            record_counter("run_python_invalid_data_source_total", 1.0)
+        except Exception:
+            pass
+        hint = ""
+        if get_session_cached_results(data_source, python_session_id) is not None:
+            hint = f" Did you mean data_source='cached:{data_source}'?"
+        return {
+            "success": False,
+            "error": (
+                f"data_source={data_source[:80]!r} is not a recognised "
+                f"declaration. Use one of {sorted(_VALID_DATA_SOURCES)}, or "
+                "'cached:<key>', 'fits:<path>', 'user_file:<path>' (exact "
+                "lowercase prefix, non-empty target)." + hint
+            ),
+            "error_class": "invalid_data_source",
+            "__tool_status__": "FAILED",
+            "__do_not_claim__": True,
+        }
+
     is_synthetic_declared = data_source == "none_not_analyzing_real_data"
     ast_suspicious_taint = False
 
@@ -418,10 +477,15 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
             }
 
     # G1.2: if declared a real source, the code should reference the
-    # matching helper.  Skip validation for cached:... and fits:... which
-    # carry the target inline.
-    if data_source in _REAL_DATA_SOURCE_PATTERNS:
-        expected_tokens = _REAL_DATA_SOURCE_PATTERNS[data_source]
+    # matching helper.  cached:... / fits:... / user_file:... carry the
+    # target inline but still have to be read by a matching reader.
+    _declared_prefix = _data_source_prefix(data_source)
+    if data_source in _REAL_DATA_SOURCE_PATTERNS or _declared_prefix is not None:
+        expected_tokens = (
+            _REAL_DATA_SOURCE_PATTERNS[data_source]
+            if data_source in _REAL_DATA_SOURCE_PATTERNS
+            else _PREFIXED_DATA_SOURCE_READER_TOKENS[_declared_prefix]
+        )
         # H3.1: AST-based check instead of naive substring.
         # - String `in` picked up tokens in comments / docstrings, leaving
         #   false positives that Paper 1 reviewer hit (AI legitimate code
@@ -574,7 +638,12 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
             except Exception:
                 pass
     except Exception as det_exc:
-        logger.debug("synthetic_code_detector failed: %s", det_exc)
+        # Fail closed: output of code the detector could not vet is not a
+        # claimable observational result.
+        logger.warning("synthetic_code_detector failed: %s", det_exc)
+        if not is_synthetic_declared:
+            is_synthetic_declared = True
+            ast_suspicious_taint = True
 
     if not code.strip():
         # E2.3: previously returned a bare "No code provided" which the AI

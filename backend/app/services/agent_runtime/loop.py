@@ -35,6 +35,7 @@ from app.services.agent_runtime.validation_summary import (
 )
 
 from app.services.agent_runtime.abstention import (
+    _ABSTENTION_WITHHELD_NOTE,
     _abstention_attrs_without_numeric_claims,
     _classify_abstention_reason,
     _is_failed_or_empty_data_fetch,
@@ -44,7 +45,9 @@ from app.services.agent_runtime.abstention import (
     _reply_looks_truncated,
     _run_python_code_reads_real_cache,
     _sanitize_tools_returned_nothing,
+    _scrub_reply_markup,
     _strip_actions_from_reply,
+    _strip_internal_markup,
     _user_requested_synthetic_demo,
 )
 from app.services.agent_runtime.line_relation import (
@@ -83,7 +86,7 @@ from app.services.agent_runtime.prompt_routing import (
     _is_research_program_workflow,
     _research_evidence_graph_from_tool_results,
     _research_plan_from_tool_results,
-    scalar_call_echo_violation,
+    model_scalar_call_violation,
 )
 from app.services.agent_runtime.runtime_config import (
     _is_tool_inventory_request,
@@ -99,6 +102,7 @@ from app.services.agent_runtime.summaries import (
     _line_lfr_tool_grounded_summary,
     _line_measurement_count_from_result,
     _research_tool_grounded_summary,
+    _scalar_receipt_withholding_restated_input,
     _successful_research_report_export,
     _statistics_tool_grounded_summary,
     _tool_grounded_summary,
@@ -111,6 +115,14 @@ from app.services.agent_runtime.tool_execution import (
 )
 
 logger = logging.getLogger(__name__)
+
+# User-visible reason for a scalar call rejected before execution.  Fixed
+# platform text: the validator's own message quotes model-written labels.
+_SCALAR_ECHO_REJECTION_REASON = (
+    "the proposed calculation did not restate the user's message exactly "
+    "(every value, uncertainty, unit, source, and correlation or independence "
+    "statement must appear there)"
+)
 
 
 # ── Per-reply validation summary (2026-07-03, honesty surfacing) ────────
@@ -1273,7 +1285,12 @@ async def _run_agent_loop(
             )
             break
 
-        text = str(response.get("content", "") or "")
+        # Model text is cleaned of internal markup (reasoning blocks, control
+        # tokens, abstention-tag spelling variants) before it is streamed,
+        # stored, or routed; complete <actions> blocks are parsed later.
+        text = _strip_internal_markup(
+            str(response.get("content", "") or ""), keep_action_blocks=True
+        )
         tool_calls_in_turn: list[dict] = list(response.get("tool_calls") or [])
         forced_tool_call_override = scalar_verification_pending
         if inline_statistics_pending and (
@@ -1480,7 +1497,9 @@ async def _run_agent_loop(
         # are embedded in ordinary prose; eagerly sanitizing every tag made
         # the structured branch unreachable after a tool call.
         if abstention_text_in_prose and structured_abstention_reply is None:
-            text = _sanitize_tools_returned_nothing(text)
+            text = _sanitize_tools_returned_nothing(
+                text, tool_results=all_tool_results, user_text=latest_user_text
+            )
         if text:
             # Research/cosmology turns can produce draft prose immediately
             # before a tool call.  That draft may contain literature priors or
@@ -1607,34 +1626,41 @@ async def _run_agent_loop(
                     "input": tool_call["input"],
                     "result": _suppressed_line_measurement_python_result(fit_ready_literature_cache_keys),
                 }
-            elif (
-                scalar_verification_incomplete
-                and tool_name == "verify_scalar_derivation"
-                and (
-                    scalar_echo_violation := scalar_call_echo_violation(
-                        tool_call.get("input") or {}, latest_user_text
-                    )
+            elif tool_name == "verify_scalar_derivation" and (
+                scalar_echo_violation := model_scalar_call_violation(
+                    tool_call.get("input"),
+                    latest_user_text,
+                    platform_input=(scalar_verification_call or {}).get("input"),
                 )
             ):
-                # Fabrication guard for the incomplete-packet fallback: the
-                # model may complete the parse, never invent inputs. Reject
-                # with a corrective result instead of executing.
+                # Fabrication guard for every model-written scalar call (not
+                # only the incomplete-packet fallback): the model may complete
+                # the parse, never invent inputs. Reject with a corrective
+                # result instead of executing.
+                logger.warning(
+                    "verify_scalar_derivation call from %s rejected before "
+                    "execution: %s", agent_name, scalar_echo_violation,
+                )
                 suppressed_tool_results[tool_call["id"]] = {
                     "id": tool_call["id"],
                     "name": tool_call["name"],
-                    "input": tool_call["input"],
+                    "input": tool_call.get("input"),
                     "result": {
                         "success": False,
                         "__tool_status__": "REJECTED",
                         "__internal_suppressed__": True,
                         "__do_not_claim__": True,
-                        "error": f"echo validation failed: {scalar_echo_violation}",
+                        # ``error`` is rendered to the user by the abstention
+                        # receipt, so it carries no model-written text; the
+                        # specific violation goes to the model only.
+                        "error": _SCALAR_ECHO_REJECTION_REASON,
                         "__message_to_model__": (
-                            "The incomplete-packet fallback only accepts "
+                            "verify_scalar_derivation only accepts "
                             "inputs the user actually wrote. Use only numbers "
                             "present in the user prompt; if the correlation "
                             "or independence statement is genuinely absent, "
-                            "ask the user for it instead of assuming."
+                            "ask the user for it instead of assuming. "
+                            f"Echo validation failed: {scalar_echo_violation}."
                         ),
                     },
                 }
@@ -1668,6 +1694,14 @@ async def _run_agent_loop(
         for tc in executed_tools:
             result = tc["result"]
             tool_name = tc.get("name", "")
+
+            if tool_name == "verify_scalar_derivation" and isinstance(result, dict):
+                # The receipt card renders this payload: a result that only
+                # restates an input is withheld here, before anything reads it.
+                result = _scalar_receipt_withholding_restated_input(
+                    result, tc.get("input")
+                )
+                tc["result"] = result
 
             if tool_name == "extract_literature_tables" and isinstance(result, dict):
                 measurement_count = _line_measurement_count_from_result(result)
@@ -1962,7 +1996,10 @@ async def _run_agent_loop(
                 backend_timeout=30.0,
             )
             text_blocks = summary_resp.get("text") or summary_resp.get("content") or ""
-            safe_summary = str(text_blocks).strip()
+            safe_summary = _scrub_reply_markup(
+                str(text_blocks).strip(), all_tool_results,
+                user_text=latest_user_text,
+            )
         except Exception as exc:
             logger.warning("safe-summary regen failed: %s", exc)
             safe_summary = ""
@@ -1984,7 +2021,7 @@ async def _run_agent_loop(
             )
 
     actions = _parse_actions(full_reply)
-    clean_reply = _strip_actions_from_reply(full_reply)
+    clean_reply = _strip_internal_markup(_strip_actions_from_reply(full_reply))
 
     # F2.3: structured abstention parser.  If the model emitted a single
     # <tools_returned_nothing/> tag as its reply, that IS the expected
@@ -1997,11 +2034,22 @@ async def _run_agent_loop(
         # attributes BEFORE they reach the card and the honest_abstention
         # SSE payload (the frontend renders both).
         abstention_payload, _abst_dropped_attrs = (
-            _abstention_attrs_without_numeric_claims(abstention_payload)
+            _abstention_attrs_without_numeric_claims(
+                abstention_payload,
+                tool_results=all_tool_results,
+                user_text=latest_user_text,
+            )
         )
+        # Only the attributes the card defines are forwarded; an invented
+        # attribute name is not a side channel to the UI payload.
+        abstention_payload = {
+            key: value
+            for key, value in abstention_payload.items()
+            if key in {"failed_tools", "empty_tools", "rationale", "suggested_next_step"}
+        }
         if _abst_dropped_attrs:
             logger.warning(
-                "Abstention tag from %s carried numeric claims in %s — "
+                "Abstention tag from %s carried unverifiable detail in %s — "
                 "attribute(s) withheld from the honest-abstention card",
                 agent_name, _abst_dropped_attrs,
             )
@@ -2026,7 +2074,14 @@ async def _run_agent_loop(
             abstention_payload.get("failed_tools", ""),
             abstention_payload.get("empty_tools", ""),
         )
-        abstention_card = _render_abstention_card(abstention_payload, reason)
+        abstention_card = _render_abstention_card(
+            abstention_payload,
+            reason,
+            tool_results=all_tool_results,
+            user_text=latest_user_text,
+        )
+        if _abst_dropped_attrs and _ABSTENTION_WITHHELD_NOTE not in abstention_card:
+            abstention_card += "\n\n" + _ABSTENTION_WITHHELD_NOTE
         identity_reply, abstention_identity_enforced = (
             _enforce_cosmology_dataset_identity(
                 abstention_card, all_tool_results, latest_user_text
@@ -2081,6 +2136,15 @@ async def _run_agent_loop(
                 "action": "disclosed_substitution",
                 "reason": "requested_release_mismatch",
             }]
+        if _abst_dropped_attrs:
+            abstention_validation_summary["interventions"] = [
+                *abstention_validation_summary.get("interventions", []),
+                {
+                    "gate": "abstention_attributes",
+                    "action": "withheld",
+                    "reason": "model_text_failed_reply_checks",
+                },
+            ]
         return {
             "reply": clean_reply,
             "actions": actions,
@@ -2094,7 +2158,9 @@ async def _run_agent_loop(
             "validation_summary": abstention_validation_summary,
         }
     if "<tools_returned_nothing" in clean_reply or "<toolsreturnednothing" in clean_reply:
-        clean_reply = _sanitize_tools_returned_nothing(clean_reply)
+        clean_reply = _sanitize_tools_returned_nothing(
+            clean_reply, tool_results=all_tool_results, user_text=latest_user_text
+        )
 
     # The direct Hubble-tension route is intentionally a single, deterministic
     # comparison of two citation-pinned H0 manifests. Preserve that determinism
@@ -2217,7 +2283,11 @@ async def _run_agent_loop(
         regenerate=_regenerate_reply,
         on_gate=_gate_event,
     )
-    clean_reply = reply_validation.reply
+    # Last markup boundary for whatever the gates returned (regenerated text
+    # is model-authored too).  Platform banners are kept; only markup goes.
+    clean_reply = _scrub_reply_markup(
+        reply_validation.reply, all_tool_results, validated=True
+    )
     _claim_gate_ran = reply_validation.claim_gate_ran
     _gate_skip_reason = reply_validation.gate_skip_reason
 

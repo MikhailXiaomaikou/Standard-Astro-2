@@ -63,6 +63,19 @@ _LEGIT_RANDOM_USAGE_NAMES = {
     "run_mcmc", "sample",
 }
 _LEGIT_RANDOM_IDENTIFIERS = _LEGIT_RANDOM_MODULE_NAMES | _LEGIT_RANDOM_USAGE_NAMES
+# ``sample`` is also an everyday name (``df.sample``, a local helper).  It
+# only counts as sampler usage when a sampler package is actually imported.
+_GENERIC_USAGE_NAMES = {"sample"}
+_SAMPLER_PACKAGES = {
+    "emcee", "dynesty", "ultranest", "arviz", "pymc", "pymc3", "numpyro",
+    "zeus", "nautilus", "pocomc", "cobaya", "bilby", "nestle",
+}
+# A locally defined ``bootstrap`` / ``resample`` only vouches for the RNG in
+# the cell when its body really draws resampling indices.
+_RESAMPLING_PRIMITIVES = {
+    "choice", "choices", "randint", "integers", "permutation", "shuffle",
+    "resample", "sample",
+}
 
 # Real-data reader helpers — their presence indicates the code IS working
 # on actual observational data, even if it also generates some randomness.
@@ -90,6 +103,21 @@ _RNG_MODULE_NAMES = {
     "numpy.random", "numpy", "scipy.stats", "random",
     "torch", "jax.random", "tensorflow",
 }
+
+# Canonical (alias-resolved) module prefixes that are random-number sources.
+# ``scipy.stats`` is deliberately absent: it is mostly deterministic
+# statistics on real data, and its only generators (``.rvs``) are matched
+# by name.
+_RNG_MODULE_PREFIXES = ("numpy.random", "jax.random", "tensorflow.random", "secrets")
+_STDLIB_RANDOM_NON_RNG = {"seed", "getstate", "setstate"}
+_TORCH_RNG_NAMES = {
+    "rand", "randn", "randint", "randperm", "normal", "bernoulli",
+    "multinomial", "poisson", "rand_like", "randn_like",
+}
+_DYNAMIC_IMPORT_CALLS = {"__import__", "builtins.__import__", "importlib.import_module"}
+_DYNAMIC_CODE_CALLS = {"exec", "eval", "compile", "builtins.exec", "builtins.eval"}
+_INLINE_TEXT_BUFFERS = {"StringIO", "BytesIO", "io.StringIO", "io.BytesIO"}
+_DEFAULT_ALIASES = {"np": "numpy", "pd": "pandas", "tf": "tensorflow"}
 
 # Keyword / phrase blacklist.  Matched in comments, docstrings, and string
 # literals.  Each ~doubles suspicion.
@@ -122,6 +150,167 @@ class _CodeVisitor(ast.NodeVisitor):
         self.phase_axis_generators: list[str] = []
         self.schematic_curve_assignments: list[str] = []
         self.large_literal_arrays: list[str] = []  # PART Y Batch 3
+        # Alias resolution (audit 2026-12): ``import numpy.random as r``,
+        # ``from numpy import random as rnd``, ``r = np.random`` and dynamic
+        # imports all name the same generators as ``np.random``.
+        self.aliases: dict[str, str] = dict(_DEFAULT_ALIASES)
+        self.imported_modules: set[str] = set()
+        self.local_definitions: dict[str, ast.AST] = {}
+        self.locally_bound_names: set[str] = set()
+        self.discarded_calls: set[int] = set()
+        self._nested_depth = 0
+
+    def prepare(self, tree: ast.AST) -> None:
+        """Collect aliases and local bindings before the main walk."""
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    self.imported_modules.add(alias.name)
+                    self.imported_modules.add(alias.name.split(".", 1)[0])
+                    if alias.asname:
+                        self.aliases[alias.asname] = alias.name
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                if module:
+                    self.imported_modules.add(module)
+                    self.imported_modules.add(module.split(".", 1)[0])
+                for alias in node.names:
+                    if module and alias.name != "*":
+                        self.aliases[alias.asname or alias.name] = f"{module}.{alias.name}"
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                self.local_definitions[node.name] = node
+                self.locally_bound_names.add(node.name)
+            elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+                self.discarded_calls.add(id(node.value))
+        # ``r = np.random`` / ``f = r.normal`` / ``a, b = np, np.random``:
+        # resolve to a fixed point so multi-hop chains are followed.
+        for _ in range(4):
+            changed = False
+            for node in ast.walk(tree):
+                pairs: list[tuple[ast.AST, ast.AST]] = []
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        pairs.append((target, node.value))
+                elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                    pairs.append((node.target, node.value))
+                elif isinstance(node, ast.NamedExpr):
+                    pairs.append((node.target, node.value))
+                for target, value in pairs:
+                    if (
+                        isinstance(target, (ast.Tuple, ast.List))
+                        and isinstance(value, (ast.Tuple, ast.List))
+                        and len(target.elts) == len(value.elts)
+                    ):
+                        items = list(zip(target.elts, value.elts, strict=True))
+                    else:
+                        items = [(target, value)]
+                    for item_target, item_value in items:
+                        if not isinstance(item_target, ast.Name):
+                            continue
+                        if isinstance(item_value, ast.Lambda):
+                            self.locally_bound_names.add(item_target.id)
+                            continue
+                        resolved = self._canonical_chain(item_value)
+                        if (
+                            resolved
+                            and resolved != item_target.id
+                            and self._is_module_like(resolved)
+                            and self.aliases.get(item_target.id) != resolved
+                        ):
+                            self.aliases[item_target.id] = resolved
+                            changed = True
+            if not changed:
+                break
+
+    def _is_module_like(self, chain: str) -> bool:
+        root = chain.split(".", 1)[0]
+        return (
+            root in self.imported_modules
+            or root in _DEFAULT_ALIASES.values()
+            or root == "<dynamic_import>"
+        )
+
+    def _resolve_name(self, name: str, _seen: tuple[str, ...] = ()) -> str:
+        resolved = self.aliases.get(name)
+        if not resolved or resolved == name or name in _seen:
+            return name
+        head, _, rest = resolved.partition(".")
+        if head != name:
+            head = self._resolve_name(head, (*_seen, name))
+        return f"{head}.{rest}" if rest else head
+
+    def _constant_str(self, node: ast.AST | None) -> str | None:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        return None
+
+    def _canonical_chain(self, node: ast.AST, _depth: int = 0) -> str:
+        """Alias-resolved dotted path of an expression, or "" if unknown.
+
+        Follows import aliases, simple assignments, ``getattr(x, "name")``,
+        ``vars(x)["name"]`` / ``x.__dict__["name"]``, ``sys.modules["m"]``
+        and constant-argument dynamic imports.
+        """
+        if _depth > 12:
+            return ""
+        if isinstance(node, ast.Name):
+            return self._resolve_name(node.id)
+        if isinstance(node, ast.Attribute):
+            base = self._canonical_chain(node.value, _depth + 1)
+            if not base:
+                return ""
+            if node.attr == "__dict__":
+                return base
+            return f"{base}.{node.attr}"
+        if isinstance(node, ast.Subscript):
+            key = self._constant_str(node.slice)
+            base_node = node.value
+            if key is None:
+                return ""
+            if isinstance(base_node, ast.Call):
+                func = self._canonical_chain(base_node.func, _depth + 1)
+                if func in {"vars", "builtins.vars"} and base_node.args:
+                    base = self._canonical_chain(base_node.args[0], _depth + 1)
+                    return f"{base}.{key}" if base else ""
+                if func in {"globals", "locals", "builtins.globals", "builtins.locals"}:
+                    return self.aliases.get(key, key)
+                return ""
+            base = self._canonical_chain(base_node, _depth + 1)
+            if base == "sys.modules":
+                return key
+            return f"{base}.{key}" if base else ""
+        if isinstance(node, ast.Call):
+            func = self._canonical_chain(node.func, _depth + 1)
+            if func in _DYNAMIC_IMPORT_CALLS and node.args:
+                module = self._constant_str(node.args[0])
+                if module is None:
+                    return "<dynamic_import>"
+                self.imported_modules.add(module)
+                self.imported_modules.add(module.split(".", 1)[0])
+                return module
+            if func in {"getattr", "builtins.getattr"} and len(node.args) >= 2:
+                base = self._canonical_chain(node.args[0], _depth + 1)
+                name = self._constant_str(node.args[1])
+                return f"{base}.{name}" if base and name else ""
+        return ""
+
+    def _canonical_is_rng(self, canonical: str) -> bool:
+        if not canonical:
+            return False
+        if canonical == "<dynamic_import>" or canonical.startswith("<dynamic_import>."):
+            return True
+        for prefix in _RNG_MODULE_PREFIXES:
+            if canonical == prefix or canonical.startswith(prefix + "."):
+                return True
+        if canonical.startswith("random.") and "random" in self.imported_modules:
+            return canonical.split(".", 2)[1] not in _STDLIB_RANDOM_NON_RNG
+        if canonical.startswith("torch.") and canonical.rsplit(".", 1)[-1] in _TORCH_RNG_NAMES:
+            return True
+        if canonical == "os.urandom" or canonical.endswith(".rvs"):
+            return True
+        if canonical.startswith("sklearn.datasets.make_"):
+            return True
+        return False
 
     def _attribute_chain(self, node: ast.AST) -> str:
         """Return a dotted chain like 'np.random.normal' if possible."""
@@ -203,6 +392,34 @@ class _CodeVisitor(ast.NodeVisitor):
         # e.g. getattr(np, "random")(...) / getattr(np.random, "normal").
         if chain == "getattr" and self._getattr_targets_rng(node):
             self.np_random_calls.append("getattr<rng>")
+        # Alias-resolved view of the same call: every spelling that reaches a
+        # generator counts exactly like the literal ``np.random.*`` form.
+        canonical = self._canonical_chain(node.func)
+        if self._canonical_is_rng(canonical):
+            self.np_random_calls.append(f"alias<{canonical}>")
+        # A dynamic import is itself an expression that may be an RNG module.
+        if canonical in _DYNAMIC_IMPORT_CALLS and self._canonical_is_rng(
+            self._canonical_chain(node)
+        ):
+            self.np_random_calls.append(f"dynamic_import<{self._canonical_chain(node)}>")
+        # exec / eval / compile: analyse constant source like the cell itself;
+        # source that cannot be read statically cannot be vouched for.
+        if canonical in _DYNAMIC_CODE_CALLS:
+            source = self._constant_str(node.args[0]) if node.args else None
+            if source is None:
+                self.np_random_calls.append(f"dynamic_code<{canonical}>")
+            elif self._nested_depth < 3:
+                try:
+                    nested = ast.parse(source)
+                except SyntaxError:
+                    self.np_random_calls.append(f"dynamic_code<{canonical}>")
+                else:
+                    self._nested_depth += 1
+                    try:
+                        self.prepare(nested)
+                        self.visit(nested)
+                    finally:
+                        self._nested_depth -= 1
         # np.linspace / np.arange — only flagged if used to build a "time"
         # axis (detected by surrounding usage, checked in run()).
         if chain in {"np.linspace", "numpy.linspace", "np.arange", "numpy.arange"}:
@@ -210,11 +427,24 @@ class _CodeVisitor(ast.NodeVisitor):
         # PART AD: pandas date_range is almost always a fabricated time axis.
         if chain in {"pd.date_range", "pandas.date_range"}:
             self.time_axis_builder_calls.append(chain)
-        # Real-data readers
-        for reader in _REAL_DATA_READERS:
-            if reader in chain:
-                self.real_data_reader_calls.append(chain)
-                break
+        # Real-data readers.  Not a reader: a helper name the cell itself
+        # redefines, a call whose result is thrown away, or a "file" that is
+        # an inline text literal.
+        root_name = chain.split(".", 1)[0] if chain else ""
+        reads_inline_literal = any(
+            isinstance(arg, ast.Call)
+            and self._attribute_chain(arg.func) in _INLINE_TEXT_BUFFERS
+            for arg in node.args
+        )
+        if (
+            root_name not in self.locally_bound_names
+            and id(node) not in self.discarded_calls
+            and not reads_inline_literal
+        ):
+            for reader in _REAL_DATA_READERS:
+                if reader in chain:
+                    self.real_data_reader_calls.append(chain)
+                    break
         if any(
             token in chain
             for token in (
@@ -232,7 +462,7 @@ class _CodeVisitor(ast.NodeVisitor):
         # `EnsembleSampler(...)` / `bootstrap(...)` count; `import emcee` alone
         # does NOT (handled in visit_Import / visit_ImportFrom).
         last_attr = chain.rsplit(".", 1)[-1] if chain else ""
-        if last_attr in _LEGIT_RANDOM_USAGE_NAMES:
+        if last_attr in _LEGIT_RANDOM_USAGE_NAMES and self._is_genuine_usage(chain, last_attr):
             self.legit_random_actual_usages.append(chain or last_attr)
         # A common bootstrap is written directly with
         # ``rng.choice(..., size=len(data), replace=True)`` rather than a
@@ -267,6 +497,55 @@ class _CodeVisitor(ast.NodeVisitor):
                     for el in first.elts
                 ):
                     self.large_literal_arrays.append(f"{chain}([{len(first.elts)} const])")
+        self.generic_visit(node)
+
+    def _is_genuine_usage(self, chain: str, last_attr: str) -> bool:
+        """Is this sampler/bootstrap-named call really what its name says?"""
+        if last_attr in _GENERIC_USAGE_NAMES and not (
+            self.imported_modules & _SAMPLER_PACKAGES
+        ):
+            return False
+        if "." in chain:
+            # ``df.resample("1D")`` is time binning on a data object, not a
+            # random resampling routine from a library module.
+            if last_attr == "resample":
+                return self._is_module_like(self._canonical_chain_from_text(chain))
+            return True
+        definition = self.local_definitions.get(chain)
+        if definition is None:
+            return True
+        # A local helper only counts when its body draws resampling indices
+        # (or drives a real sampler); an empty stub named ``bootstrap`` does not.
+        for child in ast.walk(definition):
+            if isinstance(child, ast.Call):
+                name = self._attribute_chain(child.func) or (
+                    child.func.id if isinstance(child.func, ast.Name) else ""
+                )
+                tail = name.rsplit(".", 1)[-1]
+                if tail in _RESAMPLING_PRIMITIVES and tail != chain:
+                    return True
+                if tail in {"EnsembleSampler", "NestedSampler", "run_mcmc"}:
+                    return True
+        return False
+
+    def _canonical_chain_from_text(self, chain: str) -> str:
+        head, _, rest = chain.partition(".")
+        head = self._resolve_name(head)
+        return f"{head}.{rest}" if rest else head
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        # A generator referenced without being called here (passed to map(),
+        # functools.partial, a helper argument) is still a generator in use.
+        canonical = self._canonical_chain(node)
+        if self._canonical_is_rng(canonical):
+            self.np_random_calls.append(f"ref<{canonical}>")
+        self.generic_visit(node)
+
+    def visit_Subscript(self, node: ast.Subscript) -> None:
+        # vars(np)["random"] / np.__dict__["random"] / sys.modules["numpy.random"]
+        canonical = self._canonical_chain(node)
+        if self._canonical_is_rng(canonical):
+            self.np_random_calls.append(f"subscript<{canonical}>")
         self.generic_visit(node)
 
     def _target_names(self, target: ast.AST) -> list[str]:
@@ -388,6 +667,9 @@ class _CodeVisitor(ast.NodeVisitor):
     def visit_Name(self, node: ast.Name) -> None:
         if node.id in _LEGIT_RANDOM_IDENTIFIERS:
             self.legit_random_refs.append(node.id)
+        resolved = self._resolve_name(node.id)
+        if resolved != node.id and self._canonical_is_rng(resolved):
+            self.np_random_calls.append(f"ref<{resolved}>")
         if any(
             node.id.startswith(p) for p in
             ("synthetic_", "fake_", "mock_", "sim_", "example_", "dummy_")
@@ -416,6 +698,11 @@ class _CodeVisitor(ast.NodeVisitor):
                 alias.name in _RNG_FUNCTION_NAMES
                 or (module == "numpy" and alias.name == "random")
             ):
+                self.np_random_calls.append(f"{module}.{alias.name}")
+            # Generator factories and classes (default_rng, RandomState,
+            # Random, SystemRandom, make_regression, ...) are not in the
+            # function-name list above but are just as much a generator.
+            elif self._canonical_is_rng(f"{module}.{alias.name}"):
                 self.np_random_calls.append(f"{module}.{alias.name}")
         self.generic_visit(node)
 
@@ -478,6 +765,12 @@ def analyze(code: str) -> DetectionResult:
     except SyntaxError:
         result.notes.append("code has SyntaxError; detector skipped")
         return result
+    except (ValueError, RecursionError, MemoryError) as exc:
+        # Unparseable-but-not-a-syntax-error input (null bytes, pathological
+        # nesting): it cannot be vetted, so it is not vouched for.
+        result.verdict = "suspicious"
+        result.notes.append(f"detector could not parse code: {type(exc).__name__}")
+        return result
 
     # R5 O3: code consisting only of literal print / arithmetic statements
     # (diagnostic / smoke test) returns early with verdict='inert'. Even if
@@ -490,7 +783,15 @@ def analyze(code: str) -> DetectionResult:
         return result
 
     visitor = _CodeVisitor()
-    visitor.visit(tree)
+    try:
+        visitor.prepare(tree)
+        visitor.visit(tree)
+    except RecursionError:
+        # Deeply nested expressions can exhaust the walker while still being
+        # executable.  Unvetted code must not come back "clean".
+        result.verdict = "suspicious"
+        result.notes.append("detector recursion limit reached; code not vetted")
+        return result
 
     result.has_np_random = bool(visitor.np_random_calls)
     result.reads_real_data = bool(visitor.real_data_reader_calls)

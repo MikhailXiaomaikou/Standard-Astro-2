@@ -951,6 +951,29 @@ def scalar_call_echo_violation(
     return None
 
 
+def model_scalar_call_violation(
+    call_input: Any,
+    prompt_text: str,
+    *,
+    platform_input: Any = None,
+) -> str | None:
+    """Echo-validate any verify_scalar_derivation call before it executes.
+
+    Audit A8: outside the incomplete-packet fallback a model-written call ran
+    unchecked, so an invented number came back as a platform receipt. Only a
+    call identical to the platform's own parse of the prompt is exempt; input
+    the validator cannot read is rejected, never executed.
+    """
+    if platform_input is not None and call_input == platform_input:
+        return None
+    if not isinstance(call_input, dict):
+        return "tool input is not an object"
+    try:
+        return scalar_call_echo_violation(call_input, prompt_text)
+    except Exception:
+        return "tool input could not be echo-validated"
+
+
 def _source_locator_from_prompt(text: str) -> str:
     table_match = re.search(r"(?:Table|表)\s*(\d+)(?:[^.;。；\n]{0,32})?", text, re.I)
     row_match = re.search(r"\b(LRG\s*\d+|ELG|QSO|BGS)\b", text, re.I)

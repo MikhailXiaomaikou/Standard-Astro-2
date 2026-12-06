@@ -7,10 +7,12 @@ They do not execute research tools, export reports, or choose when to finalize.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
+from app.services.agent_runtime.abstention import _scrub_reply_markup
 from app.services.agent_runtime.prompt_routing import (
     _unsupported_cosmology_anchor_numeric_comparison,
 )
@@ -42,6 +44,233 @@ class ReplyCandidateChecks:
     zero_data: list[Claim]
     citations: list[CitationViolation]
     unsupported_narrative: list[CitationViolation]
+
+
+# ---------------------------------------------------------------------------
+# Zero-tool citation handling (audit 2026-12).
+#
+# Annotate-and-attach (PART AG C1) exists to keep real tool-backed analysis
+# visible when one inline citation slips.  On a tool turn the fabricated
+# citation is normally replaced by a tool-grounded summary.  A turn with no
+# claimable tool payload has neither: nothing in the prose is tool-backed and
+# no summary can replace it, so a footer alone would leave the unverified
+# citation standing as the answer.  There the sentence that leans on a flagged
+# citation is withheld deterministically; the rest of the reply and the
+# footer stay, and the disposition remains "limited".
+_WITHHELD_CITATION_SENTENCE = (
+    "[Sentence withheld: it cited a source that no tool retrieved this turn.]"
+)
+_UNLOCATED_CITATION_KINDS = frozenset({"paper_numeric_missing_citation"})
+_PLATFORM_CITATION_NOTE_RE = re.compile(
+    r"Unsupported citation note|Reply withheld|Citation provenance check failed"
+)
+_PLATFORM_FOOTER_ITEM_RE = re.compile(
+    r"^\s*-\s+[a-z][a-z_]*:\s(?P<text>.+?)\s\(line \d+\)\s*$"
+)
+_SENTENCE_END_RE = re.compile(
+    r"(?<!\bal)(?<!\be\.g)(?<!\bi\.e)(?<!\bvs)(?<!\bcf)(?<!\bFig)(?<!\bEq)"
+    r"(?<!\bNo)(?<!\bSec)(?<!\bRef)(?<!\bDr)(?<!\bProf)"
+    # An author initial ("Riess, A. G., et al.") does not end a sentence.
+    r"(?<!\b[A-Z])"
+    r"[.!?][\"')\]*_]*(?=\s+[A-Z(\[\"'*_`]|\s*$)"
+)
+_MARKDOWN_PREFIX_RE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+|>\s*|#{1,6}\s+)*")
+
+# A sentence that only says the flagged source could not be verified (or asks
+# to retrieve it) is the honest answer, not a use of the citation; it stays
+# visible under the footer exactly as before.  The cues are deliberately
+# about verification / retrieval / existence, not negation in general.
+_VERIFICATION_VERBS = (
+    r"(?:verify|verified|confirm|confirmed|validate|validated|find|found|locate|"
+    r"located|retrieve|retrieved|access|accessed|check|checked|cite|quote|use|"
+    r"restate|repeat|rely|trust|fetch|fetched|look|see|vouch|identify|identified|"
+    r"match|matched|recognise|recognize|resolve|resolved)"
+)
+_FIRST_PERSON_REFUSAL_RE = re.compile(
+    r"\b(?:I|we)\s+(?:cannot|can\s?not|can't|could\s+not|couldn't|am\s+unable\s+to|"
+    r"was\s+unable\s+to|will\s+not|won't|did\s+not|didn't|do\s+not|don't|"
+    r"have\s+not|haven't)\s+"
+    rf"(?:\w+\s+){{0,2}}?{_VERIFICATION_VERBS}\b"
+    r"|\b(?:I|we)\s+(?:found|find|have|see|saw)\s+no\b",
+    re.IGNORECASE,
+)
+_CITATION_STATUS_RE = re.compile(
+    r"\bdoes\s+not\s+exist\b|\bdoesn't\s+exist\b|\bnot\s+(?:a\s+)?valid\b|"
+    r"\bnot\s+(?:in|part\s+of)\s+(?:the|this|our|my|any)\b|"
+    r"\bnot\s+(?:been\s+)?(?:found|present|available|retrieved|verified|fetched|"
+    r"listed|indexed|recognised|recognized)\b|"
+    r"\bno\s+(?:record|entry|match|such)\b|\bunverified\b|\bunverifiable\b|"
+    r"\bfabricated\b|\bfake\b|\binvalid\b|\bmade[- ]up\b|"
+    r"\bno\s+tool\s+(?:retrieved|fetched|returned|ran|result)\b",
+    re.IGNORECASE,
+)
+_RETRIEVAL_REQUEST_RE = re.compile(
+    r"\b(?:please|ask\s+me\s+to|let\s+me|I\s+can|I\s+could|"
+    r"you\s+(?:can|could|may|should|would\s+need\s+to)|if\s+you)\b"
+    r"[^.!?]{0,80}?\b(?:search|retrieve|fetch|look\s+up|provide|supply|upload|run|"
+    r"check|verify)\b",
+    re.IGNORECASE,
+)
+# "<source> measured ..." or "..., see <source>" uses the source for content.
+_ATTRIBUTION_VERB_RE = re.compile(
+    r"\b(?:measured|measures|showed|shows|shown|reported|reports|demonstrated|"
+    r"demonstrates|established|establishes|detected|detects|derived|derives|"
+    r"obtained|concluded|concludes|argued|argues|proved|proves|ruled|rules|"
+    r"constrained|constrains|discovered|settled|confirmed|confirms|found|finds|"
+    r"gives|gave|yields|yielded|favou?rs|prefers|supports)\b",
+    re.IGNORECASE,
+)
+_ATTRIBUTION_LEAD_IN_RE = re.compile(
+    r"(?:\bsee|\bcf\.?|\baccording\s+to|\bfollowing|"
+    r"\b(?:shown|reported|found|measured|demonstrated|established|described|given|"
+    r"presented)\s+(?:by|in))[\s(\[`*_]*$",
+    re.IGNORECASE,
+)
+_NEGATION_RE = re.compile(r"\b(?:not|no|never|cannot|nothing)\b|n't", re.IGNORECASE)
+
+
+def _sentence_only_disclaims_citation(
+    sentence: str,
+    citation_spans: list[tuple[int, int]],
+) -> bool:
+    """True when ``sentence`` rejects / asks for the flagged source and does
+    not attribute any content to it.  ``citation_spans`` are relative to it."""
+    first_person = bool(_FIRST_PERSON_REFUSAL_RE.search(sentence))
+    if not (
+        first_person
+        or _CITATION_STATUS_RE.search(sentence)
+        or _RETRIEVAL_REQUEST_RE.search(sentence)
+    ):
+        return False
+    for start, end in citation_spans:
+        after = sentence[end:end + 48]
+        verb = _ATTRIBUTION_VERB_RE.search(after)
+        if verb and not _NEGATION_RE.search(after[:verb.start()]):
+            return False
+        if not first_person and _ATTRIBUTION_LEAD_IN_RE.search(sentence[:start]):
+            return False
+    return True
+
+
+def _citation_span_pattern(violation: Any) -> "re.Pattern[str] | None":
+    text = str(getattr(violation, "match_text", "") or "").strip()
+    if not text:
+        return None
+    kind = str(getattr(violation, "kind", "") or "")
+    if kind == "invalid_arxiv_id":
+        ident = text.split(":", 1)[-1].strip()
+        return re.compile(
+            r"(?:https?://)?(?:(?:www\.)?arxiv\.org/(?:abs|pdf)/|arxiv\s*:?\s*)?"
+            rf"\[?{re.escape(ident)}(?:v\d+)?\]?",
+            re.IGNORECASE,
+        )
+    if kind == "invalid_doi":
+        return re.compile(
+            rf"(?:https?://)?(?:dx\.)?(?:doi\.org/|doi\s*:\s*)?{re.escape(text)}",
+            re.IGNORECASE,
+        )
+    return re.compile(r"\s+".join(re.escape(part) for part in text.split()), re.IGNORECASE)
+
+
+def _sentence_bounds(line: str, start: int, end: int) -> tuple[int, int]:
+    if line.count("|") >= 2:
+        # Table row: withhold the cell that carries the citation.
+        left = line.rfind("|", 0, start) + 1
+        right = line.find("|", end)
+        return left, right if right != -1 else len(line)
+    left = _MARKDOWN_PREFIX_RE.match(line).end()
+    right = len(line)
+    for boundary in _SENTENCE_END_RE.finditer(line):
+        if boundary.end() <= start:
+            left = max(left, boundary.end())
+        elif boundary.end() >= end:
+            right = boundary.end()
+            break
+    return min(left, start), max(right, end)
+
+
+def _withhold_unverified_citation_sentences(
+    reply: str,
+    violations: list[Any],
+) -> tuple[str, int]:
+    """Replace each sentence that leans on a flagged citation.
+
+    Returns ``(reply, withheld_sentence_count)``.  Platform-written footer
+    items that merely list an earlier violation are left alone.  A violation
+    that cannot be located precisely withholds its whole line (fail closed).
+    A sentence that only disclaims the source (see above) is left visible.
+    """
+    lines = str(reply or "").split("\n")
+    # A footer item is exactly "- <kind>: <flagged text> (line N)": it may
+    # carry nothing but an identifier flagged in this pass, so a model cannot
+    # dress a claim up as a footer line to keep it.
+    flagged_texts = {
+        " ".join(str(getattr(violation, "match_text", "") or "").split())
+        for violation in violations or []
+    }
+    note_seen = False
+    footer_lines: set[int] = set()
+    for index, line in enumerate(lines):
+        if _PLATFORM_CITATION_NOTE_RE.search(line):
+            note_seen = True
+            continue
+        item = _PLATFORM_FOOTER_ITEM_RE.match(line) if note_seen else None
+        if item and " ".join(item.group("text").split()) in flagged_texts:
+            footer_lines.add(index)
+        if _WITHHELD_CITATION_SENTENCE in line and line.strip() == _WITHHELD_CITATION_SENTENCE:
+            footer_lines.add(index)
+
+    spans: dict[int, list[tuple[int, int]]] = {}
+    unlocated_lines: set[int] = set()
+    for violation in violations or []:
+        if str(getattr(violation, "kind", "")) in _UNLOCATED_CITATION_KINDS:
+            continue
+        pattern = _citation_span_pattern(violation)
+        target = int(getattr(violation, "line_number", 0) or 0) - 1
+        located = False
+        if pattern is not None:
+            ordered = [target] if 0 <= target < len(lines) else []
+            ordered += [i for i in range(len(lines)) if i != target]
+            for index in ordered:
+                if index in footer_lines:
+                    continue
+                hits = [m.span() for m in pattern.finditer(lines[index]) if m.end() > m.start()]
+                if hits:
+                    spans.setdefault(index, []).extend(hits)
+                    located = True
+        if not located and 0 <= target < len(lines) and target not in footer_lines:
+            if lines[target].strip():
+                spans.setdefault(target, []).append((0, len(lines[target])))
+                unlocated_lines.add(target)
+
+    withheld = 0
+    for index, line_spans in spans.items():
+        line = lines[index]
+        bounds = sorted(_sentence_bounds(line, start, end) for start, end in line_spans)
+        merged: list[list[int]] = []
+        for left, right in bounds:
+            if merged and left <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], right)
+            else:
+                merged.append([left, right])
+        for left, right in reversed(merged):
+            inside = [
+                (start - left, end - left)
+                for start, end in line_spans
+                if start >= left and end <= right
+            ]
+            if index not in unlocated_lines and _sentence_only_disclaims_citation(
+                line[left:right], inside
+            ):
+                continue
+            pad_left = " " if left > 0 and not line[left - 1].isspace() else ""
+            pad_right = " " if right < len(line) and not line[right].isspace() else ""
+            line = (
+                line[:left] + pad_left + _WITHHELD_CITATION_SENTENCE + pad_right + line[right:]
+            )
+            withheld += 1
+        lines[index] = line
+    return "\n".join(lines), withheld
 
 
 # These are the two existing evaluation orders, not configurable policies.
@@ -229,7 +458,9 @@ async def validate_single_reply(
                     {"role": "user", "content": build_english_regeneration_prompt()},
                 ]
                 english_regen = await regenerate(english_messages)
-                english_retry = str(english_regen.get("content", "") or "").strip()
+                english_retry = _scrub_reply_markup(
+                    str(english_regen.get("content", "") or "").strip(), all_tool_results
+                )
             except Exception as exc:
                 logger.warning("English regeneration failed: %s", exc)
             if english_retry and not reply_contains_cjk(english_retry):
@@ -305,7 +536,9 @@ async def validate_single_reply(
                 ]
                 try:
                     regen = await regenerate(rewrite_messages)
-                    qualitative_rewrite = str(regen.get("content", "") or "").strip()
+                    qualitative_rewrite = _scrub_reply_markup(
+                        str(regen.get("content", "") or "").strip(), all_tool_results
+                    )
                 except Exception as exc:
                     logger.warning("Zero-data qualitative rewrite failed: %s", exc)
 
@@ -345,6 +578,7 @@ async def validate_single_reply(
                     clean_reply = attach_draft_to_banner(
                         blocked_citation_reply_text(rewrite_citation_violations),
                         qualitative_rewrite,
+                        redact_against_tool_results=all_tool_results,
                     )
                     fabrication_stats["blocked"] = True
                     await on_gate(
@@ -358,6 +592,7 @@ async def validate_single_reply(
                     clean_reply = attach_draft_to_banner(
                         blocked_unsupported_narrative_reply_text(rewrite_unsupported_narrative),
                         qualitative_rewrite,
+                        redact_against_tool_results=all_tool_results,
                     )
                     fabrication_stats["blocked"] = True
                     await on_gate(
@@ -452,6 +687,7 @@ async def validate_single_reply(
                     clean_reply = attach_draft_to_banner(
                         blocked_unsupported_narrative_reply_text(unsupported_narrative_claims),
                         clean_reply,
+                        redact_against_tool_results=all_tool_results,
                     )
                     fabrication_stats["blocked"] = True
                     await on_gate(
@@ -464,6 +700,7 @@ async def validate_single_reply(
                 clean_reply = attach_draft_to_banner(
                     blocked_unsupported_narrative_reply_text(unsupported_narrative_claims),
                     clean_reply,
+                    redact_against_tool_results=all_tool_results,
                 )
                 fabrication_stats["blocked"] = True
                 await on_gate(
@@ -489,6 +726,7 @@ async def validate_single_reply(
             clean_reply = attach_draft_to_banner(
                 blocked_unclassified_literature_reply_text(unclassified_claims),
                 clean_reply,
+                redact_against_tool_results=all_tool_results,
             )
             fabrication_stats["blocked"] = True
             try:
@@ -723,16 +961,37 @@ async def validate_single_reply(
                     # If there is no safe summary, keep the original prose and
                     # APPEND a footer with provenance violations so tool cards
                     # and real analysis remain visible.
+                    _cm_withheld_sentences = 0
+                    if (
+                        citation_violations
+                        and clean_reply.strip()
+                        and is_empty_turn(all_tool_results)
+                    ):
+                        clean_reply, _cm_withheld_sentences = (
+                            _withhold_unverified_citation_sentences(
+                                clean_reply, citation_violations
+                            )
+                        )
                     if clean_reply.strip():
                         annotation_block = (
                             "\n\n---\n\n"
                             "## ⚠ Limited answer: provenance gaps\n\n"
-                            "The supported parts of the answer remain visible, but "
-                            "the platform's provenance gate flagged specific claims "
-                            "that this turn's tool results did not support. Treat "
-                            "only the flagged items as "
-                            "**NOT verified** and re-run the relevant tools before "
-                            "quoting any of them in a paper.\n\n"
+                            + (
+                                "No tool result in this turn supports a literature "
+                                "citation, so each sentence that relied on a flagged "
+                                "citation was withheld above. Treat the flagged "
+                                "items as **NOT verified** and retrieve the source "
+                                "with a literature tool before quoting it in a "
+                                "paper.\n\n"
+                                if _cm_withheld_sentences
+                                else
+                                "The supported parts of the answer remain visible, but "
+                                "the platform's provenance gate flagged specific claims "
+                                "that this turn's tool results did not support. Treat "
+                                "only the flagged items as "
+                                "**NOT verified** and re-run the relevant tools before "
+                                "quoting any of them in a paper.\n\n"
+                            )
                             + "\n\n---\n\n".join(annotations)
                         )
                         clean_reply = clean_reply.rstrip() + annotation_block
@@ -747,6 +1006,11 @@ async def validate_single_reply(
                         "citation_methodology", "annotated_limited",
                         violations=all_violations,
                         draft=_cm_draft, final=clean_reply,
+                        **(
+                            {"details": {"withheld_citation_sentences": _cm_withheld_sentences}}
+                            if _cm_withheld_sentences
+                            else {}
+                        ),
                     )
 
             if not fabrication_stats["blocked"]:
@@ -787,7 +1051,9 @@ async def validate_single_reply(
                     })
                     try:
                         regen = await regenerate(working_messages)
-                        regenerated = str(regen.get("content", "") or "").strip()
+                        regenerated = _scrub_reply_markup(
+                            str(regen.get("content", "") or "").strip(), all_tool_results
+                        )
                     except Exception as exc:
                         logger.warning("Regeneration call failed: %s", exc)
                         _nc_regen_call_failed = True
@@ -950,6 +1216,7 @@ def validate_merged_reply(
                 merged_reply = attach_draft_to_banner(
                     blocked_unsupported_narrative_reply_text(unsupported_narrative),
                     merged_reply,
+                    redact_against_tool_results=merged_tool_results,
                 )
                 state.citation_gate = "blocked"
                 state.blocked = True
@@ -966,15 +1233,32 @@ def validate_merged_reply(
                 # (a paper not in tool_results) into a citation list.
                 # Same fix as the agent-loop path: keep the prose,
                 # append a footer block.
+                _merged_withheld_sentences = 0
+                if merged_reply.strip() and is_empty_turn(merged_tool_results):
+                    # Same zero-tool rule as the single-agent path.
+                    merged_reply, _merged_withheld_sentences = (
+                        _withhold_unverified_citation_sentences(
+                            merged_reply, citation_violations
+                        )
+                    )
                 if merged_reply.strip():
                     merged_reply = merged_reply.rstrip() + (
                         "\n\n---\n\n"
                         "## ⚠ Limited answer: citation provenance gaps\n\n"
-                        "The supported parts of the answer remain visible, but "
-                        "the platform's provenance gate flagged citations that "
-                        "the merged tool results did not support. Treat only the "
-                        "flagged items as **NOT verified** and re-run the relevant "
-                        "tools before quoting them in a paper.\n\n"
+                        + (
+                            "No merged tool result supports a literature citation, "
+                            "so each sentence that relied on a flagged citation was "
+                            "withheld above. Treat the flagged items as "
+                            "**NOT verified** and retrieve the source with a "
+                            "literature tool before quoting it in a paper.\n\n"
+                            if _merged_withheld_sentences
+                            else
+                            "The supported parts of the answer remain visible, but "
+                            "the platform's provenance gate flagged citations that "
+                            "the merged tool results did not support. Treat only the "
+                            "flagged items as **NOT verified** and re-run the relevant "
+                            "tools before quoting them in a paper.\n\n"
+                        )
                         + limited_citation_reply_text(citation_violations)
                     )
                 else:

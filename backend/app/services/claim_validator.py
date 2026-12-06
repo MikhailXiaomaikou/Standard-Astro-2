@@ -28,11 +28,13 @@ Out of scope for R2:
 from __future__ import annotations
 
 import datetime
+import functools
 import json
 import logging
 import math
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -314,6 +316,11 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
         rf"r\^?2|ess|rhat|hdi)\s*[:=]\s*{_NUM}",
         re.I,
     )),
+    # Round-1 review item 8: a convergence diagnostic stated with "≈".
+    ("label_colon", re.compile(
+        rf"\b(?:ess|effective\s+sample\s+size|r[-\s]?hat)\s*(?:is\s+)?[≈≃~]\s*{_NUM}",
+        re.I,
+    )),
 
     # R14: synthetic diagnostic code often outputs summary statistics without
     # astronomical units (e.g. "mean=3.0", "std≈1.414"). These are still
@@ -362,6 +369,16 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
         rf"Å|nm|μm|um|mm|"
         rf"erg(?:/s)?(?:/cm\^?2)?|Jy|mJy|μJy|uJy)\b",
         re.I,
+    )),
+
+    # Round-1 review item 2: a "number ± number" pair is a measurement with
+    # its error bar whether or not a unit follows.  Without this form "The
+    # local expansion rate is 73.04 ± 1.04." produced no claim at all.  A
+    # parameter-specific claim on the same span keeps its typed label through
+    # the overlap de-duplication below.
+    ("value_with_error", re.compile(
+        rf"(?<![A-Za-z0-9_.]){_NUM}[ \t]*(?:±|\+/-|\+-)[ \t]*"
+        rf"([-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?)(?![A-Za-z0-9_]|\.\d)",
     )),
 
     # L1 (audit 2026-04-20): bare-unit form (no ± error, just "value unit").
@@ -517,6 +534,11 @@ class ValidationResult:
     universe_sample: list[float] = field(default_factory=list)
     universe_size: int = 0
     strict_mode: bool = False
+    # Audit A6: the full admissible universe and the tolerance the check used,
+    # so a blocked draft is redacted against the same evidence.  The defaults
+    # (empty universe, strict tolerance) redact every number.
+    universe_values: frozenset[float] = frozenset()
+    effective_tolerance: float = 0.001
 
     def describe(self) -> str:
         """Human-readable summary used for the LLM regeneration prompt."""
@@ -832,6 +854,167 @@ def _apply_regex_with_map(
     return "".join(out_chars), out_map
 
 
+# Audit A1: typographic variants that used to hide a number or a parameter
+# name from the claim patterns.  The table is strictly one-to-one so it needs
+# no boundary-map bookkeeping.
+_CLAIM_CHAR_TRANSLATION: dict[int, str] = {
+    0x2212: "-",  # minus sign (B15)
+    0x2010: "-", 0x2011: "-",  # hyphen, non-breaking hyphen ("4.2‑σ")
+    0x00A0: " ", 0x2002: " ", 0x2003: " ", 0x2004: " ", 0x2005: " ",
+    0x2006: " ", 0x2007: " ", 0x2008: " ", 0x2009: " ", 0x200A: " ",
+    0x202F: " ", 0x205F: " ",
+    0xFF0E: ".", 0xFF1D: "=", 0xFF0D: "-", 0xFF0B: "+",
+    ord("$"): " ",
+}
+for _digit_base in (0xFF10, 0x0660, 0x06F0, 0x0966, 0x1D7CE, 0x1D7D8, 0x1D7E2, 0x1D7EC, 0x1D7F6):
+    for _digit in range(10):
+        _CLAIM_CHAR_TRANSLATION[_digit_base + _digit] = str(_digit)
+# An en/em dash directly before a digit, and not after a digit/letter, is a
+# typographic minus ("w0 = –0.83"); "66.9–67.9" stays a range.
+_DASH_MINUS_RE = re.compile(r"(?<![0-9A-Za-z)\]}%°])[–—](?=\.?\d)")
+_ZERO_WIDTH_RE = re.compile("[\u200b\u200c\u200d\u2060\ufeff\u00ad]")
+_FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
+_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+_CODE_LANGUAGE_TAGS: frozenset[str] = frozenset({
+    "python", "py", "python3", "json", "sql", "adql", "bash", "sh", "shell",
+    "zsh", "yaml", "yml", "toml", "ini", "javascript", "js", "typescript",
+    "ts", "r", "julia", "c", "cpp", "java", "go", "rust", "html", "xml",
+    "css", "diff", "dockerfile", "makefile", "ipython", "pycon",
+})
+# Call / JSON / SQL / assignment-to-call shapes: interface text, not results.
+_CODE_SHAPE_RE = re.compile(
+    r"[A-Za-z_][\w.]*\(|[{}\[\]]|\"[ \t]*:|==|:=|->|=>|;[ \t]*$"
+    r"|\b(?:SELECT|FROM|WHERE|import|def|return|print|lambda|class)\b"
+)
+_CODE_RESULT_SIGMA_RE = re.compile(rf"{_NUM}[ \t]*-?[ \t]*\\?(?:σ|sigma)\b", re.I)
+_CODE_BARE_VALUE_RE = re.compile(
+    r"[ \t]*[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?"
+    r"(?:[ \t]*[A-Za-zμ%°/^⁻¹²\-][A-Za-z0-9μ%°/^⁻¹²\- ]{0,20})?[ \t]*"
+)
+_CODE_TRAILING_ASIDE_RE = re.compile(r"[ \t]*\([^()\d][^()]{0,30}\)[ \t]*$")
+# Round-1 review item 3: the renderer shows a link as its text and "_x_" as
+# emphasis, so the validator must read "[73.04](url)" and "_73.04_" as 73.04.
+_MARKDOWN_LINK_RE = re.compile(
+    r"!?\[([^\[\]\n]{1,120})\]\((?:[^()\s]|\([^()\s]*\)){0,400}(?:[ \t]+\"[^\"\n]*\")?\)"
+)
+_UNDERSCORE_EMPHASIS_RE = re.compile(
+    r"(?<![\w\\])_(?=[^\s_])((?:[^_\n]|(?<=\w)_(?=\w)){1,120}?)(?<=[^\s_])_(?!\w)"
+)
+_HTML_TAG_RE = re.compile(r"<(/?)(sub|sup|b|i|em|strong|span|u|small|code|br)\b[^<>\n]{0,80}>", re.I)
+_LATEX_FONT_COMMAND_RE = re.compile(
+    r"\\(?:mathrm|textrm|text|rm|mathit|mathbf|textbf|bf|it|mathcal|mathsf|"
+    r"operatorname|boldsymbol|displaystyle|left|right)(?![A-Za-z])"
+)
+_LATEX_SPACING_RE = re.compile(r"\\[,;:! ]|\\q?quad(?![A-Za-z])")
+_LATEX_SYMBOL_COMMANDS: dict[str, str] = {
+    "approx": "≈", "simeq": "≈", "sim": "≈", "cong": "≈", "equiv": "=",
+    "pm": "±", "times": "×", "cdot": "×",
+}
+_LATEX_SYMBOL_COMMAND_RE = re.compile(
+    r"\\(" + "|".join(_LATEX_SYMBOL_COMMANDS) + r")(?![A-Za-z])"
+)
+# Only powers of ten: "10^{-9}" → "10^-9" for the sci-notation rewrite.  Unit
+# exponents ("Mpc^{-1}") stay braced so they never read as a signed number.
+_LATEX_BRACED_EXPONENT_RE = re.compile(r"(?<=10)(?<![\d.]10)\^\{[ \t]*([-+]?\d+)[ \t]*\}")
+_SUBSCRIPT_TRANSLATION = str.maketrans("₀₁₂₃₄₅₆₇₈₉ₐₑₕₖₗₘₙₒₛₜₓ", "0123456789aehklmnostx")
+_SUBSCRIPT_RUN_RE = re.compile("[₀₁₂₃₄₅₆₇₈₉ₐₑₕₖₗₘₙₒₛₜₓ]+")
+_BOLD_MARKER_RE = re.compile(r"(?<!\d)\*\*|\*\*(?!\d)|(?<![A-Za-z0-9])__(?=\S)|(?<=\S)__(?![A-Za-z0-9])")
+_ITALIC_MARKER_RE = re.compile(r"(?<![\w*\\])\*(?=[^\s*])|(?<=[^\s*])\*(?![\w*(])")
+
+
+def _code_text_is_result_like(segment: str) -> bool:
+    """True when "code" formatting wraps a stated result, not interface text.
+
+    Tool schemas, SQL and call snippets stay stripped (they are metadata, not
+    conclusions).  A span such as ``H0 = 67.4 ± 0.5`` or ``5.0 sigma`` is a
+    result written in code font and must reach the claim patterns.
+    """
+
+    if not any(ch.isdigit() for ch in segment):
+        return False
+    # Round-1 review item 3: "`73.04;`", "`{73.04}`", "`73.04 km/s/Mpc
+    # (SH0ES)`" are a value in code font, not a call or a schema.
+    core = _CODE_TRAILING_ASIDE_RE.sub("", segment.strip()).strip("{}[]();, \t")
+    if core and _CODE_BARE_VALUE_RE.fullmatch(core):
+        return True
+    if _CODE_SHAPE_RE.search(segment):
+        return False
+    if _UNCERTAINTY_SEPARATOR_RE.search(segment) or _CODE_RESULT_SIGMA_RE.search(segment):
+        return True
+    if _CODE_BARE_VALUE_RE.fullmatch(segment):
+        return True
+    return any(pattern.search(segment) for _label, pattern, _needs in _PARAMETER_ALIASES)
+
+
+def _expose_result_like_code(text: str) -> str:
+    """Blank the code markers around result-like code, one char for one char.
+
+    Length-preserving, so the caller's boundary map stays valid.  Everything
+    still wrapped in code markers afterwards is stripped as before.
+    """
+
+    chars = list(text)
+
+    def blank(start: int, end: int) -> None:
+        for index in range(start, end):
+            if chars[index] != "\n":
+                chars[index] = " "
+
+    fenced_spans: list[tuple[int, int]] = []
+    for block in _FENCED_CODE_RE.finditer(text):
+        fenced_spans.append(block.span())
+        body_start = block.start() + 3
+        body_end = block.end() - 3
+        first_newline = text.find("\n", body_start, body_end)
+        if first_newline < 0:
+            tag, content_start = "", body_start
+        else:
+            tag, content_start = text[body_start:first_newline].strip().lower(), first_newline + 1
+        if tag in _CODE_LANGUAGE_TAGS:
+            continue
+        line_spans: list[tuple[int, int]] = []
+        cursor = content_start
+        for line in text[content_start:body_end].split("\n"):
+            line_spans.append((cursor, cursor + len(line)))
+            cursor += len(line) + 1
+        if not any(_code_text_is_result_like(text[a:b]) for a, b in line_spans):
+            continue
+        blank(block.start(), content_start)
+        blank(body_end, block.end())
+        for a, b in line_spans:
+            if not _code_text_is_result_like(text[a:b]):
+                blank(a, b)
+    for span in _INLINE_CODE_RE.finditer(text):
+        if any(span.start() < end and span.end() > start for start, end in fenced_spans):
+            continue
+        if _code_text_is_result_like(text[span.start() + 1:span.end() - 1]):
+            chars[span.start()] = " "
+            chars[span.end() - 1] = " "
+    return "".join(chars)
+
+
+def _expose_link_and_emphasis_text(text: str) -> str:
+    """Blank link targets and underscore emphasis markers, one char for one."""
+
+    def link(match: re.Match[str]) -> str:
+        label_start = match.start(1) - match.start()
+        label_end = match.end(1) - match.start()
+        whole = match.group(0)
+        return " " * label_start + whole[label_start:label_end] + " " * (len(whole) - label_end)
+
+    text = _MARKDOWN_LINK_RE.sub(link, text)
+    return _UNDERSCORE_EMPHASIS_RE.sub(lambda m: " " + m.group(1) + " ", text)
+
+
+def _html_tag_replacement(match: re.Match[str]) -> str:
+    closing, name = match.group(1), match.group(2).lower()
+    if name == "sub":
+        return "" if closing else "_"
+    if name == "sup":
+        return "" if closing else "^"
+    return " " if name == "br" else ""
+
+
 def _transform_for_claims(text: str) -> tuple[str, list[int]]:
     """Run the claim-extraction text transforms, tracking original offsets.
 
@@ -843,15 +1026,39 @@ def _transform_for_claims(text: str) -> tuple[str, list[int]]:
     matched span be mapped to the original reply for redaction / line numbers.
     """
     # B15: U+2212 → ASCII '-' is length-preserving (single code point each),
-    # so it maps 1:1 and needs no map adjustment.
-    text = text.replace("−", "-")
+    # so it maps 1:1 and needs no map adjustment.  Audit A1 adds the other
+    # one-to-one typographic variants (thin/non-breaking spaces, non-ASCII
+    # digits, ``$`` math delimiters, dash-as-minus).
+    text = text.translate(_CLAIM_CHAR_TRANSLATION)
+    text = _DASH_MINUS_RE.sub("-", text)
     bmap = list(range(len(text) + 1))
+    # Zero-width characters split a number without being visible ("67\u200b.4").
+    text, bmap = _apply_regex_with_map(text, bmap, _ZERO_WIDTH_RE, lambda m: "")
+    # Results written in code font are claims; expose them before stripping.
+    text = _expose_result_like_code(text)
+    text = _expose_link_and_emphasis_text(text)
     # _strip_markdown_code: code blocks then inline code spans → single space.
     text, bmap = _apply_regex_with_map(
-        text, bmap, re.compile(r"```.*?```", re.DOTALL), lambda m: " "
+        text, bmap, _FENCED_CODE_RE, lambda m: " "
     )
     text, bmap = _apply_regex_with_map(
-        text, bmap, re.compile(r"`[^`\n]*`"), lambda m: " "
+        text, bmap, _INLINE_CODE_RE, lambda m: " "
+    )
+    # Markup around parameter names and values: HTML sub/sup/bold tags, LaTeX
+    # font and spacing commands, Unicode subscripts ("H₀" → "H_0").
+    text, bmap = _apply_regex_with_map(text, bmap, _HTML_TAG_RE, _html_tag_replacement)
+    text, bmap = _apply_regex_with_map(text, bmap, _LATEX_FONT_COMMAND_RE, lambda m: "")
+    text, bmap = _apply_regex_with_map(text, bmap, _LATEX_SPACING_RE, lambda m: " ")
+    text, bmap = _apply_regex_with_map(
+        text, bmap, _LATEX_SYMBOL_COMMAND_RE,
+        lambda m: _LATEX_SYMBOL_COMMANDS[m.group(1)],
+    )
+    text, bmap = _apply_regex_with_map(
+        text, bmap, _LATEX_BRACED_EXPONENT_RE, lambda m: f"^{m.group(1)}"
+    )
+    text, bmap = _apply_regex_with_map(
+        text, bmap, _SUBSCRIPT_RUN_RE,
+        lambda m: "_" + m.group(0).translate(_SUBSCRIPT_TRANSLATION),
     )
     # _strip_thousands_separators: "1,234" → "1234" (repeat to chain groups).
     prev = None
@@ -870,6 +1077,10 @@ def _transform_for_claims(text: str) -> tuple[str, list[int]]:
     text, bmap = _apply_regex_with_map(
         text, bmap, _SCI_BARE_POWER, lambda m: f"1e{m.group(1)}"
     )
+    # Markdown emphasis markers ("**H0**: 67.4", "H0 = *67.4*"), after the
+    # power-of-ten rewrite so "10**8" is never mistaken for bold.
+    text, bmap = _apply_regex_with_map(text, bmap, _BOLD_MARKER_RE, lambda m: "")
+    text, bmap = _apply_regex_with_map(text, bmap, _ITALIC_MARKER_RE, lambda m: "")
     return text, bmap
 
 
@@ -962,6 +1173,1224 @@ def _sigma_is_interval_marker(text: str, claim: Claim) -> bool:
     return detection_distance is None or interval_distance < detection_distance
 
 
+# ── Audit A1 (2026-12-03): prose / list / table forms of parameter claims ───
+# The regex catalogue above recognises symbolic forms ("H0 = 67.4").  The same
+# statement written as prose ("the Hubble constant is 67.4"), with an "of"
+# ("an H0 of 67.4"), as a bold label, inside a Markdown table, or with
+# typographic variants used to yield no claim at all, so the reply skipped the
+# evidence check.  The helpers below normalise those spellings and route the
+# value through the SAME labels the symbolic patterns use.
+
+_ALIAS_BEFORE = r"(?<![A-Za-z0-9_\\])"
+_ALIAS_AFTER = r"(?![A-Za-z0-9_])"
+_OMEGA_SYMBOL = r"(?:\\?[Oo]mega|Ω)"
+_H2_SUFFIX = r"[ \t]*h[ \t]*(?:\^?\{?2\}?|²)"
+_RD_SYMBOL = r"r_?(?:\{[ \t]*(?:d|drag)[ \t]*\}|(?:d|drag))"
+_CHI2_SYMBOL = r"(?:χ[ \t]*(?:²|\^?[ \t]*2)|chi(?:[-\s]*(?:squared?|square)|[ \t]*\^?[ \t]*2|2))"
+
+
+def _alias_subscript(body: str) -> str:
+    # "_0", "0", "_{0}", "{ 0 }" — spaces only inside braces, so "w 0.3" is
+    # never read as "w0" followed by ".3".
+    return rf"_?(?:\{{[ \t]*(?:{body})[ \t]*\}}|(?:{body}))"
+
+
+_SUB_NU = _alias_subscript(r"\\?nu|ν")
+_SUB_LAMBDA = _alias_subscript(r"\\?Lambda|Λ|L|DE|de")
+_SUB_MATTER = _alias_subscript(r"m|M|matter|m,[ \t]*0|m0")
+_SUB_RS = _alias_subscript(r"s|\*|star")
+
+# (label, alias regex, flags, connector level).  Earlier entries win when two
+# aliases overlap ("Omega_b h^2" before "Omega_b", "w0" before bare "w").
+# Connector level 0 accepts "H0 67.4"; level 1 (short symbols) needs a copula,
+# "=" or "(" before the value; level 2 (single letters) needs "=", "≈" or ":".
+_ALIAS_ANY, _ALIAS_NEEDS_CONNECTOR, _ALIAS_NEEDS_SYMBOL = 0, 1, 2
+_PARAMETER_ALIAS_SPECS: tuple[tuple[str, str, int, int], ...] = (
+    (
+        "cosmology_bao_ratio",
+        rf"D{_alias_subscript('M|H|V|A')}(?:[ \t]*\([ \t]*z[^()\n]{{0,24}}\))?"
+        rf"[ \t]*/[ \t]*r{_alias_subscript('d|s|drag')}"
+        rf"|r{_alias_subscript('d|s|drag')}[ \t]*/[ \t]*D{_alias_subscript('V')}",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_h0rd",
+        rf"[Hh]{_alias_subscript('0')}[ \t]*(?:[*·×⋅][ \t]*)?{_RD_SYMBOL}"
+        rf"|{_RD_SYMBOL}[ \t]*(?:[*·×⋅][ \t]*)?[Hh]{_alias_subscript('0')}|H0_?rd",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_rdh",
+        rf"{_RD_SYMBOL}[ \t]*(?:[*·×⋅][ \t]*)?h|h[ \t]*(?:[*·×⋅][ \t]*)?{_RD_SYMBOL}",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_fsigma8",
+        rf"f[ \t]*(?:\\?sigma|σ){_alias_subscript('8')}|fs8|fsigma8",
+        re.I,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_ommh2",
+        rf"(?:{_OMEGA_SYMBOL}|ω){_alias_subscript('m|M')}{_H2_SUFFIX}"
+        rf"|omegamh2|ommh2|ω{_alias_subscript('m')}",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_omch2",
+        rf"(?:{_OMEGA_SYMBOL}|ω){_alias_subscript('c|cdm|CDM|dm|DM')}{_H2_SUFFIX}"
+        rf"|omch2|omegach2|ω{_alias_subscript('c|cdm')}",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_ombh2",
+        rf"(?:{_OMEGA_SYMBOL}|ω){_alias_subscript('b')}{_H2_SUFFIX}"
+        rf"|ombh2|omegabh2|ω{_alias_subscript('b')}"
+        r"|(?i:physical[ \t]+baryon[ \t]+density(?:[ \t]+parameter)?)",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_as_log",
+        rf"\\?(?:ln|log)[ \t]*\(?[ \t]*(?:10\^?\{{?10\}}?|1e10)[ \t]*A{_alias_subscript('s')}[ \t]*\)?",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_as",
+        r"A_(?:\{[ \t]*s[ \t]*\}|s)|(?i:(?:primordial[ \t]+)?scalar[ \t]+amplitude)",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_mnu",
+        rf"(?:Σ|∑|\\?[Ss]um)[ \t]*_?\{{?[ \t]*m{_SUB_NU}[ \t]*\}}?"
+        rf"|[mM]{_SUB_NU}|mnu"
+        r"|(?i:(?:sum[ \t]+of[ \t]+(?:the[ \t]+)?|total[ \t]+|summed[ \t]+)?"
+        r"neutrino[ \t]+mass(?:es)?(?:[ \t]+sum)?)",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_neff",
+        rf"N{_alias_subscript('eff')}"
+        r"|(?i:effective[ \t]+number[ \t]+of[ \t]+(?:relativistic|neutrino)[ \t]+"
+        r"(?:species|degrees[ \t]+of[ \t]+freedom))",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_omegak",
+        rf"{_OMEGA_SYMBOL}{_alias_subscript('k|K|curv')}|omegak|omk"
+        r"|(?i:(?:spatial[ \t]+)?curvature[ \t]+(?:density[ \t]+)?parameter"
+        r"|(?:spatial[ \t]+)?curvature[ \t]+density)",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_omegal",
+        rf"{_OMEGA_SYMBOL}{_SUB_LAMBDA}"
+        r"|(?i:dark[-\s]energy[ \t]+(?:density|fraction)(?:[ \t]+parameter)?)",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_omegab",
+        rf"{_OMEGA_SYMBOL}{_alias_subscript('b')}"
+        r"|(?i:baryon(?:ic)?(?:[ \t]+matter)?[ \t]+(?:density|fraction)(?:[ \t]+parameter)?)",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_omegac",
+        rf"{_OMEGA_SYMBOL}{_alias_subscript('c|cdm|CDM|dm|DM')}"
+        r"|(?i:(?:cold[ \t]+)?dark[-\s]matter[ \t]+(?:density|fraction)(?:[ \t]+parameter)?)",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_om0",
+        rf"{_OMEGA_SYMBOL}{_SUB_MATTER}|[Oo]m0|OmegaM|omegam|ΩM"
+        r"|(?i:(?:total[ \t]+|present[-\s]day[ \t]+)?matter[ \t]+(?:density|fraction)"
+        r"(?:[ \t]+parameter)?)",
+        0,
+        _ALIAS_ANY,
+    ),
+    ("cosmology_sigma8", rf"(?:\\?sigma|σ){_alias_subscript('8')}", re.I, _ALIAS_ANY),
+    ("cosmology_s8", rf"S{_alias_subscript('8')}", re.I, _ALIAS_ANY),
+    ("cosmology_w0", rf"w{_alias_subscript('0')}", re.I, _ALIAS_ANY),
+    ("cosmology_wa", rf"w{_alias_subscript('a')}", re.I, _ALIAS_ANY),
+    (
+        "cosmology_w",
+        rf"w(?:{_alias_subscript('DE|de|X|x')})?"
+        r"|(?i:(?:dark[-\s]energy[ \t]+)?equation[-\s]of[-\s]state(?:[ \t]+parameter)?)",
+        0,
+        _ALIAS_NEEDS_CONNECTOR,
+    ),
+    (
+        "cosmology_h0",
+        rf"[Hh]{_alias_subscript('0')}"
+        r"|(?i:Hubble(?:['’]s)?(?:[-\s]+Lema[iî]tre)?[ \t]+(?:constant|parameter)(?:[ \t]+today)?"
+        r"|present[-\s]day[ \t]+(?:Hubble[ \t]+)?expansion[ \t]+rate"
+        # Round-1 review item 1: "the local expansion rate", "the expansion
+        # rate today" name the same quantity.
+        r"|(?:local|current|present)[ \t]+expansion[ \t]+rate(?:[ \t]+today)?"
+        r"|expansion[ \t]+rate[ \t]+today"
+        r"|Hubble[ \t]+(?:expansion[ \t]+)?rate(?:[ \t]+today)?)",
+        0,
+        _ALIAS_ANY,
+    ),
+    ("cosmology_little_h", r"h", 0, _ALIAS_NEEDS_SYMBOL),
+    (
+        "cosmology_rd",
+        r"r_?(?:\{[ \t]*(?:d|drag|s,[ \t]*d(?:rag)?)[ \t]*\}|(?:d|drag))"
+        r"|(?i:(?:comoving[ \t]+)?sound[-\s]horizon(?:[ \t]+(?:scale|size|radius|length))?"
+        r"(?:[ \t]+(?:at|of)[ \t]+(?:the[ \t]+)?(?:baryon[-\s]+)?drag(?:[ \t]+epoch)?)?"
+        r"|drag[-\s]epoch[ \t]+sound[-\s]horizon)",
+        0,
+        _ALIAS_NEEDS_CONNECTOR,
+    ),
+    ("cosmology_rs", rf"r{_SUB_RS}", 0, _ALIAS_NEEDS_CONNECTOR),
+    ("cosmology_mb", r"M_(?:\{[ \t]*B[ \t]*\}|B)", 0, _ALIAS_ANY),
+    (
+        "cosmology_ns",
+        r"n_(?:\{[ \t]*s[ \t]*\}|s)|(?i:(?:scalar|primordial)[ \t]+spectral[ \t]+index|scalar[ \t]+tilt)",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_tau",
+        rf"(?:\\?tau|τ)(?:{_alias_subscript('reio')})?"
+        r"|(?i:reioni[sz]ation[ \t]+optical[ \t]+depth"
+        r"|optical[ \t]+depth[ \t]+(?:to|of|at)[ \t]+reioni[sz]ation)",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_age",
+        r"(?i:age[ \t]+of[ \t]+the[ \t]+universe|cosmic[ \t]+age)|t_(?:\{[ \t]*0[ \t]*\}|0)",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "cosmology_distance",
+        r"D_(?:\{[ \t]*(?:M|H|V|A|L|C)[ \t]*\}|(?:M|H|V|A|L|C))(?:[ \t]*\([ \t]*z[^()\n]{0,24}\))?",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "model_comparison_stat",
+        r"(?:Δ[ \t]*|\\Delta[ \t]*|[Dd]elta[\s_-]*)?(?:AIC|BIC|DIC|WAIC)"
+        r"|(?:ln|log)[ \t]*\(?[ \t]*(?:BF|B|K|Z)(?:_\{?[A-Za-z0-9,]{1,8}\}?)?[ \t]*\)?"
+        r"|(?i:(?:(?:ln|log)[-\s]+)?Bayes[ \t]+factor"
+        r"|(?:log|ln)[-\s]?evidence(?:[ \t]+ratio)?|evidence[ \t]+ratio)",
+        0,
+        _ALIAS_ANY,
+    ),
+    (
+        "chi_squared",
+        rf"(?i:(?:reduced[ \t]+)?{_CHI2_SYMBOL}[ \t]*/[ \t]*(?:dof|d\.o\.f\.?|ν|\\nu|n_?dof)"
+        rf"|reduced[ \t]+{_CHI2_SYMBOL})",
+        0,
+        _ALIAS_ANY,
+    ),
+)
+_PARAMETER_ALIASES: tuple[tuple[str, re.Pattern[str], int], ...] = tuple(
+    (label, re.compile(rf"{_ALIAS_BEFORE}(?:{source}){_ALIAS_AFTER}", flags), needs)
+    for label, source, flags, needs in _PARAMETER_ALIAS_SPECS
+)
+
+# Words that may sit between a parameter name and its value.  Deliberately no
+# negation ("not", "never") and no comparator ("below", "<"): a rejected or
+# bounded value is not asserted as the parameter's value.
+_VALUE_FILLER_RE = re.compile(
+    r"(?:"
+    # Round-1 review item 1: "H0 → 73.04", "H0 -> 73.04", "H0 — 73.04".
+    r"(?P<symbol>[=≈≃≅∼~:→⟶⇒]|->|=>|[—–](?=[ \t]*[-+]?\.?\d))"
+    r"|(?P<paren>\((?=[ \t]*[-+]?\.?\d))"
+    # A parenthetical that does not open with a number is an aside, e.g. the
+    # symbol in "the Hubble constant (H0) is 67.4".
+    r"|\((?![ \t]*[-+]?\.?\d)[^()\n]{0,40}\)|\[[^\[\]\d\n]{0,40}\]"
+    r"|(?:has|have|had|takes?|took|with)[ \t]+(?:a|an|the)[ \t]+"
+    r"(?:(?:best[-\s]?fit|median|mean|central|posterior|inferred|derived)[ \t]+)?"
+    r"(?:value|estimate)(?:[ \t]+of)?(?![A-Za-z])"
+    r"|(?:comes?|came)[ \t]+out(?![A-Za-z])"
+    r"|(?:close|equal)[ \t]+to(?![A-Za-z])"
+    r"|(?:is|was|are|were|be|being|been|of|at|to|as|equals?|about|around|"
+    r"approximately|approx\.?|roughly|nearly|near|just|now|currently|then|"
+    r"measured|estimated|found|inferred|determined|constrained|obtained|"
+    r"recovered|reported|derived|fitted|value|values|"
+    r"median|mean|central|posterior|best[-\s]?fit|sits|stands|gives|yields|"
+    r"reads|becomes|remains|stays)(?![A-Za-z])"
+    r")",
+    re.I,
+)
+_SCAN_NUM_RE = re.compile(_NUM)
+_ALIAS_SUPERSCRIPT_RE = re.compile(
+    r"[ \t]*\^[ \t]*(?:\{[A-Za-z0-9 ,+\-]*[A-Za-z][A-Za-z0-9 ,+\-]*\}|[A-Za-z]{1,12}(?![A-Za-z]))"
+)
+_SCAN_MAX_FILLERS = 7
+_SCAN_GLUED_UNIT_RE = re.compile(r"(?:km|Mpc|Gpc|kpc|Gyr|Myr|meV|eV|mag)(?![A-Za-z])")
+# The number right after a parameter name is NOT that parameter's value when
+# it is a significance, a percentage, a multiplier, a count or an ordinal.
+_SCAN_NOT_A_VALUE_TAIL_RE = re.compile(
+    r"[ \t]*[-‐‑]?[ \t]*\\?(?:σ|sigma\b|standard[ \t]+deviations?\b)"
+    r"|[ \t]*(?:%|percent\b|per[ \t]+cent\b)"
+    r"|[ \t]*(?:×|x\b|times\b|-?fold\b)"
+    r"|[ \t]*/[ \t]*\d"
+    r"|[ \t]+(?:of[ \t]+(?:the|these|those|our|\d)|models?|data[ \t]*sets?|"
+    r"parameters?|chains?|bins?|points?|samples?|steps?|walkers?|runs?|"
+    r"probes?|measurements?|surveys?|experiments?|papers?|groups?|ways|"
+    r"orders?|different|independent|separate|free|extra|additional|"
+    r"redshifts?|tracers?|epochs?)\b",
+    re.I,
+)
+_SCAN_UNIT = (
+    r"(?:km[ \t]*(?:/[ \t]*)?s(?:ec)?(?:\^?\{?-1\}?|⁻¹)?[ \t]*(?:/[ \t]*)?Mpc(?:\^?\{?-1\}?|⁻¹)?"
+    r"|Mpc(?:[ \t]*/[ \t]*h)?|Gpc|Gyr|meV|eV|mag)"
+)
+_SCAN_UNIT_THEN_ERROR_RE = re.compile(
+    rf"(?:[ \t]*{_SCAN_UNIT})?{_UNCERTAINTY_SEPARATOR}"
+    r"([-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?)",
+    re.I,
+)
+_SCAN_RANGE_INTRO_RE = re.compile(
+    r"(?:(?:lies|ranges?|is|are|falls?|varies)[ \t]+)?"
+    r"(?:between|from|in[ \t]+the[ \t]+(?:range|interval)(?:[ \t]+of)?|"
+    r"within[ \t]+the[ \t]+range(?:[ \t]+of)?|spans?|spanning)[ \t]+(?:[\[(][ \t]*)?"
+    rf"{_NUM}[ \t]*(?:and|to|[-–—,]|\.\.\.?)[ \t]*{_NUM}(?![A-Za-z0-9_])",
+    re.I,
+)
+_SCAN_RANGE_TAIL_RE = re.compile(
+    rf"[ \t]*(?:[–—]|-(?=[ \t]*\d)|to\b|\.\.\.?)[ \t]*{_NUM}(?![A-Za-z0-9_])", re.I
+)
+_SCAN_SPELLED_VALUE_RE = re.compile(
+    rf"({_NUMBER_WORD_TOKEN}(?:[-\s]{_NUMBER_WORD_TOKEN})?"
+    rf"(?:\s+point\s+{_NUMBER_WORD_TOKEN}(?:\s+{_NUMBER_WORD_TOKEN})*)?)\b",
+    re.I,
+)
+_SCAN_REVERSE_FORM_RE = re.compile(
+    rf"(?<![A-Za-z0-9_.]){_NUM}(?P<unit>[ \t]*{_SCAN_UNIT})?[ \t]+"
+    r"(?:(?:is|was|are|were|has[ \t]+been|have[ \t]+been)[ \t]+)?"
+    r"(?:(?:obtained|found|measured|inferred|derived|recovered|preferred|favou?red|"
+    r"reported|quoted|adopted|assumed|used|estimated|determined)[ \t]+)?"
+    r"(?:for|as)[ \t]+"
+    r"(?:(?:the|a|an|our|its|their)[ \t]+)?"
+    r"(?:(?:value|estimate|measurement)[ \t]+of[ \t]+(?:(?:the|a|an)[ \t]+)?)?"
+    r"(?:(?:best[-\s]?fit|median|mean|central|inferred|derived|present[-\s]day)[ \t]+)?$",
+    re.I,
+)
+_SOFT_LABEL_FIDUCIAL_QUALIFIER_RE = re.compile(
+    r"(?:fiducial|assumed|adopted|reference|input|fixed)[ \t]+(?:value[ \t]+of[ \t]+)?"
+    r"(?:the[ \t]+)?$",
+    re.I,
+)
+_DIMENSIONLESS_HUBBLE_QUALIFIER_RE = re.compile(
+    r"(?:dimensionless|reduced|normali[sz]ed)[ \t]+$", re.I
+)
+# Model-defining constants: "w = -1" is the cosmological constant and
+# "Omega_k = 0" is spatial flatness.  Stated without an uncertainty they define
+# the model rather than report a measurement.
+_DEFINITIONAL_MODEL_VALUES: dict[str, float] = {
+    "cosmology_w": -1.0,
+    "cosmology_omegak": 0.0,
+}
+# Labels whose value duplicates may overlap an existing typed claim must not
+# start with "cosmology_": the overlap de-duplication prefers that prefix.
+_PARAM_RANGE_LABEL = "param_range_endpoint"
+_PARAM_TABLE_LABEL = "param_table_value"
+_PARAM_LIST_LABEL = "param_list_value"
+# "H0, Omega_m and sigma8 are 67.4, 0.315 and 0.811 respectively"
+_ALIAS_LIST_SEPARATOR_RE = re.compile(
+    r"[ \t]*(?:,[ \t]*(?:and|&)?|and|&|/)[ \t]*(?:the[ \t]+)?", re.I
+)
+_VALUE_LIST_SEPARATOR_RE = re.compile(r"[ \t]*(?:,[ \t]*(?:and|&)?|;|and|&)[ \t]*", re.I)
+_VALUE_LIST_UNIT_RE = re.compile(rf"[ \t]*{_SCAN_UNIT}", re.I)
+
+_SIGMA_EXTRA_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # "4.2-sigma", "5-σ", "4.2\sigma"
+    re.compile(rf"(?<![A-Za-z0-9_.]){_NUM}[ \t]*(?:-[ \t]*\\?|\\)(?:σ|sigma)\b", re.I),
+    # "4.2 standard deviations"
+    re.compile(rf"(?<![A-Za-z0-9_.]){_NUM}[ \t]*-?[ \t]*standard[-\s]+deviations?\b", re.I),
+    # Round-1 review item 1: "5.3 s.d.", "5.3 std. dev."
+    re.compile(
+        rf"(?<![A-Za-z0-9_.]){_NUM}[ \t]*-?[ \t]*(?:s\.[ \t]?d\.|std\.?[ \t]*dev(?:iations?|s)?\b)",
+        re.I,
+    ),
+)
+_SPELLED_SIGMA_RE = re.compile(
+    rf"\b({_NUMBER_WORD_TOKEN}(?:[-\s]{_NUMBER_WORD_TOKEN})?"
+    rf"(?:\s+point\s+{_NUMBER_WORD_TOKEN}(?:\s+{_NUMBER_WORD_TOKEN})*)?)"
+    r"[-\s]*(?:σ|sigma|standard[-\s]+deviations?)\b",
+    re.I,
+)
+
+
+def _scan_number_is_value(text: str, match: re.Match[str], *, via_paren: bool,
+                          explicit_symbol: bool) -> bool:
+    raw = match.group(1)
+    end = match.end()
+    if end < len(text):
+        nxt = text[end]
+        if nxt.isalpha() or nxt == "_":
+            if not _SCAN_GLUED_UNIT_RE.match(text, end):
+                return False
+        elif nxt == "." and end + 1 < len(text) and text[end + 1].isdigit():
+            return False
+    if _SCAN_NOT_A_VALUE_TAIL_RE.match(text, end):
+        return False
+    is_integer = raw.lstrip("+-").isdigit()
+    if is_integer and not explicit_symbol:
+        magnitude = int(raw.lstrip("+-"))
+        if len(raw.lstrip("+-")) == 4 and 1900 <= magnitude <= 2100:
+            return False  # "(2018)", "H0 2018 release": a year, not a value
+        if via_paren and magnitude < 20:
+            return False  # "(1)", "(2)": equation / footnote markers
+    return True
+
+
+def _scan_alias_values(
+    text: str, pos: int, *, needs_connector: int
+) -> list[tuple[str, float, int, int]]:
+    """Find the value a parameter name is given, scanning right from ``pos``.
+
+    Returns ``(kind, value, start, end)`` tuples in transformed coordinates;
+    ``kind`` is ``central``, ``uncertainty`` or ``range``.
+    """
+
+    limit = min(len(text), pos + 120)
+    index = pos
+    # "the expansion rate (H0) is 67.4": the name closes a parenthetical.
+    while index < limit and text[index] in " \t":
+        index += 1
+    if index < limit and text[index] in ")]":
+        index += 1
+    # "H_0^{local} = 73.04": a superscript qualifier belongs to the name.
+    qualifier = _ALIAS_SUPERSCRIPT_RE.match(text, index)
+    if qualifier is not None and qualifier.end() <= limit:
+        index = qualifier.end()
+    fillers = 0
+    via_paren = False
+    explicit_symbol = False
+    last_was_symbol = False
+    while True:
+        while index < limit and text[index] in " \t":
+            index += 1
+        if last_was_symbol and index < limit and text[index] == "\n":
+            index += 1
+            while index < limit and text[index] in " \t":
+                index += 1
+        if index >= limit:
+            return []
+        if (
+            needs_connector == _ALIAS_ANY
+            or (needs_connector == _ALIAS_NEEDS_CONNECTOR and fillers)
+            or (needs_connector == _ALIAS_NEEDS_SYMBOL and explicit_symbol)
+        ):
+            number = _SCAN_NUM_RE.match(text, index)
+            if number is not None:
+                if not _scan_number_is_value(
+                    text, number, via_paren=via_paren, explicit_symbol=explicit_symbol
+                ):
+                    # "H0 (68% CL) = 67.4": a parenthetical that opens with a
+                    # non-value number is an aside; the value may follow it.
+                    close = text.find(")", index, min(limit, index + 40)) if via_paren else -1
+                    aside = text[index:close] if close != -1 else "\n"
+                    if "\n" in aside or "(" in aside:
+                        return []
+                    index = close + 1
+                    via_paren = False
+                    last_was_symbol = False
+                    continue
+                try:
+                    value = float(number.group(1))
+                except ValueError:
+                    return []
+                if not math.isfinite(value):
+                    return []
+                found = [("central", value, number.start(1), number.end(1))]
+                error = _SCAN_UNIT_THEN_ERROR_RE.match(text, number.end(1))
+                if error is not None:
+                    found.append(
+                        ("uncertainty", float(error.group(1)), error.start(1), error.end(1))
+                    )
+                else:
+                    tail = _SCAN_RANGE_TAIL_RE.match(text, number.end(1))
+                    if tail is not None and not _SCAN_NOT_A_VALUE_TAIL_RE.match(
+                        text, tail.end(1)
+                    ):
+                        found.append(("range", float(tail.group(1)), tail.start(1), tail.end(1)))
+                return found
+            spelled = _SCAN_SPELLED_VALUE_RE.match(text, index) if fillers else None
+            # A lone number word is ordinary prose ("H0 is one of ..."); only a
+            # spelled decimal or a multi-word number states a value.
+            if spelled is not None and len(spelled.group(1).replace("-", " ").split()) >= 2:
+                value = _spelled_number_to_float(spelled.group(1))
+                if value is not None and math.isfinite(value):
+                    return [("central", value, spelled.start(1), spelled.end(1))]
+        interval = _SCAN_RANGE_INTRO_RE.match(text, index)
+        if interval is not None:
+            return [
+                ("range", float(interval.group(1)), interval.start(1), interval.end(1)),
+                ("range", float(interval.group(2)), interval.start(2), interval.end(2)),
+            ]
+        filler = _VALUE_FILLER_RE.match(text, index)
+        if filler is None or fillers >= _SCAN_MAX_FILLERS:
+            return []
+        fillers += 1
+        last_was_symbol = filler.group("symbol") is not None
+        explicit_symbol = explicit_symbol or last_was_symbol
+        via_paren = filler.group("paren") is not None
+        index = filler.end()
+
+
+def _scan_alias_list_values(
+    text: str, pos: int, expected: int
+) -> list[tuple[float, int, int, tuple[float, int, int] | None]]:
+    """Values listed after a list of parameter names ("... are a, b and c").
+
+    Returns ``(value, start, end, uncertainty)`` per listed number.
+    """
+
+    limit = min(len(text), pos + 200)
+    index = pos
+    while index < limit and text[index] in " \t)]":
+        index += 1
+    fillers = 0
+    explicit_symbol = False
+    while True:
+        while index < limit and text[index] in " \t([":
+            index += 1
+        if index >= limit:
+            return []
+        if fillers and _SCAN_NUM_RE.match(text, index):
+            break
+        filler = _VALUE_FILLER_RE.match(text, index)
+        if filler is None or fillers >= _SCAN_MAX_FILLERS:
+            return []
+        fillers += 1
+        explicit_symbol = explicit_symbol or filler.group("symbol") is not None
+        index = filler.end()
+    values: list[tuple[float, int, int, tuple[float, int, int] | None]] = []
+    while len(values) < expected + 2:
+        number = _SCAN_NUM_RE.match(text, index)
+        if number is None or not _scan_number_is_value(
+            text, number, via_paren=False, explicit_symbol=explicit_symbol
+        ):
+            break
+        value = float(number.group(1))
+        if not math.isfinite(value):
+            break
+        index = number.end(1)
+        uncertainty: tuple[float, int, int] | None = None
+        error = _SCAN_UNIT_THEN_ERROR_RE.match(text, index)
+        if error is not None:
+            uncertainty = (float(error.group(1)), error.start(1), error.end(1))
+            index = error.end(1)
+        unit = _VALUE_LIST_UNIT_RE.match(text, index)
+        if unit is not None:
+            index = unit.end()
+        values.append((value, number.start(1), number.end(1), uncertainty))
+        separator = _VALUE_LIST_SEPARATOR_RE.match(text, index)
+        if separator is None:
+            break
+        index = separator.end()
+        while index < limit and text[index] in " \t([":
+            index += 1
+    return values
+
+
+# ── Round-1 review item 1: fail-closed continuation of the prose scan ────────
+# The connector allow-list above cannot enumerate English: "is definitely
+# 73.2", "held at 73.04", "exceeds 73", "is not 67.4 but rather 73.04" all
+# ended the scan at the first unlisted word and produced no claim.  When the
+# strict scan finds nothing, the rest of the clause is searched for a number
+# that can be a value of the named parameter.  The checks below only remove
+# numbers that are demonstrably something else (another symbol's value, a
+# count, a reference, a year, a formula operand, a magnitude the parameter
+# cannot take); everything else is a claim.
+_LOOSE_VALUE_RANGES: dict[str, tuple[float, float]] = {
+    "cosmology_h0": (20.0, 150.0),
+    "cosmology_little_h": (0.2, 1.5),
+    "cosmology_om0": (0.01, 1.5),
+    "cosmology_omegal": (0.0, 1.5),
+    "cosmology_omegab": (0.001, 0.5),
+    "cosmology_omegac": (0.01, 1.5),
+    "cosmology_omegak": (-1.0, 1.0),
+    "cosmology_ombh2": (0.001, 0.1),
+    "cosmology_omch2": (0.01, 0.5),
+    "cosmology_ommh2": (0.01, 0.6),
+    "cosmology_sigma8": (0.2, 2.0),
+    "cosmology_s8": (0.2, 2.0),
+    "cosmology_fsigma8": (0.05, 1.5),
+    "cosmology_w": (-5.0, 1.0),
+    "cosmology_w0": (-5.0, 1.0),
+    "cosmology_wa": (-10.0, 10.0),
+    "cosmology_ns": (0.5, 1.5),
+    "cosmology_tau": (0.001, 0.5),
+    "cosmology_rd": (50.0, 250.0),
+    "cosmology_rs": (50.0, 250.0),
+    "cosmology_rdh": (50.0, 200.0),
+    "cosmology_h0rd": (3000.0, 20000.0),
+    "cosmology_mnu": (0.0, 5000.0),
+    "cosmology_neff": (1.0, 10.0),
+    "cosmology_age": (1.0, 30.0),
+    "cosmology_as_log": (1.0, 5.0),
+    "cosmology_as": (1e-10, 1e-8),
+    "cosmology_mb": (-25.0, -15.0),
+    "cosmology_bao_ratio": (1.0, 60.0),
+}
+# Parameters commonly quoted as whole numbers ("H0 exceeds 73").  For the
+# dimensionless ones an unsigned integer in prose is a count or an index.
+_LOOSE_INTEGER_LABELS: frozenset[str] = frozenset({
+    "cosmology_h0", "cosmology_rd", "cosmology_rs", "cosmology_rdh",
+    "cosmology_h0rd", "cosmology_age",
+})
+_PARAM_CONTRAST_LABEL = "param_contrast_value"
+_LOOSE_SCAN_WINDOW = 160
+_LOOSE_CLAUSE_END_RE = re.compile(r"[.!?](?=[\s\"')\]]|$)|[;\n|]")
+_LOOSE_NUM_RE = re.compile(rf"(?<![A-Za-z0-9_.]){_NUM}")
+# "z = 0.51", "k < 0.2", "redshift 0.4": the number belongs to another symbol.
+_LOOSE_OTHER_SYMBOL_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_])[A-Za-zχℓ][\w{}^\\]{0,15}[ \t]*[=≈≃~<>≤≥][ \t]*"
+    r"|\bredshifts?[ \t]+(?:of[ \t]+|bins?[ \t]+)?"
+    r"|\bz[ \t]+)$"
+)
+_LOOSE_FORMULA_BEFORE_RE = re.compile(r"(?:[/^*×·][ \t]*|\bunits?[ \t]+of[ \t]+|[A-Za-z0-9]-)$")
+_LOOSE_NEGATION_BEFORE_RE = re.compile(
+    r"\b(?:not|never|no[ \t]+longer|rather[ \t]+than|instead[ \t]+of|as[ \t]+opposed[ \t]+to)"
+    r"[ \t]+(?:(?:exactly|just|about|around|only|simply|at|the)[ \t]+)*$",
+    re.I,
+)
+# A prior, bound or scan range is configuration, not the parameter's value.
+# Prior bounds are not part of the numeric universe either, so the numbers of
+# "the H0 prior is uniform between 60 and 80" stay non-claims as before.  The
+# exemption ends at the next assertion ("…, given the flat prior, is 73.04").
+_LOOSE_RANGE_CUE_RE = re.compile(
+    r"\b(?:priors?|bounds?|bounded|ranges?|ranging|interval|grid|uniform|"
+    r"allowed|sampled|varied|vary|varies|between|scan(?:ned)?|window)\b",
+    re.I,
+)
+_LOOSE_ASSERTION_AFTER_CUE_RE = re.compile(
+    r"\b(?:is|was|are|were|equals?|gives?|yields?|comes?|came|turns?|becomes?|remains?)\b|=",
+    re.I,
+)
+_LOOSE_PRIOR_BEFORE_ALIAS_RE = re.compile(
+    r"\b(?:priors?|bounds?|range|grid)[ \t]+(?:on|for|of|over|in)[ \t]+(?:the[ \t]+)?$", re.I
+)
+_LOOSE_PRIOR_SUBJECT_RE = re.compile(
+    r"[ \t]*(?:(?:gaussian|flat|uniform|log-?uniform|top-?hat|wide|narrow|broad|"
+    r"informative|default)[ \t]+)?(?:priors?|bounds?|range|grid|interval)\b",
+    re.I,
+)
+
+
+def _loose_number_is_configuration(between: str) -> bool:
+    """True when the text since the parameter name ends in a prior/range cue."""
+
+    cue: re.Match[str] | None = None
+    for cue in _LOOSE_RANGE_CUE_RE.finditer(between):
+        pass
+    return cue is not None and not _LOOSE_ASSERTION_AFTER_CUE_RE.search(between[cue.end():])
+# An integer that counts things: "37 SN Ia hosts", "20 years", "6 free
+# parameters".  Up to two modifiers may sit before the plural noun, but not a
+# function word ("73 in all analyses" is a value) and not a spelled-out unit.
+_LOOSE_INTEGER_NOUN_RE = re.compile(
+    r"(?:[ \t]+|-)"
+    r"(?:(?!(?:in|at|and|or|for|of|with|by|from|to|the|a|an|as|per|on|is|are|was|were|"
+    r"but|while|which|that|km|Mpc|Gyr|kilomet(?:er|re)s?|megaparsecs?)\b)"
+    r"[A-Za-z][\w\-]*[ \t]+){0,2}"
+    r"(?!(?:this|is|was|has|its|as|versus|plus|minus|less|unless|across|whereas|thus|"
+    r"always|perhaps|units|kilometers|kilometres|megaparsecs|gigayears)\b)"
+    r"(?:[A-Za-z]{3,}s\b|(?:parameter|point|year|bin|sample|step|walker|model|"
+    r"dimensional|data|free|page|month|day|term|order|dataset|probe|chain|degree)\b)"
+)
+_LOOSE_UNCERTAINTY_RE = re.compile(
+    rf"(?:[ \t]*{_SCAN_UNIT})?[ \t,]*(?:(?:with|and|plus)[ \t]+)?(?:(?:an?|the|its)[ \t]+)?"
+    r"(?:(?:1[ \t-]?(?:σ|sigma)|statistical|total|quoted)[ \t]+)?"
+    r"(?:uncertainty|error(?:[ \t]+bar)?|standard[ \t]+error)[ \t]+"
+    r"(?:(?:of|near|around|about|approximately|roughly|is|being|≈|~|=)[ \t]*)*"
+    rf"{_NUM}(?![A-Za-z0-9_]|\.\d)",
+    re.I,
+)
+
+
+def _loose_number_is_candidate(text: str, clause_start: int, number: re.Match[str]) -> str:
+    """Classify a number met while continuing past an unknown word.
+
+    Returns ``"value"``, ``"skip"`` (not a value; keep looking) or ``"stop"``
+    (the rest of the clause belongs to another symbol).
+    """
+
+    start = number.start(1)
+    before = text[clause_start:start]
+    if _LOOSE_OTHER_SYMBOL_RE.search(before):
+        return "stop"
+    if _LOOSE_FORMULA_BEFORE_RE.search(before) or _DRAFT_REFERENCE_PREFIX_RE.search(before[-24:]):
+        return "skip"
+    if not _scan_number_is_value(text, number, via_paren=False, explicit_symbol=False):
+        return "skip"
+    after = text[number.end(1):number.end(1) + 24]
+    if re.match(r"[ \t]*(?:\)[ \t]*\^|h\b)", after):
+        return "skip"  # "(Ωm/0.3)^0.5", "100 h km/s/Mpc"
+    raw = number.group(1)
+    if raw.isdigit() and _LOOSE_INTEGER_NOUN_RE.match(after):
+        return "skip"  # "20 years", "6 free parameters"
+    return "value"
+
+
+def _loose_value_fits_label(label: str, raw: str, value: float) -> bool:
+    base = label.removesuffix("_fiducial")
+    bounds = _LOOSE_VALUE_RANGES.get(base)
+    if bounds is None:
+        # No magnitude prior (ΔAIC, χ²/dof, distances): a decimal or a signed
+        # number only, never a bare integer.
+        return "." in raw or raw[:1] in "+-"
+    if not bounds[0] <= value <= bounds[1]:
+        return False
+    if raw.isdigit() and base not in _LOOSE_INTEGER_LABELS:
+        return False
+    return True
+
+
+def _loose_alias_values(
+    text: str, pos: int, label: str, *, alias_start: int, clause_limit: int
+) -> list[tuple[str, float, int, int]]:
+    """Fail-closed fallback of ``_scan_alias_values`` (round-1 review item 1).
+
+    ``kind`` is ``central``, ``uncertainty``, ``range`` or ``contrast`` (the
+    rejected value of "not X but Y": still a number that needs support).
+    """
+
+    limit = min(len(text), pos + _LOOSE_SCAN_WINDOW, clause_limit)
+    clause_end = _LOOSE_CLAUSE_END_RE.search(text, pos, limit)
+    if clause_end is not None:
+        limit = clause_end.start()
+    if _LOOSE_PRIOR_BEFORE_ALIAS_RE.search(
+        text[max(0, alias_start - 40):alias_start]
+    ) or _LOOSE_PRIOR_SUBJECT_RE.match(text, pos):
+        return []  # the sentence is about the prior, not the parameter value
+    found: list[tuple[str, float, int, int]] = []
+    for number in _LOOSE_NUM_RE.finditer(text, pos, limit):
+        start, end = number.span(1)
+        verdict = _loose_number_is_candidate(text, pos, number)
+        if verdict == "stop":
+            break
+        raw = number.group(1)
+        try:
+            value = float(raw)
+        except ValueError:
+            continue
+        if verdict == "skip" or not math.isfinite(value):
+            continue
+        if not _loose_value_fits_label(label, raw, value):
+            continue
+        between = text[pos:start]
+        if _loose_number_is_configuration(between):
+            continue
+        if _LOOSE_NEGATION_BEFORE_RE.search(between):
+            found.append(("contrast", value, start, end))
+            continue
+        found.append(("central", value, start, end))
+        error = _SCAN_UNIT_THEN_ERROR_RE.match(text, end)
+        if error is not None:
+            found.append(("uncertainty", float(error.group(1)), error.start(1), error.end(1)))
+        else:
+            tail = _SCAN_RANGE_TAIL_RE.match(text, end)
+            if tail is not None and not _SCAN_NOT_A_VALUE_TAIL_RE.match(text, tail.end(1)):
+                found.append(("range", float(tail.group(1)), tail.start(1), tail.end(1)))
+        break
+    return found
+
+
+def _loose_list_values(
+    text: str, pos: int, labels: list[str], *, clause_limit: int
+) -> list[tuple[str, float, int, int]]:
+    """Fail-closed fallback for a list of names ("H0 and Ωm are definitely …").
+
+    Each number takes the first still-unused listed parameter whose magnitude
+    it can have; a decimal that fits none is still a listed value (flat).
+    """
+
+    limit = min(len(text), pos + _LOOSE_SCAN_WINDOW, clause_limit)
+    clause_end = _LOOSE_CLAUSE_END_RE.search(text, pos, limit)
+    if clause_end is not None:
+        limit = clause_end.start()
+    remaining = list(labels)
+    found: list[tuple[str, float, int, int]] = []
+    for number in _LOOSE_NUM_RE.finditer(text, pos, limit):
+        verdict = _loose_number_is_candidate(text, pos, number)
+        if verdict == "stop":
+            break
+        if verdict == "skip":
+            continue
+        raw = number.group(1)
+        value = float(raw)
+        if not math.isfinite(value):
+            continue
+        if _loose_number_is_configuration(text[pos:number.start(1)]):
+            continue
+        chosen = next(
+            (label for label in remaining if _loose_value_fits_label(label, raw, value)),
+            None,
+        )
+        if chosen is not None:
+            remaining.remove(chosen)
+        elif "." in raw:
+            chosen = _PARAM_LIST_LABEL
+        if chosen is not None:
+            found.append((chosen, value, number.start(1), number.end(1)))
+        if len(found) >= len(labels) + 2:
+            break
+    return found
+
+
+def _alias_matches(text: str) -> list[tuple[str, int, int, int]]:
+    """Non-overlapping parameter-name matches, highest-priority alias first."""
+
+    taken: list[tuple[int, int]] = []
+    found: list[tuple[str, int, int, int]] = []
+    for label, pattern, needs_connector in _PARAMETER_ALIASES:
+        for match in pattern.finditer(text):
+            start, end = match.span()
+            if any(start < t_end and end > t_start for t_start, t_end in taken):
+                continue
+            taken.append((start, end))
+            found.append((label, start, end, needs_connector))
+    return found
+
+
+def _qualified_alias_label(text: str, label: str, start: int) -> str:
+    before = text[max(0, start - 40):start]
+    if label == "cosmology_h0" and _DIMENSIONLESS_HUBBLE_QUALIFIER_RE.search(before):
+        return "cosmology_little_h"
+    if label in _SOFT_TYPED_COSMO_LABELS and _SOFT_LABEL_FIDUCIAL_QUALIFIER_RE.search(before):
+        return f"{label}_fiducial"
+    return label
+
+
+def _prose_parameter_claims(text: str, bmap: list[int]) -> list[Claim]:
+    """Claims for parameter values stated in prose around a parameter name."""
+
+    claims: list[Claim] = []
+
+    def add(label: str, value: float, start: int, end: int) -> None:
+        claims.append(Claim(
+            label=label,
+            raw=text[start:end].strip(),
+            value=value,
+            start=bmap[start],
+            end=bmap[end],
+        ))
+
+    matches = sorted(_alias_matches(text), key=lambda item: item[1])
+    list_tail_starts: set[int] = set()
+    group: list[tuple[str, int, int, int]] = []
+    for position, match in enumerate(matches):
+        group.append(match)
+        following = matches[position + 1] if position + 1 < len(matches) else None
+        if following is not None and _ALIAS_LIST_SEPARATOR_RE.fullmatch(
+            text[match[2]:following[1]]
+        ):
+            continue
+        if len(group) >= 2:
+            # A list of names shares one list of values: bind positionally,
+            # never the first number to the last name.
+            list_tail_starts.add(match[1])
+            listed = _scan_alias_list_values(text, match[2], len(group))
+            if not listed:
+                # Round-1 review item 1: "H0 and Ωm are definitely 73.04 and
+                # 0.334" — an unknown word must not hide the listed values.
+                tail_limit = following[1] if following is not None else len(text)
+                for list_label, value, value_start, value_end in _loose_list_values(
+                    text, match[2], [item[0] for item in group], clause_limit=tail_limit
+                ):
+                    add(list_label, value, value_start, value_end)
+            for slot, (value, value_start, value_end, uncertainty) in enumerate(listed):
+                typed = len(listed) == len(group)
+                label = group[slot][0] if typed else _PARAM_LIST_LABEL
+                add(label, value, value_start, value_end)
+                if uncertainty is not None:
+                    add(
+                        f"{label}_uncertainty" if typed else _PARAM_LIST_LABEL,
+                        uncertainty[0],
+                        value_start,
+                        uncertainty[2],
+                    )
+        group = []
+
+    def emit(
+        label: str, start: int, found: list[tuple[str, float, int, int]], *, narrow: bool = False
+    ) -> None:
+        # ``narrow``: the fail-closed scan may sit a whole clause away from
+        # the name, so its claim spans only the number (what gets redacted).
+        centrals = [item for item in found if item[0] == "central"]
+        if narrow and centrals:
+            start = centrals[0][2]
+        if centrals and not any(item[0] == "uncertainty" for item in found):
+            # "… is 73.04 with an uncertainty near 1.04"
+            stated = _LOOSE_UNCERTAINTY_RE.match(text, centrals[-1][3])
+            if stated is not None:
+                found = [*found, ("uncertainty", float(stated.group(1)), stated.start(1), stated.end(1))]
+        for kind, value, value_start, value_end in found:
+            if kind == "central":
+                add(label, value, start, value_end)
+            elif kind == "uncertainty":
+                add(f"{label}_uncertainty", value, start, value_end)
+            elif kind == "contrast":
+                add(_PARAM_CONTRAST_LABEL, value, value_start, value_end)
+            else:
+                add(_PARAM_RANGE_LABEL, value, value_start, value_end)
+
+    def is_definitional(label: str, found: list[tuple[str, float, int, int]]) -> bool:
+        return (
+            len(found) == 1
+            and found[0][0] == "central"
+            and _DEFINITIONAL_MODEL_VALUES.get(label) == found[0][1]
+        )
+
+    for position, (label, start, end, needs_connector) in enumerate(matches):
+        if start in list_tail_starts:
+            continue
+        label = _qualified_alias_label(text, label, start)
+        found = _scan_alias_values(text, end, needs_connector=needs_connector)
+        if found and is_definitional(label, found):
+            continue
+        emit(label, start, found)
+        if found:
+            continue
+        loose: list[tuple[str, float, int, int]] = []
+        if needs_connector != _ALIAS_NEEDS_SYMBOL:
+            next_start = matches[position + 1][1] if position + 1 < len(matches) else len(text)
+            loose = _loose_alias_values(
+                text, end, label, alias_start=start, clause_limit=next_start
+            )
+            if loose and is_definitional(label, loose):
+                continue
+        # "67.4 km/s/Mpc for the Hubble constant", "0.315 for Omega_m"
+        reverse = _SCAN_REVERSE_FORM_RE.search(text[max(0, start - 120):start])
+        # A bare integer before "for" is usually a reference ("Figure 2 for
+        # the H0 discussion"), so the reversed form needs a decimal or a unit.
+        if (
+            reverse is not None
+            and (reverse.group("unit") or "." in reverse.group(1))
+            and not _DRAFT_REFERENCE_PREFIX_RE.search(
+                text[max(0, start - 120):max(0, start - 120) + reverse.start(1)]
+            )
+        ):
+            offset = max(0, start - 120)
+            try:
+                value = float(reverse.group(1))
+            except ValueError:
+                continue
+            if math.isfinite(value):
+                add(label, value, offset + reverse.start(1), end)
+                continue
+        emit(label, start, loose, narrow=True)
+    return claims
+
+
+_TABLE_CELL_VALUE_RE = re.compile(rf"^[ \t*`~≈=]*{_NUM}(?![A-Za-z0-9_])")
+_TABLE_SEPARATOR_ROW_RE = re.compile(r"^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(?:\|[ \t]*:?-{2,}:?[ \t]*)*\|?[ \t]*$")
+_TABLE_NUMBER_RE = re.compile(rf"(?<![A-Za-z0-9_.]){_NUM}(?![A-Za-z0-9_])")
+_TABLE_VALUE_CELL_NOISE_RE = re.compile(
+    rf"{_NUM}|{_SCAN_UNIT}|σ|sigma|\b(?:CL|CI|HDI|dex|K)\b", re.I
+)
+_TABLE_LABEL_NOISE_RE = re.compile(
+    r"\([^()\n]*\)|\[[^\[\]\n]*\]|[*`:]"
+    r"|\b(?:mean|median|best[-\s]?fit|bestfit|value|estimate|posterior|central|"
+    r"map|mle|parameter|this[ \t]+work)\b",
+    re.I,
+)
+
+
+def _table_cells(text: str, line_start: int, line_end: int) -> list[tuple[int, int]]:
+    """Cell spans of one Markdown table row (outer pipes ignored)."""
+
+    spans: list[tuple[int, int]] = []
+    cell_start = line_start
+    for index in range(line_start, line_end):
+        if text[index] == "|":
+            spans.append((cell_start, index))
+            cell_start = index + 1
+    spans.append((cell_start, line_end))
+    if spans and not text[spans[0][0]:spans[0][1]].strip():
+        spans = spans[1:]
+    if spans and not text[spans[-1][0]:spans[-1][1]].strip():
+        spans = spans[:-1]
+    return spans
+
+
+def _table_cell_alias(text: str, span: tuple[int, int]) -> str | None:
+    """Parameter label a table cell names, if it names exactly one."""
+
+    cell = text[span[0]:span[1]]
+    matches = _alias_matches(cell)
+    labels = {label for label, _start, _end, _needs in matches}
+    if len(labels) != 1:
+        return None
+    remainder = list(cell)
+    for _label, start, end, _needs in matches:
+        remainder[start:end] = " " * (end - start)
+    if any(ch.isalnum() for ch in _TABLE_LABEL_NOISE_RE.sub(" ", "".join(remainder))):
+        return None
+    return labels.pop()
+
+
+def _table_parameter_claims(text: str, bmap: list[int]) -> list[Claim]:
+    """Claims for parameter values laid out in Markdown tables.
+
+    Two layouts are covered: a parameter name in the first cell of a row, and
+    parameter names in the header row with values in the cells below.  The
+    first number of the first numeric cell is the parameter's central value
+    (same label as the prose form); every other number in the row must still
+    be a tool-returned number (flat check).
+    """
+
+    claims: list[Claim] = []
+    lines: list[tuple[int, int]] = []
+    cursor = 0
+    for line in text.split("\n"):
+        lines.append((cursor, cursor + len(line)))
+        cursor += len(line) + 1
+
+    def add(label: str, value: float, start: int, end: int, raw_start: int) -> None:
+        claims.append(Claim(
+            label=label,
+            raw=text[raw_start:end].strip(),
+            value=value,
+            start=bmap[start],
+            end=bmap[end],
+        ))
+
+    def cell_numbers(span: tuple[int, int]) -> list[re.Match[str]]:
+        cell = text[span[0]:span[1]]
+        # Only cells made of numbers, punctuation and units are value cells;
+        # a note cell ("Planck 2018 prior") is prose, not a table value.
+        if any(ch.isalpha() for ch in _TABLE_VALUE_CELL_NOISE_RE.sub(" ", cell)):
+            return []
+        return [
+            match
+            for match in _TABLE_NUMBER_RE.finditer(cell)
+            if not cell[match.end():].lstrip(" \t").startswith("%")
+        ]
+
+    header_labels: list[str | None] = []
+    previous_was_table = False
+    for line_start, line_end in lines:
+        line = text[line_start:line_end]
+        if "|" not in line:
+            header_labels = []
+            previous_was_table = False
+            continue
+        if _TABLE_SEPARATOR_ROW_RE.match(line):
+            previous_was_table = True
+            continue
+        cells = _table_cells(text, line_start, line_end)
+        if len(cells) < 2:
+            header_labels = []
+            previous_was_table = False
+            continue
+        cell_labels = [_table_cell_alias(text, span) for span in cells]
+        has_numeric_cell = any(
+            _TABLE_CELL_VALUE_RE.match(text[span[0]:span[1]]) for span in cells
+        )
+        if not previous_was_table and not has_numeric_cell:
+            # First row of a table: remember which columns name a parameter.
+            header_labels = cell_labels
+            previous_was_table = True
+            continue
+        previous_was_table = True
+        row_label = cell_labels[0]
+        column_labels = header_labels if len(header_labels) == len(cells) else []
+        row_is_matrix = row_label is not None and any(
+            label is not None for label in column_labels[1:]
+        )
+        central_done = False
+        for column, span in enumerate(cells):
+            if column == 0 and row_label is not None:
+                continue
+            numbers = cell_numbers(span)
+            if not numbers:
+                continue
+            column_label = column_labels[column] if column_labels else None
+            starts_with_value = _TABLE_CELL_VALUE_RE.match(text[span[0]:span[1]]) is not None
+            for position, number in enumerate(numbers):
+                value = float(number.group(1))
+                if not math.isfinite(value):
+                    continue
+                start = span[0] + number.start(1)
+                end = span[0] + number.end(1)
+                typed_label: str | None = None
+                if position == 0 and starts_with_value and not row_is_matrix:
+                    if column_label is not None:
+                        typed_label = column_label
+                    elif row_label is not None and not central_done:
+                        typed_label = row_label
+                        central_done = True
+                if typed_label is not None:
+                    add(typed_label, value, start, end, start)
+                elif row_label is not None or column_label is not None:
+                    add(_PARAM_TABLE_LABEL, value, start, end, start)
+    return claims
+
+
+# ── Round-1 review item 3: code regions are rendered verbatim ───────────────
+# Fenced blocks with a language tag and call/JSON-shaped spans are stripped
+# before the prose patterns run, which hid `{"H0": 73.04}` and a Python
+# `H0 = 73.04  # measured` from the gate although the reader sees both.
+# Only parameter-named assignments, significance keys and "±" pairs are read
+# here; schema numbers, query limits and call arguments stay interface text.
+_CODE_KEY_VALUE_RE = re.compile(
+    r"(?<![A-Za-z0-9_.\\])(?P<quote>[\"']?)"
+    r"(?P<key>[A-Za-zΩωσχτΛΣ\\][A-Za-z0-9_^{}\\ΩωσχτΛΣ]{0,40})(?P=quote)"
+    r"[ \t]*(?:[:=])[ \t]*[\"']?"
+    rf"{_NUM}(?![A-Za-z0-9_]|\.\d)"
+)
+_CODE_KEY_STAT_SUFFIX_RE = re.compile(
+    r"_(?:median|mean|best|bestfit|best_fit|map|mle|value|val|fit|post|posterior|central)$",
+    re.I,
+)
+_CODE_SIGNIFICANCE_KEY_RE = re.compile(
+    r"^(?:(?:[a-z0-9]+_)*(?:n_?sigmas?|significance|tension_sigma|sigma_tension)"
+    r"|(?:[a-z0-9]+_)*(?:tension|preference|detection|discrepancy|evidence)"
+    r"(?:_(?:in_)?(?:n_?)?sigmas?|_significance)?)$",
+    re.I,
+)
+_CODE_PAIR_RE = re.compile(
+    rf"(?<![A-Za-z0-9_.]){_NUM}[ \t]*(?:±|\+/-)[ \t]*"
+    r"([-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?)(?![A-Za-z0-9_]|\.\d)"
+)
+
+
+def _code_key_label(key: str) -> str | None:
+    """Parameter label of a code/JSON key that names exactly one parameter."""
+
+    for candidate in (key, _CODE_KEY_STAT_SUFFIX_RE.sub("", key)):
+        for label, start, end, _needs in _alias_matches(candidate):
+            if start == 0 and end == len(candidate):
+                return label
+    return None
+
+
+def _inside_call_arguments(line: str, offset: int) -> bool:
+    """True when ``offset`` sits inside the parentheses of a call."""
+
+    depth: list[bool] = []
+    for index, char in enumerate(line[:offset]):
+        if char == "(":
+            depth.append(index > 0 and (line[index - 1].isalnum() or line[index - 1] in "_."))
+        elif char == ")" and depth:
+            depth.pop()
+    return any(depth)
+
+
+def _code_region_claims(text: str) -> list[Claim]:
+    """Parameter values, significances and error pairs stated inside code.
+
+    ``text`` is the reply after the one-to-one character translation, so the
+    offsets are offsets into the original reply.
+    """
+
+    claims: list[Claim] = []
+    regions = [match.span() for match in _FENCED_CODE_RE.finditer(text)]
+    regions.extend(
+        match.span()
+        for match in _INLINE_CODE_RE.finditer(text)
+        if not any(match.start() < end and match.end() > start for start, end in regions)
+    )
+    for region_start, region_end in regions:
+        region = text[region_start:region_end]
+        for match in _CODE_KEY_VALUE_RE.finditer(region):
+            line_start = region.rfind("\n", 0, match.start()) + 1
+            if _inside_call_arguments(region[line_start:match.start() + 1], match.start() - line_start):
+                continue
+            key = match.group("key")
+            raw = match.group(match.lastindex or 3)
+            try:
+                value = float(raw)
+            except ValueError:
+                continue
+            if not math.isfinite(value):
+                continue
+            label = _code_key_label(key)
+            if label is not None:
+                if _DEFINITIONAL_MODEL_VALUES.get(label) == value:
+                    continue
+                bounds = _LOOSE_VALUE_RANGES.get(label)
+                if bounds is not None and not bounds[0] <= value <= bounds[1]:
+                    continue
+            elif _CODE_SIGNIFICANCE_KEY_RE.match(key):
+                label = "significance_sigma"
+            else:
+                continue
+            claims.append(Claim(
+                label=label,
+                raw=match.group(0).strip(),
+                value=value,
+                start=region_start + match.start("key"),
+                end=region_start + match.end(),
+            ))
+        for match in _CODE_PAIR_RE.finditer(region):
+            for group in (1, 2):
+                value = float(match.group(group))
+                if math.isfinite(value):
+                    claims.append(Claim(
+                        label=f"value_with_error.g{group}",
+                        raw=match.group(0).strip(),
+                        value=value,
+                        start=region_start + match.start(),
+                        end=region_start + match.end(),
+                    ))
+    return claims
+
+
+# ── Round-1 review item 1: shares and confidence levels given in percent ────
+# "Dark energy makes up 68.5% of the energy budget" states Ω_Λ = 0.685 and
+# "99.99994% confidence" states a five-sigma significance.  A decimal percent
+# in a clause about the cosmic inventory or a confidence level is a claim; a
+# tool value may be restated as a percentage (0.685 → 68.5%).  The standard
+# coverage levels of credible intervals are labels, not results.
+_PERCENT_SHARE_LABEL = "percent_share"
+_PERCENT_VALUE_RE = re.compile(
+    rf"(?<![A-Za-z0-9_.]){_NUM}[ \t]*(?:%|percent\b|per[ \t]+cent\b)", re.I
+)
+_PERCENT_CONTEXT_RE = re.compile(
+    r"\b(?:dark[-\s]energy|dark[-\s]matter|matter|baryon(?:s|ic)?|radiation|neutrinos?|"
+    r"energy[ \t]+budget|energy[ \t]+density|critical[ \t]+density|cosmic[ \t]+inventory|"
+    r"universe|confidence|significance|probability|certain(?:ty)?|chance|odds)\b",
+    re.I,
+)
+
+
+def _percent_share_claims(text: str, bmap: list[int]) -> list[Claim]:
+    claims: list[Claim] = []
+    for match in _PERCENT_VALUE_RE.finditer(text):
+        raw = match.group(1)
+        if "." not in raw:
+            continue
+        value = float(raw)
+        if not math.isfinite(value) or value in _DRAFT_COVERAGE_PERCENTS:
+            continue
+        if not _PERCENT_CONTEXT_RE.search(
+            _sentence_context_for_span(text, match.start(), match.end())
+        ):
+            continue
+        claims.append(Claim(
+            label=_PERCENT_SHARE_LABEL,
+            raw=match.group(0).strip(),
+            value=value,
+            start=bmap[match.start()],
+            end=bmap[match.end()],
+        ))
+    return claims
+
+
 def extract_claims(text: str) -> list[Claim]:
     """Scan a reply for astronomical numeric claims.
 
@@ -1024,6 +2453,41 @@ def extract_claims(text: str) -> list[Claim]:
                     end=bmap[span[1]],
                 ))
 
+    # Audit A1: significance written as "4.2-sigma", "4.2 standard deviations"
+    # or "five-sigma" is the same claim as "4.2σ".
+    extra_sigma_claims: list[Claim] = []
+    for sigma_pattern in _SIGMA_EXTRA_PATTERNS:
+        for match in sigma_pattern.finditer(text):
+            value = float(match.group(1))
+            if math.isfinite(value):
+                extra_sigma_claims.append(Claim(
+                    label="significance_sigma",
+                    raw=match.group(0).strip(),
+                    value=value,
+                    start=bmap[match.start()],
+                    end=bmap[match.end()],
+                ))
+    for match in _SPELLED_SIGMA_RE.finditer(text):
+        spelled_value = _spelled_number_to_float(match.group(1))
+        if spelled_value is not None and math.isfinite(spelled_value):
+            extra_sigma_claims.append(Claim(
+                label="significance_sigma",
+                raw=match.group(0).strip(),
+                value=spelled_value,
+                start=bmap[match.start()],
+                end=bmap[match.end()],
+            ))
+    # "1-sigma" / "two-sigma" / "one standard deviation" are overwhelmingly
+    # coverage labels ("the 1-sigma edge").  These newly recognised spellings
+    # count as a significance claim at the 1/2/3 levels only when the clause
+    # carries an explicit detection / tension cue; any other value always does.
+    for claim in extra_sigma_claims:
+        if claim.value in _INTERVAL_COVERAGE_SIGMA_LEVELS and not _SIGMA_DETECTION_CUE_RE.search(
+            _claim_clause(original_text, claim)[0]
+        ):
+            continue
+        claims.append(claim)
+
     # ``1σ`` in a confidence/uncertainty clause annotates interval coverage;
     # it is not a second, detection-significance result.  Drop only that
     # generic significance match, leaving the typed central/error claims (and
@@ -1067,6 +2531,17 @@ def extract_claims(text: str) -> list[Claim]:
             start=bmap[match.start()],
             end=bmap[match.end()],
         ))
+
+    # Audit A1: parameter values stated in prose, "of" forms, bold labels and
+    # Markdown tables carry the same labels as the symbolic patterns above.
+    claims.extend(_prose_parameter_claims(text, bmap))
+    claims.extend(_table_parameter_claims(text, bmap))
+    claims.extend(_percent_share_claims(text, bmap))
+    # The character translation is one-to-one, so code-region offsets are
+    # already offsets into the original reply.
+    claims.extend(_code_region_claims(
+        _DASH_MINUS_RE.sub("-", original_text.translate(_CLAIM_CHAR_TRANSLATION))
+    ))
 
     # Parameter-specific patterns stop at the central value before a ``±``.
     # Extract the adjacent error directly from that typed claim, independent
@@ -1336,6 +2811,13 @@ _NON_EVIDENCE_KEYS: frozenset[str] = frozenset({
     # manifest's attested chain_artifacts records, whose diagnostics must
     # stay in the universe if they ever surface in a chat result.
     "chain_downloads",
+    # Round-1 review item 8: sampling.py publishes the autocorrelation ESS
+    # under this key only when it has itself declared the estimate
+    # unreliable ("ess_reliable": false, the chain is too short for the
+    # estimator).  It is a diagnostic of a failed convergence check, so
+    # "ESS = 412.3, the chain is converged" must not validate against it.
+    # A reliable ESS keeps its own keys (proposal_ess, ess_bulk, ess_tail).
+    "ess_estimate_unreliable",
 })
 
 
@@ -1487,7 +2969,7 @@ def _model_input_numbers(tool_results: Any) -> set[float]:
     nums: set[float] = set()
     for entry in entries:
         if isinstance(entry, dict) and isinstance(entry.get("input"), (dict, list)):
-            nums |= set(_iter_numeric_values(entry["input"]))
+            nums |= set(_iter_numeric_values(entry["input"], _legacy_strings=True))
     return nums
 
 
@@ -1513,13 +2995,123 @@ def _manifest_subtree_is_skippable(val: Any) -> bool:
     return False
 
 
-def _iter_numeric_values(payload: Any, _in_blacklisted_key: bool = False) -> Iterable[float]:
+_FLOAT_TOKEN_PATTERN = r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?"
+_FLOAT_TOKEN_RE = re.compile(_FLOAT_TOKEN_PATTERN)
+
+# Audit A4: digits that are part of an identifier are not measurements.  The
+# spans below are removed from a tool-result STRING before any number is
+# harvested from it: URLs, DOIs, arXiv ids, bibcodes, UUIDs, hex digests,
+# calendar dates / timestamps, and dotted version strings.
+_MONTH_NAME = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|"
+    r"Dec(?:ember)?)"
+)
+_IDENTIFIER_SPAN_RE = re.compile(
+    r"(?:"
+    r"\b[a-z][a-z0-9+.\-]*://\S+"
+    r"|\bwww\.\S+"
+    r"|\b10\.\d{4,9}/\S+"
+    r"|\barxiv\s*:\s*\S+"
+    r"|\b\d{4}[A-Za-z][A-Za-z&.]+\.+[A-Za-z0-9&.]+"
+    r"|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"
+    r"|\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{16,}\b"
+    r"|\b(?:1[5-9]|20|21)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])"
+    r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?"
+    r"|\b(?:1[5-9]|20|21)\d{2}/(?:0[1-9]|1[0-2])/(?:0[1-9]|[12]\d|3[01])\b"
+    r"|\b(?:1[5-9]|20|21)\d{2}-(?:0[1-9]|1[0-2])\b(?![-.\d])"
+    rf"|\b{_MONTH_NAME}\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+(?:1[5-9]|20|21)\d{{2}}\b"
+    rf"|\b\d{{1,2}}(?:st|nd|rd|th)?\s+{_MONTH_NAME}\.?,?\s+(?:1[5-9]|20|21)\d{{2}}\b"
+    rf"|\b{_MONTH_NAME}\.?,?\s+(?:1[5-9]|20|21)\d{{2}}\b"
+    r"|\bv?\d+\.\d+\.\d+(?:[.\-+][0-9A-Za-z]+)*"
+    # Catalogue designations: "NGC 4258", "HD 209458", "Abell 2218".
+    r"|\b(?-i:NGC|IC|HD|HIP|HR|UGC|PGC|ESO|GJ|TOI|KIC|TIC|KOI|WASP|Kepler|"
+    r"Abell|Messier|Mrk|Arp|SDSS|2MASS|PSR|GRB|SN|PKS|3C|4C)[ \t\-]?\d[0-9A-Za-z.+\-]*"
+    r")",
+    re.I,
+)
+# A "word" is a maximal run without whitespace or a structural separator.
+_HARVEST_WORD_RE = re.compile(r"[^\s,;|()\[\]{}\"'=:<>~≈≃∼±×·*]+")
+# Unit / symbol suffixes that may directly follow a genuine number
+# ("147.09Mpc", "5σ", "67.4km/s/Mpc").  Anything else glued to a letter or an
+# underscore is an identifier component ("planck2018_compressed", "399-point",
+# "M31", "K2-18").
+_HARVEST_NUMBER_WITH_UNIT_RE = re.compile(
+    _FLOAT_TOKEN_PATTERN
+    + r"(?:σ|sigma|km/?s(?:ec)?(?:/Mpc)?|kpc|Mpc|Gpc|pc|mas|arcsec|arcmin|deg|"
+    r"mag|dex|Myr|Gyr|yr|days?|keV|MeV|GeV|TeV|eV|kHz|MHz|GHz|THz|Hz|"
+    r"mJy|μJy|uJy|Jy|Å|nm|μm|um|mm|cm|AU|au|ppm|K|"
+    r"M_sun|L_sun|Msun|Lsun|M☉|L☉|erg(?:/s)?(?:/cm\^?2)?)?"
+)
+_CITATION_YEAR_RE = re.compile(r"(?:19\d{2}|20[0-3]\d)")
+# "Planck 2018", "Riess et al. 2022", "DESI (2025)": in a short single-line
+# name string, a publication-year-like integer directly after a capitalised
+# name is a name/citation component, not a measurement.
+_NAME_BEFORE_YEAR_RE = re.compile(
+    r"(?:\b[A-Z][A-Za-z&'\-]+\+?|\bet\s+al\.?,?)\s*[(\[]?\s*$"
+)
+_NAME_STRING_MAX_CHARS = 160
+
+
+def _word_number_tokens(word: str) -> list[str] | None:
+    """Number tokens of a word that carries no identifier component, else None."""
+
+    tokens = _FLOAT_TOKEN_RE.findall(word)
+    if not tokens:
+        return None
+    remainder = _HARVEST_NUMBER_WITH_UNIT_RE.sub(" ", word)
+    if any(ch.isalpha() or ch.isdigit() or ch == "_" for ch in remainder):
+        return None
+    return tokens
+
+
+def _standalone_numbers_in_string(text: str) -> Iterable[float]:
+    """Yield numbers a result string states as values, not identifier digits."""
+
+    masked = _IDENTIFIER_SPAN_RE.sub(" ", text)
+    stripped = masked.strip()
+    name_like = "\n" not in stripped and len(stripped) <= _NAME_STRING_MAX_CHARS
+    for word_match in _HARVEST_WORD_RE.finditer(masked):
+        word = word_match.group(0)
+        if not any(ch.isdigit() for ch in word):
+            continue
+        tokens = _word_number_tokens(word)
+        if tokens is None:
+            continue
+        if (
+            name_like
+            and len(tokens) == 1
+            and _CITATION_YEAR_RE.fullmatch(word.rstrip("."))
+            and _NAME_BEFORE_YEAR_RE.search(
+                masked[max(0, word_match.start() - 80): word_match.start()]
+            )
+        ):
+            continue
+        for token in tokens:
+            try:
+                value = float(token)
+            except ValueError:
+                continue
+            if math.isfinite(value):
+                yield value
+
+
+def _iter_numeric_values(
+    payload: Any,
+    _in_blacklisted_key: bool = False,
+    *,
+    _legacy_strings: bool = False,
+) -> Iterable[float]:
     """Yield every finite numeric scalar from claimable tool payloads.
 
     L2: skip top-level fields in _METADATA_KEYS_BLACKLIST — the AI must not
     cite numbers from system fields like `row_count`, `timestamp`, or
     `status_code` as observational results. _in_blacklisted_key propagates
     downward: if the outer key is row_count, the entire subtree is excluded.
+
+    ``_legacy_strings`` keeps the permissive every-digit-run tokenisation for
+    the anti-echo SUBTRACTION set only (model inputs), so tightening what may
+    support a claim never shrinks what is removed from the universe.
     """
     if _in_blacklisted_key:
         return
@@ -1564,21 +3156,26 @@ def _iter_numeric_values(payload: Any, _in_blacklisted_key: bool = False) -> Ite
             # and numeric values under these keys are still walked.
             if key_str in _FREETEXT_KEYS and isinstance(val, str):
                 continue
-            yield from _iter_numeric_values(val)
+            yield from _iter_numeric_values(val, _legacy_strings=_legacy_strings)
     elif isinstance(payload, (list, tuple)):
         # tuple included (2026-06-12 eBOSS-grid review): raw (non-JSON-round-
         # tripped) tool results carry tuples like z_coverage=(2.334, 2.334);
         # without this branch the honest "at z=2.334" claim grounded ONLY via
         # launderable registry prose.
         for val in payload:
-            yield from _iter_numeric_values(val)
+            yield from _iter_numeric_values(val, _legacy_strings=_legacy_strings)
     elif isinstance(payload, str):
         # A tool may serialise numbers inside a string (common for CSV /
         # preview rows).  Extract float-looking tokens cheaply.  P0-b: also
         # normalise "A × 10^B" power-of-ten forms so a cached "3.5 × 10^8"
         # data value lands in the universe in the same shape extract_claims sees.
         normalized = _normalize_sci_notation(payload)
-        for token in re.findall(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?", normalized):
+        if not _legacy_strings:
+            # Audit A4: dataset keys, registry dates, hashes, version strings
+            # and citation identifiers carry digits that are not measurements.
+            yield from _standalone_numbers_in_string(normalized)
+            return
+        for token in _FLOAT_TOKEN_RE.findall(normalized):
             try:
                 v = float(token)
             except ValueError:
@@ -1801,6 +3398,21 @@ _CLAIM_LABEL_TO_COSMO_PARAM: dict[str, str] = {
     "cosmology_tau": "tau",
     "cosmology_ombh2": "ombh2",
 }
+# Audit A1: parameters the runners emit under their own key but that had no
+# claim pattern at all.  A claim about one of them must match that parameter's
+# own typed bucket whenever a tool produced the parameter this turn; when no
+# tool produced it, the value must still be a tool-returned number (flat
+# universe) — it never passes without evidence.  The older labels above stay
+# strictly typed.
+_SOFT_TYPED_COSMO_LABELS: frozenset[str] = frozenset({
+    "cosmology_w", "cosmology_rd", "cosmology_h0rd", "cosmology_mb",
+})
+_CLAIM_LABEL_TO_COSMO_PARAM.update({
+    "cosmology_w": "w",
+    "cosmology_rd": "rd",
+    "cosmology_h0rd": "H0_rd",
+    "cosmology_mb": "M_B",
+})
 _CLAIM_LABEL_TO_COSMO_UNCERTAINTY_PARAM: dict[str, str] = {
     f"{label}_uncertainty": parameter
     for label, parameter in _CLAIM_LABEL_TO_COSMO_PARAM.items()
@@ -2369,17 +3981,33 @@ _VERIFIED_SCALAR_DERIVED_NUMERIC_KEYS = frozenset(
 )
 
 
-def _verified_scalar_derived_numbers(tool_results: Any) -> set[float]:
-    """Return only controlled derived fields from successful scalar receipts.
+# Derived fields that may legitimately repeat one of the call's own inputs:
+# the uncertainty of a difference against a zero-error comparator IS the
+# other operand's uncertainty.
+_SCALAR_ECHOABLE_UNCERTAINTY_KEYS = frozenset(
+    {"standard_uncertainty", "independent_standard_uncertainty"}
+)
+_UNCERTAINTY_STATEMENT_CUE_RE = re.compile(
+    r"(?i)\buncertaint(?:y|ies)\b|\berrors?\b|\bstandard\s+deviations?\b|±|\+/-"
+)
 
-    The global anti-echo pass removes every model-authored input number.  A
-    legitimate propagated uncertainty can numerically equal an input
-    uncertainty (for example a difference against a fixed zero-error
-    comparator).  Re-admit only named outputs produced by the deterministic
-    backend, never echoed quantities, matrices, source text, or arbitrary tool
-    dictionaries.
+
+def _scalar_derived_number_echoes_input(value: float, input_numbers: set[float]) -> bool:
+    return any(
+        math.isclose(abs(value), abs(candidate), rel_tol=1e-9, abs_tol=1e-12)
+        for candidate in input_numbers
+    )
+
+
+def _iter_verified_scalar_derived(tool_results: Any) -> Iterable[tuple[str, float, bool]]:
+    """Yield ``(key, number, echoes_own_input)`` for controlled scalar outputs.
+
+    Only named outputs of a successful, deterministic scalar receipt are
+    yielded — never echoed quantities, matrices, source text, or arbitrary
+    tool dictionaries.  ``echoes_own_input`` marks an output that merely
+    repeats a number the model supplied in that same call ("5.3 × 1",
+    "5.3 − 0"): an identity is not a derivation (audit A8).
     """
-    numbers: set[float] = set()
     entries = tool_results if isinstance(tool_results, list) else [tool_results]
     for entry in entries or []:
         tool_name, result = _entry_tool_and_result(entry)
@@ -2399,13 +4027,63 @@ def _verified_scalar_derived_numbers(tool_results: Any) -> set[float]:
         derived = result.get("result")
         if not isinstance(derived, dict):
             continue
-        for key in _VERIFIED_SCALAR_DERIVED_NUMERIC_KEYS:
+        call_input = entry.get("input") if isinstance(entry, dict) else None
+        own_inputs = (
+            set(_iter_numeric_values(call_input, _legacy_strings=True))
+            if isinstance(call_input, (dict, list))
+            else set()
+        )
+        for key in sorted(_VERIFIED_SCALAR_DERIVED_NUMERIC_KEYS):
             value = derived.get(key)
             if isinstance(value, (int, float)) and not isinstance(value, bool):
                 numeric = float(value)
                 if math.isfinite(numeric):
-                    numbers.add(numeric)
-    return numbers
+                    yield key, numeric, _scalar_derived_number_echoes_input(
+                        numeric, own_inputs
+                    )
+
+
+def _verified_scalar_derived_numbers(tool_results: Any) -> set[float]:
+    """Controlled scalar outputs re-admitted after the structural anti-echo.
+
+    The global anti-echo pass removes every model-authored input number, so a
+    genuine derived output that coincides with an input of ANOTHER call would
+    be lost; those are re-admitted here.  An output that repeats an input of
+    its OWN call is not: see ``_verified_scalar_echoed_uncertainties`` for the
+    one legitimate case.
+    """
+    return {
+        number
+        for _key, number, echoes_own_input in _iter_verified_scalar_derived(tool_results)
+        if not echoes_own_input
+    }
+
+
+def _verified_scalar_echoed_uncertainties(tool_results: Any) -> set[float]:
+    """Propagated uncertainties that equal one of their own call's inputs.
+
+    They may ground a statement of that uncertainty and nothing else: a
+    central value, significance, redshift or count must not be minted by
+    passing an invented number through the calculator as an error bar.
+    """
+    return {
+        number
+        for key, number, echoes_own_input in _iter_verified_scalar_derived(tool_results)
+        if echoes_own_input and key in _SCALAR_ECHOABLE_UNCERTAINTY_KEYS
+    }
+
+
+def _claim_states_an_uncertainty(reply: str, claim: Claim) -> bool:
+    if claim.label.endswith("_uncertainty"):
+        return True
+    base = claim.label.split(".g", 1)[0]
+    if base == "value_with_error":
+        return claim.label.endswith(".g2")
+    if base in {"value_bare_unit", "label_colon"}:
+        lead = reply[max(0, claim.start - 60):claim.start]
+        lead = re.split(r"(?<=[.;!?])\s+|\n", lead)[-1]
+        return bool(_UNCERTAINTY_STATEMENT_CUE_RE.search(lead + claim.raw))
+    return False
 
 
 def _publication_typed_claim_label(claim: Claim) -> str | None:
@@ -2488,6 +4166,7 @@ def validate_claims(
     input_numbers = _model_input_numbers(tool_results) if tool_results is not None else set()
     universe -= input_numbers
     universe |= _verified_scalar_derived_numbers(tool_results)
+    scalar_echoed_uncertainties = _verified_scalar_echoed_uncertainties(tool_results)
     universe_size = len(universe)
     universe_sample = sorted(universe)[:50]
 
@@ -2505,6 +4184,8 @@ def validate_claims(
             universe_sample=universe_sample,
             universe_size=universe_size,
             strict_mode=strict_mode,
+            universe_values=frozenset(universe),
+            effective_tolerance=effective_tol,
         )
 
     # 4.1: label-aware cosmology-parameter matching.  When a claim is recognisably
@@ -2553,6 +4234,12 @@ def validate_claims(
         # controlled derived-number pool; it must not mint a Gaussian-equivalent
         # significance_sigma claim without publication-provided significance.
 
+    produced_params: set[str] = {p for p, values in labeled.items() if values}
+    produced_params |= {
+        p for p, buckets in interval_labeled.items() if any(buckets.values())
+    }
+    produced_params |= {p for p, values in uncertainty_labeled.items() if values}
+
     uncited: list[Claim] = []
     for c in claims:
         # B3: provenance is contextual, not merely numeric.  A number quoted
@@ -2564,6 +4251,12 @@ def validate_claims(
             continue
         uncertainty_param = _claim_cosmology_uncertainty_param(c)
         param = _claim_cosmology_param(c)
+        if (
+            c.label.removesuffix("_uncertainty") in _SOFT_TYPED_COSMO_LABELS
+            and (uncertainty_param or param) not in produced_params
+        ):
+            # No tool produced this parameter: fall through to the flat check.
+            uncertainty_param = param = None
         if uncertainty_param is not None:
             uncertainty_values = uncertainty_labeled.get(
                 uncertainty_param, set()
@@ -2599,7 +4292,15 @@ def validate_claims(
                 c.value, typed_universe.get(typed_label, set()), effective_tol
             ):
                 uncited.append(c)
-        elif not _matches_any(c.value, universe, effective_tol):
+        elif not _matches_any(c.value, universe, effective_tol) and not (
+            scalar_echoed_uncertainties
+            and _claim_states_an_uncertainty(reply, c)
+            and _matches_any(c.value, scalar_echoed_uncertainties, effective_tol)
+        ) and not (
+            # "31.5% of the energy budget" restates a tool-returned 0.315.
+            c.label == _PERCENT_SHARE_LABEL
+            and _matches_any(c.value / 100.0, universe, effective_tol)
+        ):
             uncited.append(c)
     return ValidationResult(
         ok=not uncited,
@@ -2608,6 +4309,8 @@ def validate_claims(
         universe_sample=universe_sample,
         universe_size=universe_size,
         strict_mode=strict_mode,
+        universe_values=frozenset(universe),
+        effective_tolerance=effective_tol,
     )
 
 
@@ -2655,6 +4358,63 @@ def _build_valid_bibcode_pool(tool_results: Any) -> set[str]:
                     pool.update(_bibcodes_from_text(str(dataset["article"])))
 
         pool.update(_bibcodes_from_field_payload(node.get("field_bibcodes")))
+    return pool
+
+
+_ARXIV_LINK_KEYS: frozenset[str] = frozenset({
+    "url", "link", "href", "pdf_url", "abs_url", "paper_url", "arxiv_url",
+    "eprint_url", "html_url", "landing_url", "source_url", "reference_url",
+})
+
+
+def _arxiv_ids_any_form(text: str) -> set[str]:
+    ids = _arxiv_ids_from_text(text)
+    ids.update(
+        _normalize_arxiv_id(match.group(1)) for match in ARXIV_ID_RE.finditer(str(text or ""))
+    )
+    ids.discard("")
+    return ids
+
+
+def _model_supplied_arxiv_ids(tool_results: Any) -> set[str]:
+    """arXiv ids the model itself put into any tool input this turn."""
+
+    ids: set[str] = set()
+
+    def visit(value: Any) -> None:
+        if isinstance(value, str):
+            ids.update(_arxiv_ids_any_form(value))
+        elif isinstance(value, dict):
+            for item in value.values():
+                visit(item)
+        elif isinstance(value, (list, tuple)):
+            for item in value:
+                visit(item)
+
+    for node in _iter_dict_nodes(tool_results):
+        if "input" in node:
+            visit(node["input"])
+    return ids
+
+
+def _build_linked_arxiv_pool(tool_results: Any) -> set[str]:
+    """arXiv ids a tool RETURNED as a link (audit A7).
+
+    A reply that cites ``https://arxiv.org/abs/<id>`` is now checked like
+    ``arXiv:<id>``.  So that a link copied from a tool result is not a false
+    block, link-shaped result fields support the link-shaped reply forms —
+    never the ``arXiv:<id>`` form, whose pool is unchanged, and never an id
+    the model supplied as a tool argument (B4: an argument must not validate
+    itself by being echoed back).
+    """
+
+    pool: set[str] = set()
+    for node in _citation_pool_nodes(tool_results):
+        for key, value in node.items():
+            if isinstance(value, str) and str(key).lower() in _ARXIV_LINK_KEYS:
+                pool.update(_arxiv_ids_any_form(value))
+    if pool:
+        pool -= _model_supplied_arxiv_ids(tool_results)
     return pool
 
 
@@ -2755,6 +4515,280 @@ def _build_author_year_support(tool_results: Any) -> set[tuple[str, str]]:
     return support
 
 
+# "[2503.01234]" / "(2503.01234)": a bracketed YYMM.NNNNN token is an arXiv
+# identifier cited without its prefix (audit A7).  The month check and the
+# exact digit count of each numbering era (four digits up to 1412, five
+# since 1501) keep ordinary bracketed decimals out.
+_BRACKETED_BARE_ARXIV_ID_RE = re.compile(
+    r"[\[(][ \t]*("
+    r"(?:(?:0[7-9]|1[0-4])(?:0[1-9]|1[0-2])\.\d{4}"
+    r"|(?:1[5-9]|[23]\d)(?:0[1-9]|1[0-2])\.\d{5})(?:v\d+)?"
+    r")[ \t]*[\])]"
+)
+_INLINE_CODE_SPAN_RE = re.compile(r"`([^`\n]{3,80})`")
+
+
+def _expose_inline_code_citations(reply: str) -> str:
+    """Blank the backticks of an inline code span that only wraps a citation.
+
+    Code spans are skipped by the author-year gate so identifiers such as
+    ``DESI2024`` are not read as prose.  A span whose whole content is a
+    citation ("`Riess et al. (2022)`") is prose in disguise (audit A7).  The
+    replacement keeps the text length, so offsets stay valid.
+    """
+
+    def _replace(match: re.Match[str]) -> str:
+        body = match.group(1).strip()
+        cited = AUTHOR_YEAR_RE.fullmatch(body)
+        if cited is None or not (
+            "et al" in body.lower() or "(" in body or "[" in body
+        ):
+            return match.group(0)
+        return " " + match.group(1) + " "
+
+    return _INLINE_CODE_SPAN_RE.sub(_replace, reply)
+
+# ── Round-1 review item 4: citation shapes beyond "Surname (Year)" ──────────
+_CITE_YEAR = r"(?:1[5-9]|20|21)\d{2}"
+_CITE_SURNAME = r"[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿĀ-ſ]+(?:['’\-][A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿĀ-ſ]+)*"
+_CITE_YEAR_TAIL = rf"[ \t]*,?[ \t]*[\(\[]?(?P<year>{_CITE_YEAR})[a-h]?[\)\]]?(?=\W|$)(?!\.\d)"
+_EXTRA_AUTHOR_YEAR_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # "The SH0ES team (2022)", "the DESI collaboration 2024"
+    re.compile(
+        r"(?<!\w)(?P<author>[A-Z][A-Za-z0-9+]*(?:-[A-Z0-9][A-Za-z0-9+]*)?)[ \t]+"
+        r"(?:team|collaboration|group|consortium)" + _CITE_YEAR_TAIL
+    ),
+    # "Riess and collaborators (2022)"
+    re.compile(
+        rf"(?<!\w)(?P<author>{_CITE_SURNAME})[ \t]+(?:and|&)[ \t]+"
+        r"(?:collaborators|co-?authors|co-?workers|colleagues|others)" + _CITE_YEAR_TAIL
+    ),
+    # "According to Riess, 2022, …": a comma form needs an attribution lead-in
+    # outside brackets, so "in March, 2022" stays ordinary prose.
+    re.compile(
+        r"(?i:\b(?:according[ \t]+to|following|see|cf\.?|per|by|"
+        r"as[ \t]+(?:shown|reported|found|measured)[ \t]+(?:by|in)|"
+        r"(?:result|measurement|value|analysis|paper|work|study)[ \t]+(?:of|from|by))[ \t]+)"
+        rf"(?P<author>{_CITE_SURNAME}),[ \t]*(?P<year>{_CITE_YEAR})[a-h]?(?=\W|$)"
+    ),
+    # "Riess's 2022 paper"
+    re.compile(
+        rf"(?<!\w)(?P<author>{_CITE_SURNAME})['’]s?[ \t]+(?P<year>{_CITE_YEAR})"
+        r"(?=[ \t]+(?:paper|results?|measurement|analysis|work|study|value|determination|"
+        r"article|letter|estimate)\b)"
+    ),
+    # "RIESS ET AL. (2022)", "riess et al. (2022)"
+    re.compile(
+        r"(?<!\w)(?P<author>[A-Za-z][A-Za-z'’\-]+)[ \t]+(?i:et[ \t]+al)\.?" + _CITE_YEAR_TAIL
+    ),
+)
+# "Riess+22", "Riess+ 2022", "Riess et al. '22".  "Pantheon+ 2022" has the
+# same shape, so this form may still be bound to a registered dataset name.
+_SHORT_YEAR_CITATION_RE = re.compile(
+    rf"(?<!\w)(?P<author>{_CITE_SURNAME})"
+    r"(?:\+[ \t]*['’]?|[ \t]+(?i:et[ \t]+al)\.?,?[ \t]*['’])"
+    rf"(?P<year>{_CITE_YEAR}|\d{{2}})(?![\w.])"
+)
+# "ApJL 934, L7", "ApJ 934 L7 (2022)", "A&A 641, A6", "Phys. Rev. D 98, 043526"
+_JOURNAL_REFERENCE_RE = re.compile(
+    r"(?<![\w&])(?P<journal>ApJL|ApJS|ApJ|AJ|A&A|MNRAS|PASP|ARA&A|JCAP|PRD|PRL|PhRvD|PhRvL|"
+    r"Phys\.?[ \t]?Rev\.?[ \t]?(?:D|Lett\.?)|Astrophys\.?[ \t]?J\.?(?:[ \t]?(?:Lett|Suppl)\.?)?|"
+    r"Mon\.?[ \t]?Not\.?[ \t]?R\.?[ \t]?Astron\.?[ \t]?Soc\.?|Astron\.?[ \t]?(?:&|and)?[ \t]?Astrophys\.?|"
+    r"Nature(?:[ \t]Astronomy)?|Science)"
+    r"[ \t]*,?[ \t]*(?:vol(?:ume|\.)?[ \t]*)?(?P<volume>\d{1,4})(?:[ \t]*[,:][ \t]*|[ \t]+)"
+    r"(?P<page>[A-Z]?\d{1,6})\b(?![ \t]*%|\.\d)"
+)
+_JOURNAL_BIBSTEMS: tuple[tuple[str, str], ...] = (
+    ("apjs", "apjs"), ("apj", "apj"), ("astrophysjsuppl", "apjs"), ("astrophysj", "apj"),
+    ("aj", "aj"), ("a&a", "a&a"), ("astron", "a&a"), ("mnras", "mnras"), ("monnot", "mnras"),
+    ("pasp", "pasp"), ("ara&a", "ara&a"), ("jcap", "jcap"), ("prd", "phrvd"), ("phrvd", "phrvd"),
+    ("physrevd", "phrvd"), ("prl", "phrvl"), ("phrvl", "phrvl"), ("physrevlett", "phrvl"),
+    ("natureastronomy", "natas"), ("nature", "natur"), ("science", "sci"),
+)
+# A YYMM.NNNNN token standing alone ("See 2112.04510 on the arXiv").
+_BARE_ARXIV_ID_RE = re.compile(
+    r"(?<![\w./:=≈~±+\-])("
+    r"(?:(?:0[7-9]|1[0-4])(?:0[1-9]|1[0-2])\.\d{4}"
+    r"|(?:1[5-9]|[2-9]\d)(?:0[1-9]|1[0-2])\.\d{5}"
+    r"|(?:astro-ph|hep-(?:th|ph|ex|lat)|gr-qc|nucl-(?:th|ex)|math-ph|quant-ph|physics)/\d{7})"
+    r"(?:v\d+)?"
+    r")(?![\w]|\.\d|[ \t]*(?:%|±|\+/-|σ))"
+)
+_BARE_ARXIV_VALUE_LEAD_RE = re.compile(
+    r"(?:[=≈~±<>≤≥:]|\b(?:is|was|are|of|at|to|about|around|roughly|approximately|equals?|gives?))[ \t]*$",
+    re.I,
+)
+_ARXIV_WORD_RE = re.compile(r"arxiv|e-?print|preprint", re.I)
+
+
+def _bare_arxiv_id_is_citation(reply: str, match: re.Match[str], numeric_universe: set[float]) -> bool:
+    """Whether a bare YYMM.NNNNN token is cited as a paper (not a number)."""
+
+    token = match.group(1).split("v")[0]
+    if "/" in token:
+        return True  # "astro-ph/0603449": an archive name is never a number
+    line = _line_text(reply, match.start())
+    names_arxiv = bool(_ARXIV_WORD_RE.search(line))
+    if len(token.split(".")[1]) == 4 and not names_arxiv:
+        return False  # the pre-2015 form is too close to an ordinary decimal
+    if int(token[:2]) > _CURRENT_YEAR % 100 and int(token[:2]) < 90:
+        return False
+    if _BARE_ARXIV_VALUE_LEAD_RE.search(reply[max(0, match.start() - 24):match.start()]):
+        return False
+    try:
+        value = float(token)
+    except ValueError:
+        return True
+    return not (numeric_universe and _matches_any(value, numeric_universe, STRICT_TOLERANCE))
+
+
+def _journal_reference_is_supported(
+    match: re.Match[str], valid_bibcodes: set[str], payload_text: str
+) -> bool:
+    journal = re.sub(r"[^a-z&]", "", match.group("journal").lower())
+    stem = next((stem for prefix, stem in _JOURNAL_BIBSTEMS if journal.startswith(prefix)), journal)
+    volume = match.group("volume").lstrip("0")
+    page = re.sub(r"\D", "", match.group("page")).lstrip("0")
+    for bibcode in valid_bibcodes:
+        if len(bibcode) < 19:
+            continue
+        if (
+            bibcode[4:9].strip(".").lower() == stem
+            and bibcode[9:13].strip(".").lstrip("0") == volume
+            and re.sub(r"\D", "", bibcode[13:18]).lstrip("0") == page
+        ):
+            return True
+    return _phrase_in_claimable_payload(match.group(0), payload_text)
+
+
+_SPECIFIC_NONCLAIM_CUES: tuple[str, ...] = (
+    "not validated", "not verified", "not supported", "not tool-supported",
+    "unsupported", "did not return", "does not return", "do not have",
+    "no validated", "no authoritative", "not obtained",
+)
+_GENERIC_NONCLAIM_CUES: tuple[str, ...] = (
+    "could not", "cannot", "can't", "failed", "failure", "rate limit", "retry",
+    "next step", "unable",
+)
+_CITATION_CLAUSE_BREAK_RE = re.compile(
+    r";|[.!?](?=\s|$)|[ \t][—–][ \t]"
+    r"|,[ \t]*(?=(?:which|who|whose|and|but|while|whereas|although|though|yet|so)\b)",
+    re.I,
+)
+_RETRIEVAL_CONTEXT_RE = re.compile(
+    r"\b(?:verif\w*|validat\w*|retriev\w*|confirm\w*|locat\w*|access\w*|fetch\w*|"
+    r"search\w*|look(?:ed|ing)?[ \t]+up|literature|download\w*|quer(?:y|ied|ies)|"
+    r"resolv\w*|obtain\w*|tools?|cit(?:e|ed|ation|ations)|references?|ADS|arXiv)\b",
+    re.I,
+)
+
+
+def _citation_clause_is_nonclaim(text: str, start: int, end: int) -> bool:
+    """Clause-local version of ``_line_is_nonclaim_context`` (item 4).
+
+    A limitation phrase exempts a citation only inside its own clause, and a
+    generic one ("cannot", "failed") only when that clause is about
+    retrieving or verifying a source: "…, which LCDM cannot explain" says
+    nothing about whether the paper was retrieved.
+    """
+
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    if line_end < 0:
+        line_end = len(text)
+    clause_start, clause_end = line_start, line_end
+    for boundary in _CITATION_CLAUSE_BREAK_RE.finditer(text, line_start, line_end):
+        if boundary.end() <= start:
+            clause_start = boundary.end()
+        elif boundary.start() >= end:
+            clause_end = boundary.start()
+            break
+    clause = (text[clause_start:start] + " " + text[end:clause_end]).lower()
+    if any(cue in clause for cue in _SPECIFIC_NONCLAIM_CUES):
+        return True
+    return any(cue in clause for cue in _GENERIC_NONCLAIM_CUES) and bool(
+        _RETRIEVAL_CONTEXT_RE.search(clause)
+    )
+
+
+# ── Round-1 review item 16: registered dataset names are not paper citations ─
+# "DESI DR2 BAO (2025)" and "the Planck 2018 compressed priors" name entries
+# of the checked-in likelihood registry by their release year.  They are bound
+# to that registry, not to memory, so they are not unretrieved citations.  The
+# binding covers dataset names only: author surnames that appear in registry
+# labels ("Riess et al. SH0ES", "(Freedman+ 2019)") are excluded, and a
+# sentence that attributes a result to the release ("Planck 2018 found …")
+# is still a citation that needs a retrieved source.
+_REGISTRY_AUTHOR_TOKEN_RE = re.compile(
+    r"([A-ZÀ-Þ][\w'’\-]+)(?=\s+et\s+al\b|\+\s*(?:19|20)\d{2}|\s*,\s*[A-ZÀ-Þ][\w'’\-]+\s*&|\s*&)"
+    r"|&\s*([A-ZÀ-Þ][\w'’\-]+)"
+)
+_REGISTRY_YEAR_RE = re.compile(r"(?<![\d.])(?:19|20)\d{2}(?![\d]|\.\d)")
+_RESULT_ATTRIBUTION_AFTER_RE = re.compile(
+    r"[\s\])]*(?:(?:paper|results?|analysis|data|team|collaboration|release)[ \t]+)?"
+    r"(?:found|finds?|show(?:s|ed|n)?|report(?:s|ed)?|measur(?:es|ed)|obtain(?:s|ed)?|"
+    r"deriv(?:es|ed)|quot(?:es|ed)|g[ai]ves?|claim(?:s|ed)?|infer(?:s|red)?|conclud(?:es|ed)|"
+    r"argu(?:es|ed)|suggest(?:s|ed)?|yield(?:s|ed)?|prefer(?:s|red)?|favou?r(?:s|ed)?|"
+    r"detect(?:s|ed)?|determin(?:es|ed)|estimat(?:es|ed)|indicat(?:es|ed)|"
+    r"demonstrat(?:es|ed)|established|points?[ \t]+to)\b",
+    re.I,
+)
+_RESULT_ATTRIBUTION_BEFORE_RE = re.compile(
+    r"\b(?:according[ \t]+to|following|as[ \t]+(?:shown|reported|found|measured)[ \t]+(?:by|in)|"
+    r"(?:reported|measured|found|shown|established)[ \t]+(?:by|in))[ \t]+(?:the[ \t]+)?[\(\[]?$",
+    re.I,
+)
+
+
+@functools.lru_cache(maxsize=1)
+def _registered_dataset_releases() -> frozenset[tuple[str, str]]:
+    """``(dataset-name token, release year)`` pairs of the likelihood registry."""
+
+    try:
+        from app.services.cosmology_likelihoods import list_cosmology_datasets
+
+        datasets = [
+            item for item in (list_cosmology_datasets().get("datasets") or [])
+            if isinstance(item, dict)
+        ]
+    except Exception:  # registry unavailable: no binding, the gate stays strict
+        return frozenset()
+
+    def citations(item: dict[str, Any]) -> list[dict[str, Any]]:
+        return [entry for entry in (item.get("citations") or []) if isinstance(entry, dict)]
+
+    author_like: set[str] = set()
+    for item in datasets:
+        texts = [str(item.get("display_name") or ""), str(item.get("version") or "")]
+        texts.extend(str(entry.get("label") or "") for entry in citations(item))
+        for text in texts:
+            for match in _REGISTRY_AUTHOR_TOKEN_RE.finditer(text):
+                author_like.add(_fold_author_letters(match.group(1) or match.group(2)))
+    pairs: set[tuple[str, str]] = set()
+    for item in datasets:
+        display = str(item.get("display_name") or "")
+        years = set(_REGISTRY_YEAR_RE.findall(f"{display} {item.get('version') or ''}"))
+        years.update(str(entry.get("year")) for entry in citations(item) if entry.get("year"))
+        # A parenthetical in a display name is an attribution ("(Wong+ 2020)").
+        for token in re.findall(r"[A-Za-z0-9][A-Za-z0-9+]*", re.sub(r"\([^()]*\)", " ", display)):
+            key = _fold_author_letters(token)
+            if len(key) < 3 or not any(ch.isupper() for ch in token) or key in author_like:
+                continue
+            pairs.update((key, year) for year in years)
+    return frozenset(pairs)
+
+
+def _is_registered_dataset_release(author: str, year: str) -> bool:
+    return (_fold_author_letters(author), str(year)) in _registered_dataset_releases()
+
+
+def _citation_attributes_a_result(text: str, start: int, end: int) -> bool:
+    return bool(
+        _RESULT_ATTRIBUTION_AFTER_RE.match(text, end)
+        or _RESULT_ATTRIBUTION_BEFORE_RE.search(text[max(0, start - 48):start])
+    )
+
+
 def provenance_citation_violations(
     reply: str,
     tool_results: Any,
@@ -2764,8 +4798,12 @@ def provenance_citation_violations(
     """Flag bibcode or author-year citations not present in tool provenance."""
     if not reply:
         return []
+    # A zero-width character inside an identifier ("arXiv:2112.\u200b04510")
+    # is invisible to the reader and must be invisible to the patterns too.
+    reply = _ZERO_WIDTH_RE.sub("", reply)
     valid_bibcodes = _build_valid_bibcode_pool(tool_results)
     valid_arxiv_ids = _build_valid_arxiv_pool(tool_results)
+    linked_arxiv_ids = _build_linked_arxiv_pool(tool_results)
     attempted_arxiv_ids = _build_attempted_arxiv_pool(tool_results)
     valid_dois = _build_valid_doi_pool(tool_results)
     author_year_support = _build_author_year_support(tool_results)
@@ -2783,17 +4821,35 @@ def provenance_citation_violations(
                 line_number=_line_number(reply, match.start()),
             ))
 
-    for match in ARXIV_ID_RE.finditer(reply):
-        arxiv_id = _normalize_arxiv_id(match.group(1))
-        if arxiv_id and arxiv_id not in valid_arxiv_ids:
-            line_text = _line_text(reply, match.start())
-            if arxiv_id in attempted_arxiv_ids and _line_is_nonclaim_context(line_text):
+    seen_arxiv_offsets: set[int] = set()
+    bare_id_numeric_universe: set[float] | None = None
+    for arxiv_pattern in (ARXIV_ID_RE, _BRACKETED_BARE_ARXIV_ID_RE, _BARE_ARXIV_ID_RE):
+        for match in arxiv_pattern.finditer(reply):
+            if match.start(1) in seen_arxiv_offsets:
                 continue
-            violations.append(CitationViolation(
-                kind="invalid_arxiv_id",
-                match_text=f"arXiv:{arxiv_id}",
-                line_number=_line_number(reply, match.start()),
-            ))
+            if arxiv_pattern is _BARE_ARXIV_ID_RE:
+                if bare_id_numeric_universe is None:
+                    bare_id_numeric_universe = (
+                        set(_iter_numeric_values(_result_only_nodes(tool_results)))
+                        if tool_results is not None
+                        else set()
+                    )
+                if not _bare_arxiv_id_is_citation(reply, match, bare_id_numeric_universe):
+                    continue
+            seen_arxiv_offsets.add(match.start(1))
+            arxiv_id = _normalize_arxiv_id(match.group(1))
+            if arxiv_id and arxiv_id not in valid_arxiv_ids:
+                prefixed = _ARXIV_PREFIXED_ID_RE.match(reply, match.start()) is not None
+                if not prefixed and arxiv_id in linked_arxiv_ids:
+                    continue
+                line_text = _line_text(reply, match.start())
+                if arxiv_id in attempted_arxiv_ids and _line_is_nonclaim_context(line_text):
+                    continue
+                violations.append(CitationViolation(
+                    kind="invalid_arxiv_id",
+                    match_text=f"arXiv:{arxiv_id}",
+                    line_number=_line_number(reply, match.start()),
+                ))
 
     for match in DOI_RE.finditer(reply):
         doi = _normalize_doi(match.group(0))
@@ -2804,14 +4860,42 @@ def provenance_citation_violations(
                 line_number=_line_number(reply, match.start()),
             ))
 
-    citation_text, citation_map = _strip_markdown_code_with_map(reply)
+    citation_text, citation_map = _strip_markdown_code_with_map(
+        _expose_inline_code_citations(reply)
+    )
+    # Candidate citations: the shared author-year shape first, then the
+    # additional shapes of round-1 review item 4 where they do not overlap.
+    # The last field says whether the shape can be a dataset name with its
+    # release year ("Planck 2018", "Pantheon+ 2022"); "the X team (2022)" and
+    # the other attribution shapes cannot.
+    candidates: list[tuple[int, int, str, str, str, bool]] = []
     for match in AUTHOR_YEAR_RE.finditer(citation_text):
-        author, year = match.group(1), match.group(2)
-        match_text = match.group(0).strip()
-        line_text = _line_text(citation_text, match.start())
-        original_offset = citation_map[match.start()]
+        candidates.append(
+            (match.start(), match.end(), match.group(1), match.group(2), match.group(0), True)
+        )
+    for extra_pattern in (*_EXTRA_AUTHOR_YEAR_PATTERNS, _SHORT_YEAR_CITATION_RE):
+        for match in extra_pattern.finditer(citation_text):
+            start, end = match.start("author"), match.end()
+            if any(start < taken_end and end > taken_start for taken_start, taken_end, *_ in candidates):
+                continue
+            year = match.group("year")
+            if len(year) == 2:
+                year = f"{20 if int(year) <= _CURRENT_YEAR % 100 else 19}{year}"
+            candidates.append((
+                start, end, match.group("author"), year, citation_text[start:end],
+                extra_pattern is _SHORT_YEAR_CITATION_RE,
+            ))
+    candidates.sort()
+
+    for start, end, author, year, raw_text, dataset_bindable in candidates:
+        match_text = raw_text.strip()
+        if match_text[-1:] in ")]" and "(" not in match_text and "[" not in match_text:
+            # "(Riess et al., 2022)": report the citation without the
+            # closing bracket whose opener precedes the surname.
+            match_text = match_text[:-1]
+        original_offset = citation_map[start]
         original_line_text = _line_text(reply, original_offset)
-        if _line_is_nonclaim_context(line_text):
+        if _citation_clause_is_nonclaim(citation_text, start, end):
             continue
         # Inline-code stripping prevents code-like identifiers from being
         # mistaken for prose, but a validated DOI/arXiv ID/bibcode on the same
@@ -2824,12 +4908,37 @@ def provenance_citation_violations(
             continue
         if not strict and _author_year_looks_like_noise(author, match_text):
             continue
+        if (
+            dataset_bindable
+            and "et al" not in match_text.lower()
+            and _is_registered_dataset_release(author, year)
+            and not _citation_attributes_a_result(citation_text, start, end)
+        ):
+            continue  # a registered dataset named by its release year
         if _author_year_is_suspicious(author, year, valid_bibcodes, author_year_support):
             violations.append(CitationViolation(
                 kind="suspicious_author_year",
                 match_text=match_text,
                 line_number=_line_number(reply, original_offset),
             ))
+
+    for match in _JOURNAL_REFERENCE_RE.finditer(citation_text):
+        if match.group("journal").lower().startswith(("nature", "science")) and "," not in match.group(0):
+            continue  # ordinary words: only the "Nature 562, 545" shape is a reference
+        if _citation_clause_is_nonclaim(citation_text, match.start(), match.end()):
+            continue
+        original_offset = citation_map[match.start()]
+        if _line_has_valid_explicit_citation(
+            _line_text(reply, original_offset), valid_bibcodes, valid_arxiv_ids, valid_dois
+        ):
+            continue
+        if _journal_reference_is_supported(match, valid_bibcodes, claimable_payload_text):
+            continue
+        violations.append(CitationViolation(
+            kind="unverified_journal_reference",
+            match_text=match.group(0).strip(),
+            line_number=_line_number(reply, original_offset),
+        ))
 
     violations.extend(_paper_level_numeric_claim_violations(
         citation_text,
@@ -4605,10 +6714,18 @@ def _bibcodes_from_text(text: str) -> set[str]:
     return bibcodes
 
 
+# Audit A7 widened ARXIV_ID_RE so that arXiv links and "arXiv 2404.03002" in
+# a REPLY are checked.  The provenance pools keep this original prefix-only
+# parser: widening what is checked must not widen what counts as support.
+_ARXIV_PREFIXED_ID_RE = re.compile(
+    r"\barXiv:\s*([0-9]{4}\.[0-9]{4,5}(?:v\d+)?|[a-z-]+/[0-9]{7}(?:v\d+)?)\b", re.I
+)
+
+
 def _arxiv_ids_from_text(text: str) -> set[str]:
     ids: set[str] = set()
     text = str(text or "")
-    for match in ARXIV_ID_RE.finditer(text):
+    for match in _ARXIV_PREFIXED_ID_RE.finditer(text):
         normalized = _normalize_arxiv_id(match.group(1))
         if normalized:
             ids.add(normalized)
@@ -4640,6 +6757,25 @@ def _normalize_doi(raw: str) -> str:
     return str(raw or "").strip().strip("`.,;:)]}\"'").lower()
 
 
+_AUTHOR_LETTER_FOLDS = str.maketrans({
+    "ø": "o", "ß": "ss", "æ": "ae", "œ": "oe", "đ": "d", "ł": "l", "ı": "i",
+    "ð": "d", "þ": "th",
+})
+
+
+def _fold_author_letters(value: str) -> str:
+    """Lower-case ASCII skeleton of a name ("Hernández" → "hernandez").
+
+    Audit A7: the reply and the tool metadata may spell the same surname with
+    and without diacritics; dropping the accented letter instead of folding
+    it ("hernndez") made the two sides disagree.
+    """
+
+    lowered = unicodedata.normalize("NFKD", str(value or "").lower())
+    lowered = "".join(ch for ch in lowered if not unicodedata.combining(ch))
+    return re.sub(r"[^a-z]", "", lowered.translate(_AUTHOR_LETTER_FOLDS))
+
+
 def _author_key(raw: str) -> str:
     value = str(raw or "").strip()
     if "," in value:
@@ -4647,7 +6783,22 @@ def _author_key(raw: str) -> str:
     else:
         parts = value.split()
         value = parts[-1] if parts else ""
-    return re.sub(r"[^a-z]", "", value.lower())
+    return _fold_author_letters(value)
+
+
+def _author_candidate_keys(raw: str) -> set[str]:
+    """Keys under which a cited surname may be supported.
+
+    A compound surname ("Abdul-Karim", "O'Brien") is matched as a whole and,
+    as before the compound form was recognised, by its last component.
+    """
+
+    keys = {_author_key(raw)}
+    components = [part for part in re.split(r"['’\-]", str(raw or "").strip()) if part]
+    if len(components) > 1:
+        keys.add(_author_key(components[-1]))
+    keys.discard("")
+    return keys
 
 
 def _author_support_keys(raw: str) -> set[str]:
@@ -4666,12 +6817,12 @@ def _author_support_keys(raw: str) -> set[str]:
         keys.add(normal)
     parts = text.split()
     if parts:
-        lead = re.sub(r"[^a-z]", "", parts[0].lower())
+        lead = _fold_author_letters(parts[0])
         if lead and len(lead) >= 3:
             keys.add(lead)
     seen_et_al = False
     for part in parts:
-        cleaned = re.sub(r"[^a-z]", "", part.lower())
+        cleaned = _fold_author_letters(part)
         if not cleaned:
             continue
         if cleaned in {"et", "al", "and"}:
@@ -4718,8 +6869,10 @@ def _author_year_is_suspicious(
     author_year_support: set[tuple[str, str]] | None = None,
 ) -> bool:
     year_prefix = str(year)
-    author_key = _author_key(author)
-    if author_key and (author_key, year_prefix) in (author_year_support or set()):
+    if any(
+        (author_key, year_prefix) in (author_year_support or set())
+        for author_key in _author_candidate_keys(author)
+    ):
         return False
 
     # A bibcode's final character is only the first-author initial.  It cannot
@@ -4744,6 +6897,15 @@ _NON_AUTHOR_TOKENS = frozenset({
     "Approach", "Encounter", "Opposition", "Year",
 })
 
+# Round-1 review item 16: words that introduce a calendar year.  They count
+# only for a bare year with no "et al." and no bracket, so "Early et al.
+# (2019)" is still read as a citation.
+_CALENDAR_LEAD_TOKENS = frozenset({
+    "Since", "Until", "Till", "After", "Before", "During", "Around", "Circa",
+    "Throughout", "Between", "Through", "Starting", "Beginning", "Late",
+    "Early", "Mid", "Spring", "Summer", "Autumn", "Fall", "Winter",
+})
+
 _CURRENT_YEAR = datetime.date.today().year
 
 
@@ -4756,6 +6918,9 @@ def _author_year_looks_like_noise(author: str, match_text: str) -> bool:
         return True
     if "et al" in match_text.lower():
         return False
+    # "Since 2019", "During 2020": a calendar phrase, not "Since (2019)".
+    if author in _CALENDAR_LEAD_TOKENS and "(" not in match_text and "[" not in match_text:
+        return True
     # A current/future year with no "et al" and no bracketed citation shape
     # reads as a date/epoch ("Phaethon 2026", "the 2029 approach"), not a
     # published reference — those carry a past publication year.
@@ -4867,7 +7032,10 @@ def _text_has_valid_paper_citation(
         author, year = match.group(1), match.group(2)
         if _author_year_looks_like_noise(author, match.group(0)):
             continue
-        if (_author_key(author), str(year)) in author_year_support:
+        if any(
+            (author_key, str(year)) in author_year_support
+            for author_key in _author_candidate_keys(author)
+        ):
             return True
     return False
 
@@ -4988,33 +7156,242 @@ def blocked_reply_text(result: ValidationResult) -> str:
     )
 
 
+def _merged_uncited_spans(reply: str, uncited: list[Claim]) -> list[tuple[int, int, list[float]]]:
+    """Union of overlapping uncited claim spans, with every distinct value.
+
+    A central value and its error bar share a start offset ("H0 = 67.4" and
+    "H0 = 67.4 ± 0.5").  Keeping only the earliest span left the error bar
+    visible, so overlapping spans are merged instead of dropped.
+    """
+
+    merged: list[tuple[int, int, list[float]]] = []
+    for claim in sorted(uncited, key=lambda c: (c.start, c.end)):
+        if not 0 <= claim.start < claim.end <= len(reply):
+            continue
+        if merged and claim.start < merged[-1][1]:
+            start, end, values = merged[-1]
+            if claim.value not in values:
+                values.append(claim.value)
+            merged[-1] = (start, max(end, claim.end), values)
+        else:
+            merged.append((claim.start, claim.end, [claim.value]))
+    return merged
+
+
+def _apply_redactions(reply: str, spans: list[tuple[int, int, str]]) -> str:
+    out = reply
+    for start, end, replacement in sorted(spans, reverse=True):
+        out = out[:start] + replacement + out[end:]
+    return out
+
+
+def _unverified_placeholder(values: list[float]) -> str:
+    return "[unverified: " + ", ".join(f"{value:g}" for value in values) + "]"
+
+
 def _redact_uncited_phrases(reply: str, uncited: list[Claim]) -> str:
     """Stage 6 P0 (2026-05-19): replace each uncited claim's raw phrase with
     `[unverified: N]` using its precise (start, end) char offsets.
 
-    Processes claims back-to-front so earlier offsets remain valid as we
-    mutate. Overlapping spans are de-duplicated (keep the earliest).
+    Overlapping spans are merged into one placeholder that lists every
+    distinct value (audit A6: the dropped half used to stay visible).
     """
     if not uncited or not reply:
         return reply
-    sorted_claims = sorted(uncited, key=lambda c: c.start)
-    deduped: list[Claim] = []
-    last_end = -1
-    for c in sorted_claims:
-        if c.start >= last_end and 0 <= c.start < c.end <= len(reply):
-            deduped.append(c)
-            last_end = c.end
-    out = reply
-    for c in reversed(deduped):
-        replacement = f"[unverified: {c.value:g}]"
-        out = out[:c.start] + replacement + out[c.end:]
-    return out
+    return _apply_redactions(
+        reply,
+        [
+            (start, end, _unverified_placeholder(values))
+            for start, end, values in _merged_uncited_spans(reply, uncited)
+        ],
+    )
+
+
+# ── Audit A6: every number in a shown draft is either tool-supported or
+# labelled.  Claim patterns never see all numbers (code spans, counts, bare
+# values), so after the claim redaction a sweep labels each remaining number
+# that no admissible tool result supports.
+# Round-1 review item 12: a leading-dot decimal (".315"), a number wrapped in
+# underscore emphasis ("_0.315_") and a decimal comma ("73,04") are numbers
+# too.  An underscore only glues a number to a name when a word character
+# precedes it ("x_1").
+_DRAFT_NUMBER_RE = re.compile(
+    r"(?<![A-Za-z0-9.,])(?<![A-Za-z0-9]_)[-+−]?"
+    r"(?:(?:\d{1,3}(?:,\d{3})+(?![\d,])|\d+,\d{1,2}(?![\d,])|\d+)(?:\.\d+)?|\.\d+)"
+    r"(?:[eE][-+]?\d+)?"
+)
+# Which numbers a reference word may carry: "Section 3.2" and "Fig. 12" are
+# structure, "Option 73.04" and "Case #73.04" are a value behind a label.
+_DRAFT_DOCUMENT_REF_RE = re.compile(
+    r"\b(?:Fig(?:ure)?s?|Tables?|Tab|Sections?|Sec|Eqs?|Equations?|Appendix|Chapter|Refs?)"
+    r"\.?[ \t]*[-(]?$"
+)
+_DRAFT_ENUMERATOR_RE = re.compile(
+    r"(?:\b(?:Steps?|Cases?|Options?|Phases?|Stages?|Parts?|Items?)\.?[ \t]*[-(#]?|#)$"
+)
+_DRAFT_DECIMAL_COMMA_TAIL_RE = re.compile(r",\d{1,2}(?![\d,])")
+_DRAFT_BRACKET_MARKER_TAIL_RE = re.compile(r"[ \t]*(?:[,;–-][ \t]*\d{1,3}[ \t]*)*\](?!\()")
+_DRAFT_REFERENCE_PREFIX_RE = re.compile(
+    r"(?:\b(?:Fig(?:ure)?s?|Tables?|Tab|Sections?|Sec|Eqs?|Equations?|Steps?|"
+    r"Appendix|Chapter|Refs?|Cases?|Options?|Phases?|Stages?|Parts?|Items?|"
+    r"NGC|IC|HD|HIP|HR|UGC|PGC|ESO|GJ|TOI|KIC|TIC|KOI|WASP|Kepler|Abell|"
+    r"Messier|Mrk|Arp|SDSS|PSR|GRB|SN|PKS|DR|Release)\.?[ \t]*[-(]?|[#^\[])$"
+)
+_DRAFT_YEAR_CONTEXT_RE = re.compile(
+    r"(?:\b[A-Z][A-Za-z&'\-]+\+?|\bet[ \t]+al\.?,?|\b(?:in|since|from|until|by|"
+    r"during|after|before|early|late|mid)|[(\[;,])[ \t-]*$"
+)
+_DRAFT_LIST_MARKER_RE = re.compile(r"(?:^|\n)[ \t>]*(?:#+[ \t]*)?$")
+_DRAFT_COVERAGE_PERCENTS: frozenset[float] = frozenset(
+    {68.0, 68.3, 68.27, 90.0, 95.0, 95.4, 95.45, 99.0, 99.7, 99.73}
+)
+_DRAFT_WITHHELD_CODE = "[code block withheld: contains unverified numbers]"
+
+
+def _draft_reference_number_is_structural(before: str, digits: str, after: str) -> bool:
+    """Whether the number after a reference word is numbering (item 12)."""
+
+    whole, _, fraction = digits.partition(".")
+    if not whole.isdigit() or (fraction and not fraction.isdigit()):
+        return False
+    if before.endswith("["):
+        # "[7]", "[3, 4]": a citation marker, never the text of a link.
+        return (
+            not fraction
+            and len(whole) <= 3
+            and _DRAFT_BRACKET_MARKER_TAIL_RE.match(after) is not None
+        )
+    if _DRAFT_DOCUMENT_REF_RE.search(before):
+        if not fraction:
+            return len(whole) <= 3
+        return int(whole) <= 30 and len(fraction) <= 2 and not fraction.startswith("0")
+    if _DRAFT_ENUMERATOR_RE.search(before):
+        return not fraction and int(whole) <= 20
+    return not fraction  # catalogue designations, releases, exponents
+
+
+def _draft_number_is_structural(reply: str, start: int, end: int, raw: str) -> bool:
+    """Numbering, references, names and coverage labels — not stated values."""
+
+    before = reply[max(0, start - 24):start]
+    after = reply[end:end + 12]
+    digits = raw.lstrip("+-−")
+    if after[:1].isalpha() or (after[:1] == "_" and after[1:2].isalnum()):
+        # "3D", "2MASS", "6dF", "1st": part of a name unless a unit follows.
+        unit = _HARVEST_NUMBER_WITH_UNIT_RE.match(reply, start)
+        if unit is None or unit.end() == end or reply[unit.end():unit.end() + 1].isalpha():
+            return True
+    if _DRAFT_REFERENCE_PREFIX_RE.search(before) and _draft_reference_number_is_structural(
+        before, digits, after
+    ):
+        return True
+    if digits.isdigit():
+        if _DRAFT_LIST_MARKER_RE.search(before) and re.match(r"[.)][ \t]", after):
+            return True
+        if len(digits) == 4 and 1900 <= int(digits) <= 2100 and (
+            _DRAFT_YEAR_CONTEXT_RE.search(before) or after[:1] in {")", "]"}
+        ):
+            return True
+        if int(digits) in {1, 2, 3} and re.match(r"[ \t-]*\\?(?:σ|sigma)\b", after):
+            return True
+    if re.match(r"[ \t]*%", after):
+        try:
+            if float(digits) in _DRAFT_COVERAGE_PERCENTS:
+                return True
+        except ValueError:
+            pass
+    return False
+
+
+def _unsupported_draft_numbers(
+    reply: str,
+    universe: frozenset[float] | set[float],
+    tolerance: float,
+    skip_spans: list[tuple[int, int]],
+) -> list[tuple[int, int, float]]:
+    masked = _IDENTIFIER_SPAN_RE.sub(lambda m: " " * len(m.group(0)), reply)
+    found: list[tuple[int, int, float]] = []
+    for match in _DRAFT_NUMBER_RE.finditer(masked):
+        start, end = match.span()
+        if any(start < span_end and end > span_start for span_start, span_end in skip_spans):
+            continue
+        raw = match.group(0).replace("−", "-")
+        if raw[0] in "+-" and start > 0 and (reply[start - 1].isalnum() or reply[start - 1] in ")]"):
+            # "66.9-67.9", "DESI-2024": the sign is a hyphen, not a minus.
+            raw = raw[1:]
+            start += 1
+        if _draft_number_is_structural(reply, start, end, raw):
+            continue
+        whole, comma, tail = raw.partition(",")
+        decimal_comma = bool(comma) and "," not in tail and len(tail.split(".")[0].split("e")[0]) != 3
+        try:
+            if decimal_comma:
+                # "73,04": a decimal comma, or two listed numbers "60,80".
+                value = float(f"{whole}.{tail}")
+                parts = [float(whole), float(tail)]
+            else:
+                value = float(raw.replace(",", ""))
+                parts = []
+        except ValueError:
+            continue
+        if not math.isfinite(value) or _matches_any(value, set(universe), tolerance):
+            continue
+        if parts and all(_matches_any(part, set(universe), tolerance) for part in parts):
+            continue
+        found.append((start, end, value))
+    return found
+
+
+def _redact_draft_for_display(reply: str, result: ValidationResult) -> str:
+    """Redact uncited claims AND every other unsupported number in a draft."""
+
+    if not reply:
+        return reply
+    claim_spans = _merged_uncited_spans(reply, list(result.uncited or []))
+    # "H0 = 73,04": the claim pattern stops at the decimal comma; the digits
+    # after it belong to the same redacted number (item 12).
+    claim_spans = [
+        (start, end + len(tail.group(0)) if (tail := _DRAFT_DECIMAL_COMMA_TAIL_RE.match(reply, end)) else end, values)
+        for start, end, values in claim_spans
+    ]
+    redactions: list[tuple[int, int, str]] = [
+        (start, end, _unverified_placeholder(values)) for start, end, values in claim_spans
+    ]
+    skip_spans = [(start, end) for start, end, _values in claim_spans]
+    unsupported = _unsupported_draft_numbers(
+        reply, result.universe_values, result.effective_tolerance, skip_spans
+    )
+    # A fenced block holding an unsupported number is withheld whole: a
+    # half-redacted listing is neither runnable code nor a readable table.
+    withheld_blocks: list[tuple[int, int]] = []
+    for block in _FENCED_CODE_RE.finditer(reply):
+        block_start, block_end = block.span()
+        if any(
+            block_start <= start < block_end
+            for start, _end, _value in unsupported
+        ) or any(block_start < end and block_end > start for start, end in skip_spans):
+            withheld_blocks.append((block_start, block_end))
+    redactions = [
+        item for item in redactions
+        if not any(start <= item[0] < end for start, end in withheld_blocks)
+    ]
+    for start, end, value in unsupported:
+        if any(block_start <= start < block_end for block_start, block_end in withheld_blocks):
+            continue
+        redactions.append((start, end, _unverified_placeholder([value])))
+    redactions.extend((start, end, _DRAFT_WITHHELD_CODE) for start, end in withheld_blocks)
+    return _apply_redactions(reply, redactions)
+
+
+_NO_DRAFT_REDACTION: Any = object()
 
 
 def attach_draft_to_banner(
     banner: str,
     original_reply: str,
     title: str = "AI's draft response (provenance check failed — see above)",
+    *,
+    redact_against_tool_results: Any = _NO_DRAFT_REDACTION,
 ) -> str:
     """Stage 6 P0 follow-up (2026-05-19): general helper that appends the AI's
     draft to any hard-block banner.
@@ -5025,11 +7402,20 @@ def attach_draft_to_banner(
     meaningless. The banner already lists line-number locations
     (e.g. `... (line 13)`) so the user can find the flagged segment.
 
+    Audit A6: a caller that holds the turn's tool results can pass them as
+    ``redact_against_tool_results`` (``None`` / ``[]`` for a turn without
+    data) to label every number in the draft that no tool result supports.
+
     Falls back to banner-only if `original_reply` is empty/whitespace.
     """
     stripped = (original_reply or "").strip()
     if not stripped:
         return banner
+    if redact_against_tool_results is not _NO_DRAFT_REDACTION:
+        original_reply = _redact_draft_for_display(
+            original_reply,
+            validate_claims(original_reply, redact_against_tool_results),
+        )
     return (
         banner
         + "\n\n---\n\n"
@@ -5050,13 +7436,17 @@ def blocked_reply_with_narrative(
     Previous behavior (`blocked_reply_text` alone): wholesale replace AI reply
     with the banner — users lost methodology/caveats/qualitative reasoning.
 
+    Audit A6: the draft is shown under "uncited numbers redacted", so every
+    number no tool result supports is labelled — including numbers the claim
+    patterns do not see (code spans, bare values, counts).
+
     If `original_reply` is empty/whitespace, falls back to banner-only.
     """
     banner = blocked_reply_text(result)
     stripped_original = (original_reply or "").strip()
     if not stripped_original:
         return banner
-    redacted = _redact_uncited_phrases(original_reply, result.uncited)
+    redacted = _redact_draft_for_display(original_reply, result)
     return attach_draft_to_banner(
         banner,
         redacted,

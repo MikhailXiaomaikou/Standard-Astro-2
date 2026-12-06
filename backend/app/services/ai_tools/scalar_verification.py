@@ -29,7 +29,11 @@ TOOL_SCHEMAS = [
             "Use this for a paper table consistency calculation; do not use it for a "
             "likelihood, fit, sampler, posterior, or arbitrary expression. The tool "
             "separately reports whether the arithmetic and the cited source values "
-            "were verified. Independence must be explicit."
+            "were verified. Independence must be explicit. Pass only values, "
+            "uncertainties and labels that the user wrote in their current message, "
+            "copied exactly: a call whose inputs the user did not type is refused, "
+            "and a value from memory, an earlier turn or another tool result is "
+            "not accepted here."
         ),
         "input_schema": {
             "type": "object",
