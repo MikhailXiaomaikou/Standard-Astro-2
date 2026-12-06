@@ -164,6 +164,25 @@ _PLATFORM_REAL_DATA_READER_TOKENS = {
 }
 
 
+def _live_reader_names(code: str) -> set[str] | None:
+    """Names the cell references where a read can reach its output.
+
+    Round-1 review item 5: a reader inside ``if False:``, in a function
+    nobody calls, called with its return value thrown away, or handed an
+    ``io.StringIO`` / ``io.BytesIO`` buffer written in the cell does not
+    read data the output can depend on.  ``None`` when the code cannot be
+    analysed; callers then keep their previous fallback.
+    """
+    try:
+        from app.services.synthetic_code_detector import live_read_reference_names
+
+        return live_read_reference_names(
+            code, side_effect_names=_PLATFORM_REAL_DATA_READER_TOKENS
+        )
+    except Exception:
+        return None
+
+
 def _summarize_ast_observations(code: str, limit: int = 24) -> str:
     """Return the identifiers actually seen by the AST check, helping the model self-correct from error messages."""
     import ast as _ast
@@ -317,14 +336,10 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
         # Looks for calls/names that mean the code is reading a real cache.
         auto_source: str | None = None
         try:
-            import ast as _ast_auto
-            tree = _ast_auto.parse(code)
-            names_seen: set[str] = set()
-            for node in _ast_auto.walk(tree):
-                if isinstance(node, _ast_auto.Name):
-                    names_seen.add(node.id)
-                if isinstance(node, _ast_auto.Attribute):
-                    names_seen.add(node.attr)
+            # Only references that can reach the output count (item 5): a
+            # reader in dead code, discarded, or fed an in-memory buffer
+            # does not make the cell a real-data analysis.
+            names_seen: set[str] = _live_reader_names(code) or set()
             # J3: presence of latest_sdss_sql / run_sdss_sql in the code indicates
             # an SDSS cache source. This check must come before get_adql_results
             # because run_sdss_sql reuses the ADQL cache pool; the variable name
@@ -390,6 +405,7 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
 
     is_synthetic_declared = data_source == "none_not_analyzing_real_data"
     ast_suspicious_taint = False
+    inert_output = False
 
     # PART AD: cached:<key> declares an inline cache handle. The old code
     # trusted it blindly ("free-form, no static check"), so a non-existent
@@ -447,7 +463,17 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
             "astro.search_lightcurve(", "astro.download_and_clean_lightcurve(",
             "astroquery",
         )
-        reads_real_cache = any(p in code for p in _REAL_CACHE_READERS)
+        # A reader that cannot reach the output (dead code, discarded,
+        # in-memory buffer) is not a real read: the cell stays SYNTHETIC.
+        _live_names = _live_reader_names(code)
+        reads_real_cache = any(
+            p in code
+            and (
+                _live_names is None
+                or p.rstrip("(.").rsplit(".", 1)[-1] in _live_names
+            )
+            for p in _REAL_CACHE_READERS
+        )
         if reads_real_cache:
             try:
                 from app.observability.metrics import record_counter
@@ -498,42 +524,23 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
         # Plus we always accept `get_cached_results(...)` as a valid
         # signal for any real data_source (the generic cache reader
         # from G6.2 can fetch any handle).
-        import ast as _ast
         tokens_to_match = (
             set(expected_tokens)
             | {"get_cached_results"}
             | _PLATFORM_REAL_DATA_READER_TOKENS
         )
-        found_in_ast = False
-        try:
-            tree = _ast.parse(code)
-            for node in _ast.walk(tree):
-                # Any Name node matching
-                if isinstance(node, _ast.Name) and node.id in tokens_to_match:
-                    found_in_ast = True
-                    break
-                # Attribute access (foo.bar or module.helper)
-                if isinstance(node, _ast.Attribute) and node.attr in tokens_to_match:
-                    found_in_ast = True
-                    break
-                # Import "from x import <token>" or "import <token>"
-                if isinstance(node, _ast.ImportFrom):
-                    for alias in node.names:
-                        if alias.name in tokens_to_match or (alias.asname and alias.asname in tokens_to_match):
-                            found_in_ast = True
-                            break
-                if isinstance(node, _ast.Import):
-                    for alias in node.names:
-                        if alias.name in tokens_to_match or (alias.asname and alias.asname in tokens_to_match):
-                            found_in_ast = True
-                            break
-                if found_in_ast:
-                    break
-        except SyntaxError:
+        # Round-1 review item 5: the reference has to be one the output can
+        # depend on.  A reader inside ``if False:``, in a function nobody
+        # calls, called and thrown away, or reading an in-memory buffer
+        # used to satisfy this check and earn real_archive provenance.
+        _live_names = _live_reader_names(code)
+        if _live_names is None:
             # Code has SyntaxError; sandbox will surface it next step.
             # Be permissive here and fall back to string match so we
             # don't reject on syntax issues alone.
             found_in_ast = any(tok in code for tok in tokens_to_match)
+        else:
+            found_in_ast = bool(tokens_to_match & _live_names)
 
         # S1 (PART S): session-scoped history check. R9-NEW-1 regression:
         # the AI called `rows = get_adql_results()` in a previous cell and then
@@ -632,6 +639,9 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
             # data_source='none...', do not mark SYNTHETIC — no synthetic data
             # is produced and no numbers enter the analysis chain.
             is_synthetic_declared = False
+            # ...but it read no data either, so it is not an analysis of a
+            # real archive (stamped non-claimable below).
+            inert_output = True
             try:
                 from app.observability.metrics import record_counter
                 record_counter("inert_code_exempted_from_synthetic_total", 1.0)
@@ -933,6 +943,20 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
         except Exception:
             pass
         return combined
+
+    # Round-1 review item 5: a cell of literals and constant arithmetic
+    # reads nothing, so whatever it prints was typed by its author.  It
+    # keeps its smoke-test exemption from the SYNTHETIC banner, but it must
+    # not default to real_archive provenance or be quoted as a result.
+    if inert_output and response.get("success"):
+        response["__do_not_claim__"] = True
+        response["data_origin"] = "unavailable"
+        response.setdefault("analysis_status", "completed")
+        response["__message_to_model__"] = (
+            "This run_python cell only prints literals or constant arithmetic "
+            "and reads no data. Its output is not an observational or "
+            "analysis result and MUST NOT be reported as one."
+        )
 
     # X5 (PART X): record which call number in this session the sandbox crash
     # occurred on. B4/B5/B6 all showed crashes at call 3 or later but we lack

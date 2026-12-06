@@ -133,6 +133,422 @@ _SUSPICIOUS_KEYWORDS = [
 ]
 
 
+# Modules whose attributes include random-number generators.  An attribute
+# reached on one of them through a name that cannot be read statically
+# (``getattr(np, "ran" + "dom")``) cannot be vouched for.
+_RNG_CAPABLE_MODULES = {
+    "numpy", "numpy.random", "random", "torch", "jax", "jax.random",
+    "tensorflow", "tensorflow.random", "scipy", "scipy.stats", "secrets",
+}
+_BLOCK_TERMINATORS = (ast.Return, ast.Raise, ast.Break, ast.Continue)
+_EXIT_CALLS = {"exit", "quit", "sys.exit", "os._exit"}
+
+
+def _static_truth(node: ast.AST) -> bool | None:
+    """Truth value of a test written only with constants, else ``None``."""
+    if isinstance(node, ast.Constant):
+        return bool(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        inner = _static_truth(node.operand)
+        return None if inner is None else not inner
+    if isinstance(node, ast.BoolOp):
+        values = [_static_truth(value) for value in node.values]
+        decisive = not isinstance(node.op, ast.And)
+        if any(value is decisive for value in values):
+            return decisive
+        return (not decisive) if all(value is not None for value in values) else None
+    if (
+        isinstance(node, ast.Compare)
+        and len(node.ops) == 1
+        and isinstance(node.left, ast.Constant)
+        and isinstance(node.comparators[0], ast.Constant)
+    ):
+        left, right, op = node.left.value, node.comparators[0].value, node.ops[0]
+        try:
+            if isinstance(op, (ast.Eq, ast.Is)):
+                return left == right
+            if isinstance(op, (ast.NotEq, ast.IsNot)):
+                return left != right
+            if isinstance(op, ast.Lt):
+                return left < right
+            if isinstance(op, ast.LtE):
+                return left <= right
+            if isinstance(op, ast.Gt):
+                return left > right
+            if isinstance(op, ast.GtE):
+                return left >= right
+        except TypeError:
+            return None
+    return None
+
+
+def _dotted_name(node: ast.AST) -> str:
+    parts: list[str] = []
+    cur = node
+    while isinstance(cur, ast.Attribute):
+        parts.append(cur.attr)
+        cur = cur.value
+    if isinstance(cur, ast.Name):
+        parts.append(cur.id)
+    return ".".join(reversed(parts))
+
+
+class _Liveness:
+    """Which nodes of a cell can run, and whether a produced value is read.
+
+    Round-1 review item 5: a reader inside ``if False:``, in a function that
+    is never called, after a ``return``, or whose return value is thrown
+    away reads nothing the output can depend on, so it does not make a cell
+    a real-data analysis.  This is a reachability and use check, not a data
+    flow proof: a value that is read at least once counts as used.
+    """
+
+    def __init__(self, *, keep_uncalled_definitions: bool = False) -> None:
+        self.keep_uncalled_definitions = keep_uncalled_definitions
+        self.parents: dict[int, ast.AST] = {}
+        self.dead: set[int] = set()
+        self.loads: dict[str, int] = {}
+        self.calls_by_name: dict[str, list[ast.Call]] = {}
+        self.buffer_callables: set[str] = set(_INLINE_TEXT_BUFFERS)
+        self.buffer_names: set[str] = set()
+        self._trees: list[ast.AST] = []  # keeps node ids stable
+
+    def add_tree(self, tree: ast.AST) -> None:
+        self._trees.append(tree)
+        for node in ast.walk(tree):
+            for child in ast.iter_child_nodes(node):
+                self.parents[id(child)] = node
+        body = getattr(tree, "body", None)
+        if isinstance(body, list):
+            self._scan_block(body, dead=False)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.IfExp):
+                truth = _static_truth(node.test)
+                if truth is not None:
+                    self._mark_dead(node.orelse if truth else node.body)
+            elif isinstance(node, ast.BoolOp):
+                decisive = not isinstance(node.op, ast.And)
+                for index, value in enumerate(node.values[:-1]):
+                    if _static_truth(value) is decisive:
+                        for skipped in node.values[index + 1 :]:
+                            self._mark_dead(skipped)
+                        break
+        if not self.keep_uncalled_definitions:
+            self._drop_unreferenced_definitions(tree)
+        for node in ast.walk(tree):
+            if id(node) in self.dead:
+                continue
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                self.loads[node.id] = self.loads.get(node.id, 0) + 1
+            elif isinstance(node, ast.Call):
+                name = (
+                    node.func.id
+                    if isinstance(node.func, ast.Name)
+                    else node.func.attr if isinstance(node.func, ast.Attribute) else ""
+                )
+                if name:
+                    self.calls_by_name.setdefault(name, []).append(node)
+            elif isinstance(node, ast.ImportFrom) and node.module == "io":
+                for alias in node.names:
+                    if alias.name in {"StringIO", "BytesIO"}:
+                        self.buffer_callables.add(alias.asname or alias.name)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "io" and alias.asname:
+                        self.buffer_callables.add(f"{alias.asname}.StringIO")
+                        self.buffer_callables.add(f"{alias.asname}.BytesIO")
+        for node in ast.walk(tree):
+            value = getattr(node, "value", None)
+            if isinstance(node, ast.Assign) and self._is_buffer_call(value):
+                self.buffer_names.update(
+                    target.id for target in node.targets if isinstance(target, ast.Name)
+                )
+            elif (
+                isinstance(node, ast.withitem)
+                and self._is_buffer_call(node.context_expr)
+                and isinstance(node.optional_vars, ast.Name)
+            ):
+                self.buffer_names.add(node.optional_vars.id)
+
+    def _mark_dead(self, node: ast.AST) -> None:
+        for child in ast.walk(node):
+            self.dead.add(id(child))
+
+    def _scan_block(self, statements: list[ast.stmt], *, dead: bool) -> None:
+        terminated = False
+        for statement in statements:
+            if dead or terminated:
+                self._mark_dead(statement)
+                continue
+            self._scan_statement(statement)
+            if isinstance(statement, _BLOCK_TERMINATORS) or (
+                isinstance(statement, ast.Expr)
+                and isinstance(statement.value, ast.Call)
+                and _dotted_name(statement.value.func) in _EXIT_CALLS
+            ):
+                terminated = True
+
+    def _scan_statement(self, statement: ast.stmt) -> None:
+        if isinstance(statement, ast.If):
+            truth = _static_truth(statement.test)
+            self._scan_block(statement.body, dead=truth is False)
+            self._scan_block(statement.orelse, dead=truth is True)
+            return
+        if isinstance(statement, ast.While):
+            self._scan_block(
+                statement.body, dead=_static_truth(statement.test) is False
+            )
+            self._scan_block(statement.orelse, dead=False)
+            return
+        for field_name in ("body", "orelse", "finalbody"):
+            block = getattr(statement, field_name, None)
+            if isinstance(block, list):
+                self._scan_block(block, dead=False)
+        for handler in getattr(statement, "handlers", None) or []:
+            self._scan_block(handler.body, dead=False)
+        for case in getattr(statement, "cases", None) or []:
+            self._scan_block(case.body, dead=False)
+
+    def _drop_unreferenced_definitions(self, tree: ast.AST) -> None:
+        """Mark functions nobody mentions; decorated ones may be registered."""
+        definitions = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and not node.decorator_list
+        ]
+        if not definitions or len(definitions) > 200:
+            return
+        own_nodes = {
+            id(definition): {id(child) for child in ast.walk(definition)}
+            for definition in definitions
+        }
+        for _ in range(len(definitions) + 1):
+            changed = False
+            for definition in definitions:
+                if id(definition) in self.dead:
+                    continue
+                name = definition.name
+                owner = self.parents.get(id(definition))
+                if (
+                    name.startswith("__")
+                    and name.endswith("__")
+                    and isinstance(owner, ast.ClassDef)
+                ):
+                    # Special methods run when the class is used.
+                    name = owner.name
+                own = own_nodes[id(definition)]
+                mentioned = any(
+                    (isinstance(node, ast.Name) and node.id == name)
+                    or (isinstance(node, ast.Attribute) and node.attr == name)
+                    or (isinstance(node, ast.Constant) and node.value == name)
+                    for node in ast.walk(tree)
+                    if id(node) not in self.dead and id(node) not in own
+                )
+                if not mentioned:
+                    self.dead.update(own)
+                    changed = True
+            if not changed:
+                break
+
+    def _is_buffer_call(self, node: ast.AST | None) -> bool:
+        return isinstance(node, ast.Call) and _dotted_name(node.func) in self.buffer_callables
+
+    def call_reads_inline_buffer(self, node: ast.Call) -> bool:
+        """True when the "file" a reader is given is text built in the cell."""
+        for argument in [*node.args, *(keyword.value for keyword in node.keywords)]:
+            if self._is_buffer_call(argument):
+                return True
+            if isinstance(argument, ast.Name) and argument.id in self.buffer_names:
+                return True
+        return False
+
+    def is_live(self, node: ast.AST) -> bool:
+        return id(node) not in self.dead
+
+    def _targets_are_read(self, targets: list[ast.AST]) -> bool:
+        for target in targets:
+            for node in ast.walk(target):
+                if isinstance(node, (ast.Attribute, ast.Subscript)):
+                    return True  # stored into an object; not followed further
+                if isinstance(node, ast.Name) and self.loads.get(node.id, 0) > 0:
+                    return True
+        return False
+
+    def value_is_used(
+        self,
+        node: ast.AST,
+        *,
+        keep_discarded: bool = False,
+        follow_bindings: bool = True,
+        _depth: int = 0,
+    ) -> bool:
+        """Does anything read the value this expression produces?
+
+        With ``follow_bindings=False`` a value bound to a name counts as
+        used; only a bare expression statement is a discard.
+        """
+        current = node
+        inside_arguments = False
+        for _ in range(200):
+            parent = self.parents.get(id(current))
+            if parent is None:
+                return True
+            if isinstance(parent, ast.Expr):
+                return keep_discarded or inside_arguments
+            if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+                if parent.value is not current or not follow_bindings:
+                    return True
+                targets = (
+                    parent.targets if isinstance(parent, ast.Assign) else [parent.target]
+                )
+                return self._targets_are_read(targets)
+            if isinstance(parent, ast.withitem):
+                if parent.context_expr is not current or not follow_bindings:
+                    return True
+                return parent.optional_vars is not None and self._targets_are_read(
+                    [parent.optional_vars]
+                )
+            if isinstance(parent, (ast.For, ast.AsyncFor)):
+                if parent.iter is not current or not follow_bindings:
+                    return True
+                return self._targets_are_read([parent.target])
+            if isinstance(parent, ast.Return):
+                return self._result_of_enclosing_function_is_used(
+                    parent,
+                    keep_discarded=keep_discarded,
+                    follow_bindings=follow_bindings,
+                    depth=_depth,
+                )
+            if isinstance(parent, ast.stmt):
+                return True
+            if isinstance(parent, ast.Call) and current is not parent.func:
+                inside_arguments = True
+            current = parent
+        return True
+
+    def _result_of_enclosing_function_is_used(
+        self, node: ast.AST, *, keep_discarded: bool, follow_bindings: bool, depth: int
+    ) -> bool:
+        current: ast.AST | None = node
+        while current is not None and not isinstance(
+            current, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+        ):
+            current = self.parents.get(id(current))
+        if not isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)) or depth >= 4:
+            return True
+        calls = self.calls_by_name.get(current.name) or []
+        if not calls:
+            return True  # only passed around as a value; not followed
+        return any(
+            self.value_is_used(
+                call,
+                keep_discarded=keep_discarded,
+                follow_bindings=follow_bindings,
+                _depth=depth + 1,
+            )
+            for call in calls
+        )
+
+    def reference_is_live_read(
+        self,
+        node: ast.AST,
+        *,
+        keep_discarded: bool = False,
+        follow_bindings: bool = False,
+    ) -> bool:
+        """Is this ``Name`` / ``Attribute`` reference a read that can matter?"""
+        if id(node) in self.dead:
+            return False
+        current = node
+        while True:
+            parent = self.parents.get(id(current))
+            if isinstance(parent, ast.Attribute) and parent.value is current:
+                current = parent
+                continue
+            break
+        if isinstance(parent, ast.Call) and parent.func is current:
+            if self.call_reads_inline_buffer(parent):
+                return False
+            current = parent
+        return self.value_is_used(
+            current, keep_discarded=keep_discarded, follow_bindings=follow_bindings
+        )
+
+
+def live_read_reference_names(
+    code: str,
+    *,
+    side_effect_names: frozenset[str] | set[str] = frozenset(),
+    follow_bindings: bool = False,
+) -> set[str] | None:
+    """Identifiers and attribute names a cell references where it matters.
+
+    A name is returned when live code references it and the value produced
+    there is not thrown away; a call that is given an in-memory text buffer
+    as its "file" is not a read.  A value bound to a name counts as kept
+    (a later cell of the session may read it) unless ``follow_bindings``
+    asks for a load of that name in this cell.  ``side_effect_names`` are
+    helpers whose call does the work itself, so a discarded return value
+    still counts.  An import contributes the imported name and its module
+    when the bound alias is used.  ``None`` when the code does not parse.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    except (ValueError, RecursionError, MemoryError):
+        return set()
+    liveness = _Liveness()
+    names: set[str] = set()
+    try:
+        liveness.add_tree(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                name = node.id
+            elif isinstance(node, ast.Attribute):
+                name = node.attr
+            else:
+                continue
+            if name not in names and liveness.reference_is_live_read(
+                node,
+                keep_discarded=name in side_effect_names,
+                follow_bindings=follow_bindings,
+            ):
+                names.add(name)
+        for node in ast.walk(tree):
+            if not liveness.is_live(node):
+                continue
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if (alias.asname or alias.name.split(".", 1)[0]) in names:
+                        names.add(alias.name)
+                        names.add(alias.name.split(".", 1)[0])
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if (alias.asname or alias.name) in names:
+                        names.add(alias.name)
+                        if node.module:
+                            names.add(node.module)
+                            names.add(node.module.split(".", 1)[0])
+    except RecursionError:
+        return set()
+    return names
+
+
+def code_reader_liveness(
+    tree: ast.AST, *, keep_uncalled_definitions: bool = False
+) -> _Liveness:
+    """Liveness view of a parsed cell, for callers that walk it themselves.
+
+    ``keep_uncalled_definitions`` treats the body of a function this cell
+    defines but never calls as reachable (a later cell may call it).
+    """
+    liveness = _Liveness(keep_uncalled_definitions=keep_uncalled_definitions)
+    liveness.add_tree(tree)
+    return liveness
+
+
 class _CodeVisitor(ast.NodeVisitor):
     """Walk the AST once, collecting the features we care about."""
 
@@ -158,10 +574,91 @@ class _CodeVisitor(ast.NodeVisitor):
         self.local_definitions: dict[str, ast.AST] = {}
         self.locally_bound_names: set[str] = set()
         self.discarded_calls: set[int] = set()
+        self.liveness = _Liveness()
+        # Constant strings a name can hold ("ran" + "dom", a loop over a list
+        # of literals); ``None`` once any binding cannot be read statically.
+        self.string_bindings: dict[str, set[str] | None] = {}
         self._nested_depth = 0
+
+    def _fold_strings(self, node: ast.AST | None, _depth: int = 0) -> set[str] | None:
+        """Every constant string an expression can evaluate to, else ``None``."""
+        if node is None or _depth > 8:
+            return None
+        if isinstance(node, ast.Constant):
+            return {node.value} if isinstance(node.value, str) else None
+        if isinstance(node, ast.Name):
+            return self.string_bindings.get(node.id)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left = self._fold_strings(node.left, _depth + 1)
+            right = self._fold_strings(node.right, _depth + 1)
+            if left is None or right is None or len(left) * len(right) > 64:
+                return None
+            return {head + tail for head in left for tail in right}
+        if isinstance(node, ast.JoinedStr):
+            folded = {""}
+            for part in node.values:
+                piece = self._fold_strings(
+                    part.value if isinstance(part, ast.FormattedValue) else part,
+                    _depth + 1,
+                )
+                if piece is None or len(folded) * len(piece) > 64:
+                    return None
+                folded = {head + tail for head in folded for tail in piece}
+            return folded
+        return None
+
+    def _bind_strings(self, target: ast.AST, candidates: set[str] | None) -> bool:
+        if not isinstance(target, ast.Name):
+            return False
+        if target.id in self.string_bindings:
+            known = self.string_bindings[target.id]
+            merged = None if known is None or candidates is None else known | candidates
+        else:
+            merged = candidates
+        if self.string_bindings.get(target.id, "unset") == merged:
+            return False
+        self.string_bindings[target.id] = merged
+        return True
+
+    def _collect_string_bindings(self, tree: ast.AST) -> None:
+        for _ in range(4):
+            changed = False
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign):
+                    folded = self._fold_strings(node.value)
+                    for target in node.targets:
+                        changed |= self._bind_strings(target, folded)
+                elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+                    candidates: set[str] | None = None
+                    if isinstance(node.iter, (ast.List, ast.Tuple, ast.Set)):
+                        candidates = set()
+                        for element in node.iter.elts:
+                            folded = self._fold_strings(element)
+                            if folded is None:
+                                candidates = None
+                                break
+                            candidates |= folded
+                    changed |= self._bind_strings(node.target, candidates)
+                elif isinstance(node, (ast.AugAssign, ast.AnnAssign, ast.NamedExpr)):
+                    changed |= self._bind_strings(node.target, None)
+            if not changed:
+                break
+
+    def _dynamic_attribute(self, base: str, name_node: ast.AST | None) -> str:
+        """Canonical path of ``base.<name>`` when the name is an expression."""
+        if not base:
+            return ""
+        candidates = self._fold_strings(name_node)
+        if candidates is None:
+            # A name nobody can read statically on a module that has generators.
+            return f"{base}.<dynamic>" if base in _RNG_CAPABLE_MODULES else ""
+        chains = sorted(f"{base}.{name}" for name in candidates)
+        return next((chain for chain in chains if self._canonical_is_rng(chain)), chains[0] if chains else "")
 
     def prepare(self, tree: ast.AST) -> None:
         """Collect aliases and local bindings before the main walk."""
+        self.liveness.add_tree(tree)
+        self._collect_string_bindings(tree)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -266,6 +763,28 @@ class _CodeVisitor(ast.NodeVisitor):
             key = self._constant_str(node.slice)
             base_node = node.value
             if key is None:
+                # A computed key only matters where it names a module
+                # attribute: vars(m)[k], m.__dict__[k], sys.modules[k].
+                if isinstance(base_node, ast.Call):
+                    func = self._canonical_chain(base_node.func, _depth + 1)
+                    if func in {"vars", "builtins.vars"} and base_node.args:
+                        return self._dynamic_attribute(
+                            self._canonical_chain(base_node.args[0], _depth + 1),
+                            node.slice,
+                        )
+                    return ""
+                if isinstance(base_node, ast.Attribute) and base_node.attr == "__dict__":
+                    return self._dynamic_attribute(
+                        self._canonical_chain(base_node, _depth + 1), node.slice
+                    )
+                if self._canonical_chain(base_node, _depth + 1) == "sys.modules":
+                    modules = self._fold_strings(node.slice)
+                    if modules is None:
+                        return "<dynamic_import>"
+                    return next(
+                        (name for name in sorted(modules) if self._canonical_is_rng(name)),
+                        sorted(modules)[0] if modules else "",
+                    )
                 return ""
             if isinstance(base_node, ast.Call):
                 func = self._canonical_chain(base_node.func, _depth + 1)
@@ -291,6 +810,8 @@ class _CodeVisitor(ast.NodeVisitor):
             if func in {"getattr", "builtins.getattr"} and len(node.args) >= 2:
                 base = self._canonical_chain(node.args[0], _depth + 1)
                 name = self._constant_str(node.args[1])
+                if name is None:
+                    return self._dynamic_attribute(base, node.args[1])
                 return f"{base}.{name}" if base and name else ""
         return ""
 
@@ -298,6 +819,8 @@ class _CodeVisitor(ast.NodeVisitor):
         if not canonical:
             return False
         if canonical == "<dynamic_import>" or canonical.startswith("<dynamic_import>."):
+            return True
+        if canonical.endswith(".<dynamic>") or ".<dynamic>." in canonical:
             return True
         for prefix in _RNG_MODULE_PREFIXES:
             if canonical == prefix or canonical.startswith(prefix + "."):
@@ -364,6 +887,10 @@ class _CodeVisitor(ast.NodeVisitor):
         # to bypass the np.random detector — count it the same way.
         if "scipy.stats" in chain or chain.endswith(".rvs"):
             self.np_random_calls.append(chain)
+        elif isinstance(node.func, ast.Attribute) and node.func.attr == "rvs":
+            # ``norm(0, 1).rvs(5)`` / ``n(0, 1).rvs(5)``: the frozen
+            # distribution is a call, so the dotted chain above is empty.
+            self.np_random_calls.append("rvs")
         # PART Y Batch 3: stdlib `random` module — random.gauss, random.uniform,
         # random.choice, etc. Same fabrication risk as np.random.
         if chain.startswith("random."):
@@ -435,11 +962,16 @@ class _CodeVisitor(ast.NodeVisitor):
             isinstance(arg, ast.Call)
             and self._attribute_chain(arg.func) in _INLINE_TEXT_BUFFERS
             for arg in node.args
-        )
+        ) or self.liveness.call_reads_inline_buffer(node)
         if (
             root_name not in self.locally_bound_names
             and id(node) not in self.discarded_calls
             and not reads_inline_literal
+            # Unreachable, in a function nobody calls, or thrown away.  A
+            # value bound to a name still counts here: the verdict below
+            # already refuses to let such a read vouch for a random number.
+            and self.liveness.is_live(node)
+            and self.liveness.value_is_used(node, follow_bindings=False)
         ):
             for reader in _REAL_DATA_READERS:
                 if reader in chain:

@@ -451,6 +451,11 @@ _REAL_CACHE_READER_CALL_CHAINS = frozenset({
     "Table.read", "fits.open", "astropy.io.fits.open",
 })
 _REAL_CACHE_READER_MODULES = frozenset({"lightkurve", "astroquery"})
+# Helpers whose call does the work itself (they fetch and may report), so a
+# discarded return value is still a read.
+_SIDE_EFFECT_READER_CALL_NAMES = frozenset({
+    "search_lightcurve", "download_and_clean_lightcurve", "transit_search",
+})
 
 
 def _run_python_code_reads_real_cache(code: str) -> bool:
@@ -494,12 +499,34 @@ def _run_python_code_reads_real_cache(code: str) -> bool:
         if isinstance(target, ast.Name)
     }
 
+    # Round-1 review item 5: a reader in unreachable code, one whose return
+    # value is thrown away, or one handed an in-memory buffer reads nothing
+    # the output can depend on.  A helper this cell only defines stays a
+    # read here (a later cell may call it); run_python's own data_source
+    # check is the one that refuses real provenance to such a cell.
+    from app.services.synthetic_code_detector import code_reader_liveness
+
+    try:
+        liveness = code_reader_liveness(tree, keep_uncalled_definitions=True)
+    except Exception:
+        # Code the reachability pass cannot follow earns no exemption.
+        return False
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             chain = _chain(node.func)
             if not chain:
                 continue
             if chain.split(".", 1)[0] in locally_defined:
+                continue
+            if (
+                not liveness.is_live(node)
+                or liveness.call_reads_inline_buffer(node)
+                or not liveness.value_is_used(
+                    node,
+                    keep_discarded=chain.rsplit(".", 1)[-1] in _SIDE_EFFECT_READER_CALL_NAMES,
+                    follow_bindings=False,
+                )
+            ):
                 continue
             if chain.rsplit(".", 1)[-1] in _REAL_CACHE_READER_CALL_NAMES:
                 return True
