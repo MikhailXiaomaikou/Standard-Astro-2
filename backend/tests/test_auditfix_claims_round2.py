@@ -419,19 +419,20 @@ def test_retrieval_failure_statement_about_a_citation_stays_exempt():
         assert provenance_citation_violations(reply, []) == [], reply
 
 
-# ── Item 16: registered dataset names and calendar phrases are not citations ─
+# ── Item 16: calendar phrases are not citations ──────────────────────────────
+# The registered-dataset half of item 16 is no longer fixed: the exemption it
+# introduced was broken in three successive reviews and is removed.  The
+# listing sentences are pinned as flagged in test_auditfix_claims_round3.py.
 
 @pytest.mark.parametrize(
     "reply",
     [
-        "The registered cosmology datasets include DESI DR2 BAO (2025), Pantheon+ (2022) and the Planck 2018 compressed priors.",
         "Since 2019 the tension has been discussed widely.",
         "Until 2021 the BAO sample was smaller, and after 2024 it grew.",
         "ΛCDM (1998) became the standard model after the supernova results.",
-        "The Planck 2018 compressed priors and the DESI 2024 BAO release (DR1) are both registered.",
     ],
 )
-def test_registered_dataset_names_and_calendar_phrases_are_not_citations(reply):
+def test_calendar_phrases_are_not_citations(reply):
     assert provenance_citation_violations(reply, []) == []
 
 
@@ -447,7 +448,7 @@ def test_registered_dataset_names_and_calendar_phrases_are_not_citations(reply):
         ("Since Riess et al. (2022) the tension has grown.", "Riess et al. (2022)"),
     ],
 )
-def test_registry_binding_does_not_loosen_the_surname_year_rule(reply, match_text):
+def test_dataset_names_follow_the_surname_year_rule(reply, match_text):
     violations = provenance_citation_violations(reply, [])
     assert any(violation.match_text == match_text for violation in violations), [
         (violation.kind, violation.match_text) for violation in violations
@@ -510,17 +511,10 @@ def test_journal_reference_needs_volume_and_page():
     assert [v.kind for v in wrong_page] == ["unverified_journal_reference"]
 
 
-def test_registry_binding_covers_dataset_names_only():
-    releases = cv._registered_dataset_releases()
-    assert ("planck", "2018") in releases and ("desi", "2025") in releases
-    # Round-2 review finding 1: a probe name is not a dataset name, and a
-    # dataset pairs only with its own release year.
-    assert ("pantheon+", "2022") in releases and ("pantheon", "2018") in releases
-    assert ("bao", "2025") not in releases and ("pantheon", "2022") not in releases
-    # Author surnames that appear in registry labels never become dataset names.
-    for surname in ("riess", "freedman", "wong", "pesce", "moresco", "scolnic", "alam", "schoneberg", "brout"):
-        assert not any(token == surname for token, _year in releases), surname
-    # People are not datasets: "the SH0ES team (2022)" stays a citation.
+def test_people_and_datasets_with_a_year_are_mentions():
+    # "the SH0ES team (2022)" is a citation, and so is a dataset name with a
+    # year: no registry binding exists any more (see round 3).
     team = provenance_citation_violations("The SH0ES team (2022) is the source of the prior.", [])
     assert [v.match_text for v in team] == ["SH0ES team (2022)"]
-    assert provenance_citation_violations("Pantheon+ 2022 is a registered supernova sample.", []) == []
+    listed = provenance_citation_violations("Pantheon+ 2022 is a registered supernova sample.", [])
+    assert [v.match_text for v in listed] == ["Pantheon+ 2022"]

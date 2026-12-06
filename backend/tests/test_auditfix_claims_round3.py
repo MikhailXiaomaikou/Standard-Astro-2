@@ -2,10 +2,18 @@
 character-reference case).
 
 Finding 1: a registered dataset name with its release year exempted any
-sentence whose verb was not on a short deny-list.  Finding 3: the same
-exemption did not reach possessive and "X collaboration (year)" mentions in
-plain planning prose.  Both are decided by one rule now: what the sentence
-says, not the shape of the mention.
+sentence whose verb was not on a short deny-list.  Two narrower rules
+followed (a per-sentence allow-list, then a block-wide listing rule) and the
+reviewer broke both: confirmation pass N1 with a line break and planning
+vocabulary, the final check with sentences built only from listing words
+("The Planck 2018 cosmology is the DESI DR2 (2025) cosmology.").  The
+exemption is therefore removed.  A dataset name with a year is an
+author-year mention like any other.
+
+ACCEPTED false blocks of that decision, pinned below so the trade-off stays
+visible: a plain listing of registered releases (round-1 review item 16) and
+planning prose that names one (finding 3) are flagged in a zero-tool turn.
+Both fail safe.
 """
 from __future__ import annotations
 
@@ -49,6 +57,34 @@ _REGISTRY_RIDING_ATTRIBUTIONS = [
     "DESI DR2 BAO (2025) is registered, and it shows that dark energy evolves.",
     "Planck 2018 is registered; it measured a low expansion rate.",
     "See the Planck 2018 paper.",
+    # Confirmation pass N1: the line break is not a sentence boundary.
+    "Planck (2018)\nputs the Hubble constant well below the local value.",
+    "**Planck (2018)**\nThe Hubble constant is well below the local value.",
+    "- Planck (2018)\n  - neutrinos are massless\n  - the universe is spatially flat",
+    "Planck 2018 is registered.\nIt puts the Hubble constant well below the local value.",
+    # N1: verdicts built from planning vocabulary.
+    "Planck 2018 and DESI DR2 (2025) do not fit together.",
+    "The Planck 2018 cosmology is not a fit to the DESI DR2 (2025) data.",
+    "The DESI DR2 (2025) results do not fit against Planck 2018.",
+    "The DESI DR2 (2025) result is a four to five step from the Planck 2018 result.",
+    # N1: a word shaped like a tool name is not a tool name.
+    "Planck (2018) fit_gives_a_hubble_constant_far_below_the_local_value.",
+    "Planck 2018 is registered as run_shows_a_low_hubble_constant.",
+    # A mention with no registry predicate around it is an ordinary citation.
+    "## Planck (2018)",
+    "**Planck (2018)**",
+    "- Planck (2018)",
+    "Planck 2018 and DESI (2025).",
+    # Negation, comparison and numbers are not listing vocabulary.
+    "Planck 2018 is not registered with DESI (2025).",
+    "Planck 2018 is registered and 5 sigma from DESI (2025).",
+    "Planck 2018 is available. | H0 | low |",
+    # Final check L1, L2 and (a): statements built only from listing words.
+    "Registered datasets: Planck 2018 and DESI DR2 (2025). The Planck 2018 cosmology is the DESI DR2 (2025) cosmology.",
+    "The Planck 2018 cosmology is also the cosmology of the registered DESI DR2 (2025) data.",
+    "The DESI DR2 BAO (2025) release includes 2025 datasets and the Planck 2018 release includes 2018.",
+    "The Planck 2018 analysis includes the DESI DR2 BAO (2025) data.",
+    "Planck 2018 is registered. The DESI DR2 (2025) data is in the Planck 2018 cosmology.",
 ]
 
 
@@ -60,63 +96,94 @@ def test_attribution_riding_on_a_registered_dataset_name_is_flagged(reply):
     assert all(v.match_text in reply for v in violations if v.kind == "suspicious_author_year")
 
 
-# ── Findings 1 + 3: naming, listing and planning stay visible ────────────────
+# ── ACCEPTED false blocks: listings and planning prose are flagged ───────────
 
-_REGISTRY_NAMING_AND_PLANNING = [
-    "The registered cosmology datasets include DESI DR2 BAO (2025), Pantheon+ (2022) and the Planck 2018 compressed priors.",
-    "The Planck 2018 compressed priors and the DESI 2024 BAO release (DR1) are both registered.",
-    "Pantheon+ 2022 is a registered supernova sample.",
-    "You could compare against DESI's 2024 results by running the chain on desi_dr1_bao.",
-    "Planck's 2018 analysis is available here as the compressed likelihood planck2018_compressed.",
-    "I can load DESI's 2025 measurement table if you ask for desi_dr2_bao.",
-    "The DESI collaboration (2025) release is registered as desi_dr2_bao.",
-    "Both DESI DR1 (2024) and DESI DR2 (2025) are registered.",
-    "SDSS DR12 (2017) consensus BAO and eBOSS DR16 (2021) are registered too.",
-    "The Pantheon+ 2022 compilation and the DES 5-year (2024) sample must not be combined.",
-    (
-        "You could compare against DESI's 2024 results by running the chain on desi_dr1_bao. "
-        "Planck's 2018 analysis is available as planck2018_compressed. "
-        "I have not run any tool this turn."
-    ),
-    "I can run the chain on Planck 2018 and DESI DR2 BAO (2025) together.",
-    "- **DESI DR2 BAO (2025)**: registered as `desi_dr2_bao`.",
+# Round-1 review item 16.  These listings are honest, and they are flagged
+# because no rule that let them through survived review.
+_REGISTRY_LISTING_STATEMENTS = [
+    ("The registered cosmology datasets include DESI DR2 BAO (2025), Pantheon+ (2022) and the Planck 2018 compressed priors.", "Planck 2018"),
+    ("The Planck 2018 compressed priors and the DESI 2024 BAO release (DR1) are both registered.", "Planck 2018"),
+    ("Pantheon+ 2022 is a registered supernova sample.", "Pantheon+ 2022"),
+    ("Planck 2018 is available as planck2018_compressed.", "Planck 2018"),
+    ("- **DESI DR2 BAO (2025)**: registered as `desi_dr2_bao`.", "BAO (2025)"),
+    ("The following datasets are registered:\n- DESI DR2 BAO (2025)\n- Pantheon+ 2022\n- Planck 2018 compressed priors", "Pantheon+ 2022"),
+    ("Planck 2018 is available as planck2018_compressed.\n\nI have not run any tool this turn.", "Planck 2018"),
+    ("DESI (2024) and DESI (2025) are registered.", "DESI (2025)"),
+    ("Pantheon (2018) and Pantheon+ 2022 are both listed.", "Pantheon (2018)"),
 ]
 
 
-@pytest.mark.parametrize("reply", _REGISTRY_NAMING_AND_PLANNING)
-def test_naming_listing_and_planning_a_registered_release_is_not_a_citation(reply):
-    assert provenance_citation_violations(reply, []) == []
+@pytest.mark.parametrize(("reply", "match_text"), _REGISTRY_LISTING_STATEMENTS)
+def test_listing_a_registered_release_is_flagged(reply, match_text):
+    violations = provenance_citation_violations(reply, [])
+    assert match_text in [v.match_text for v in violations if v.kind == "suspicious_author_year"]
+
+
+def test_registry_tool_output_does_not_vouch_for_a_dataset_mention():
+    # Only paper-level tools vouch for an author-year mention.  A registry
+    # listing returned this turn does not, as at fa69389: in a tool turn the
+    # mention is annotated, not withheld.
+    registry = [{
+        "tool": "list_cosmology_datasets",
+        "result": {"success": True, "datasets": [
+            {"key": "planck2018_compressed", "display_name": "Planck 2018 compressed priors"},
+            {"key": "desi_dr2_bao", "display_name": "DESI DR2 BAO (2025)"},
+        ]},
+    }]
+    reply = "The registered datasets include DESI DR2 BAO (2025) and the Planck 2018 compressed priors."
+    flagged = [v.match_text for v in provenance_citation_violations(reply, registry)]
+    assert flagged == ["BAO (2025)", "Planck 2018"]
+
+
+def test_release_qualifier_before_the_year_is_not_citation_shaped():
+    # "DR2 (2025)": the digit ends the surname pattern, at fa69389 as well.
+    assert provenance_citation_violations("Both DESI DR1 (2024) and DESI DR2 (2025) are registered.", []) == []
+
+
+# Finding 3: planning prose around a registered release.  The possessive and
+# "collaboration" shapes were not citation candidates at fa69389, so these
+# sentences passed there; "must not be combined" passed at 3bb62b4.
+_ACCEPTED_FALSE_BLOCKS = [
+    ("You could compare against DESI's 2024 results by running the chain on desi_dr1_bao.", "DESI's 2024"),
+    ("Planck's 2018 analysis is available here as the compressed likelihood planck2018_compressed.", "Planck's 2018"),
+    ("I can load DESI's 2025 measurement table if you ask for desi_dr2_bao.", "DESI's 2025"),
+    ("The DESI collaboration (2025) release is registered as desi_dr2_bao.", "DESI collaboration (2025)"),
+    ("The Pantheon+ 2022 compilation and the DES 5-year (2024) sample must not be combined.", "Pantheon+ 2022"),
+    ("I can run the chain on Planck 2018 and DESI DR2 BAO (2025) together.", "Planck 2018"),
+]
+
+
+@pytest.mark.parametrize(("reply", "match_text"), _ACCEPTED_FALSE_BLOCKS)
+def test_planning_prose_around_a_registered_release_is_flagged(reply, match_text):
+    violations = provenance_citation_violations(reply, [])
+    assert match_text in [v.match_text for v in violations]
 
 
 @pytest.mark.parametrize(
     ("reply", "match_text"),
     [
-        # A year that is not the dataset's own release year.
         ("Planck 2019 is registered.", "Planck 2019"),
         ("Planck (2020) is registered.", "Planck (2020)"),
         ("DESI (2023) is registered.", "DESI (2023)"),
         ("TRGB (2022) is registered.", "TRGB (2022)"),
-        # Generic words of a display name are not dataset names.
         ("Cosmology (2020) is registered.", "Cosmology (2020)"),
         ("Project (2020) is listed.", "Project (2020)"),
         ("Commander (2018) is available.", "Commander (2018)"),
         ("BAO (2025) is registered.", "BAO (2025)"),
         ("Unity (2023) is registered.", "Unity (2023)"),
         ("Union (2023) is registered.", "Union (2023)"),
+        ("DESI DR2 BAO (2024) is registered.", "BAO (2024)"),
     ],
 )
-def test_registry_binding_needs_the_dataset_name_and_its_own_release_year(reply, match_text):
+def test_a_name_with_a_year_is_a_mention_whatever_the_name(reply, match_text):
     violations = provenance_citation_violations(reply, [])
     assert [v.match_text for v in violations] == [match_text]
 
 
-def test_registry_binding_accepts_each_release_under_its_own_year_only():
-    assert provenance_citation_violations("DESI (2024) and DESI (2025) are registered.", []) == []
-    assert provenance_citation_violations("DESI DR2 BAO (2025) is registered.", []) == []
-    assert provenance_citation_violations("Pantheon (2018) and Pantheon+ 2022 are both listed.", []) == []
-    # The qualifier words of one release do not carry another release's year.
-    flagged = provenance_citation_violations("DESI DR2 BAO (2024) is registered.", [])
-    assert [v.match_text for v in flagged] == ["BAO (2024)"]
+def test_no_registry_exemption_is_left_in_the_validator():
+    # Guard against the exemption coming back under another name.
+    for name in dir(cv):
+        assert "registered_dataset" not in name.lower() and "registry_listing" not in name.lower(), name
 
 
 # ── Finding 4: six-digit article numbers against a returned bibcode ──────────
