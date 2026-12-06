@@ -38,6 +38,9 @@ _HTTP_FAILURE = [{
         "success": False,
         "__tool_status__": "FAILED",
         "error": "arXiv returned HTTP 503 Service Unavailable",
+        # Round-2 finding 2: message text no longer vouches for a number
+        # (it echoes the call's arguments); the status has to be a typed field.
+        "status_code": 503,
     },
 }]
 _CHAIN_FAILURE = [{

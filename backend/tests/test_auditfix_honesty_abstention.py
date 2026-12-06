@@ -191,6 +191,9 @@ def test_nonzero_bookkeeping_is_kept_only_when_a_tool_result_reports_it():
             "success": False,
             "__tool_status__": "FAILED",
             "error": "HTTP 503 from the archive; retry after 30 s",
+            # Round-2 finding 2: only typed fields vouch, not the message text.
+            "status_code": 503,
+            "retry_after_s": 30,
             "attempts": 3,
         },
     }]

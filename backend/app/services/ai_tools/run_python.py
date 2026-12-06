@@ -406,6 +406,7 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
     is_synthetic_declared = data_source == "none_not_analyzing_real_data"
     ast_suspicious_taint = False
     inert_output = False
+    definition_only_cell = False
 
     # PART AD: cached:<key> declares an inline cache handle. The old code
     # trusted it blindly ("free-form, no static check"), so a non-existent
@@ -545,15 +546,47 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
         # S1 (PART S): session-scoped history check. R9-NEW-1 regression:
         # the AI called `rows = get_adql_results()` in a previous cell and then
         # `df.groupby(...)` directly in the current cell, which was rejected.
-        # If the expected token was called anywhere in the session history, it
-        # also counts as passing — the subprocess replay prefix re-executes that
-        # cell, so the current cell genuinely has access to real archive data.
+        # The subprocess replay prefix re-executes that cell, so the current
+        # cell genuinely has access to real archive data.
+        #
+        # Round-2 review finding 5: the earlier cell has to have read the
+        # source where the read can matter (a reader name in its dead code
+        # or in a helper nobody calls vouched for every later cell), or it
+        # has to define a helper around the reader that THIS cell calls.
         if not found_in_ast and python_session_id and python_session_id != "default":
             try:
-                from app.services.code_executor import get_session_helper_calls
-                history_tokens = get_session_helper_calls(python_session_id)
-                if tokens_to_match & history_tokens:
+                from app.services.code_executor import get_session_code_history
+                from app.services.synthetic_code_detector import reader_helper_definitions
+
+                history_blocks = get_session_code_history(python_session_id)
+                for block in history_blocks:
+                    if tokens_to_match & (_live_reader_names(block) or set()):
+                        found_in_ast = True
+                        break
+                if not found_in_ast and _live_names:
+                    session_helpers = reader_helper_definitions(
+                        history_blocks, tokens_to_match
+                    )
+                    found_in_ast = bool(session_helpers & _live_names)
+            except Exception:
+                pass
+
+        # Round-2 review finding 5: a cell that only defines a helper around
+        # the declared reader reads nothing yet.  Rejecting it also failed
+        # the honest cell that calls the helper next, so it runs, marked
+        # non-claimable below; real provenance still needs a cell that calls it.
+        if not found_in_ast:
+            try:
+                from app.services.synthetic_code_detector import (
+                    is_definition_only_cell,
+                    reader_helper_definitions,
+                )
+
+                if is_definition_only_cell(code) and reader_helper_definitions(
+                    [code], tokens_to_match
+                ):
                     found_in_ast = True
+                    definition_only_cell = True
             except Exception:
                 pass
 
@@ -956,6 +989,16 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
             "This run_python cell only prints literals or constant arithmetic "
             "and reads no data. Its output is not an observational or "
             "analysis result and MUST NOT be reported as one."
+        )
+    elif definition_only_cell and response.get("success"):
+        # Round-2 review finding 5: definitions were stored, nothing was read.
+        response["__do_not_claim__"] = True
+        response["data_origin"] = "unavailable"
+        response.setdefault("analysis_status", "completed")
+        response["__message_to_model__"] = (
+            "This run_python cell only defines helpers and has read no data "
+            "yet. Call the helper in a later cell with the same data_source; "
+            "nothing from this cell is an observational or analysis result."
         )
 
     # X5 (PART X): record which call number in this session the sandbox crash

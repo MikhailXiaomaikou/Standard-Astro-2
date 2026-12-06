@@ -829,10 +829,8 @@ _BOOKKEEPING_KEY_RE = re.compile(
     r"errors?|failures?|calls|(?:^|_)n_|num",
     re.IGNORECASE,
 )
-_DIAGNOSTIC_TEXT_KEY_RE = re.compile(
-    r"error|message|detail|reason|warning|stderr|note|hint|status|traceback",
-    re.IGNORECASE,
-)
+# Nouns the platform's own tally of calls can be a count of ("2 tools ran").
+_CALL_TALLY_UNITS = frozenset({"tool", "tools", "call", "calls"})
 _DIAGNOSTIC_INTEGER_RE = re.compile(r"(?<![\w.])\d{1,6}(?![0-9]|\.\d)")
 # A designation the user typed this turn ("XQZW-J9999+9999", "desi_dr1_bao").
 _USER_IDENTIFIER_RE = re.compile(
@@ -933,45 +931,44 @@ def _scrub_abstention_tool_list(value: str, index: dict[str, str]) -> tuple[str,
     return ", ".join(kept), True
 
 
-def _tool_reported_integers(tool_results: Any) -> set[int]:
-    """Bookkeeping integers this turn's tool results report.
+def _model_written_integers(call_input: Any) -> set[int]:
+    """Every integer the model put into a call's arguments.
 
-    Counts, durations and status codes from bookkeeping fields, integers in
-    diagnostic messages ("HTTP 503", "timed out after 120 s"), list lengths,
-    and how many tools ran / failed / came back empty.  Tool inputs are
-    model-written and never qualify.
+    Numeric values and standalone integers inside strings.  A tool result
+    that repeats one of them reports nothing the model did not choose.
     """
     found: set[int] = set()
-    per_tool: dict[str, int] = {}
-    failed = empty = 0
 
-    def _walk(node: Any, key: str) -> None:
-        if isinstance(node, bool) or node is None:
+    def _walk(node: Any, depth: int) -> None:
+        if depth > 8 or isinstance(node, bool) or node is None:
             return
         if isinstance(node, (int, float)):
-            if (
-                _BOOKKEEPING_KEY_RE.search(key)
-                and float(node).is_integer()
-                and abs(node) < 10_000_000
-            ):
+            if node == node and abs(node) < 10_000_000:
                 found.add(int(node))
         elif isinstance(node, str):
-            if _DIAGNOSTIC_TEXT_KEY_RE.search(key):
-                found.update(
-                    int(match.group())
-                    for match in _DIAGNOSTIC_INTEGER_RE.finditer(node[:4000])
-                )
+            found.update(
+                int(match.group())
+                for match in _DIAGNOSTIC_INTEGER_RE.finditer(node[:4000])
+            )
+            try:
+                found.add(int(float(node.strip())))
+            except (ValueError, OverflowError):
+                pass
         elif isinstance(node, dict):
-            for child_key, child in node.items():
-                _walk(child, str(child_key))
-        elif isinstance(node, (list, tuple)):
-            if _BOOKKEEPING_KEY_RE.search(key) or key in {"data", "items", "tables"}:
-                found.add(len(node))
+            for child in node.values():
+                _walk(child, depth + 1)
+        elif isinstance(node, (list, tuple, set)):
             for child in node:
-                _walk(child, key)
+                _walk(child, depth + 1)
 
+    _walk(call_input, 0)
+    return found
+
+
+def _turn_tool_entries(tool_results: Any) -> list[tuple[str, Any, dict]]:
+    """(tool name, call input, result) for each of this turn's tool results."""
     entries = tool_results if isinstance(tool_results, list) else [tool_results]
-    total = 0
+    out: list[tuple[str, Any, dict]] = []
     for entry in entries or []:
         if not isinstance(entry, dict):
             continue
@@ -981,6 +978,68 @@ def _tool_reported_integers(tool_results: Any) -> set[int]:
             if name:
                 continue
             result = entry
+        call_input = [
+            entry.get(key)
+            for key in ("input", "tool_input", "arguments", "args")
+            if entry.get(key) is not None
+        ]
+        out.append((name, call_input, result))
+    return out
+
+
+def _tool_reported_integers(tool_results: Any) -> set[int]:
+    """Bookkeeping integers this turn's tool results report in typed fields.
+
+    A number counts when it is the value of a bookkeeping field (a count, a
+    duration, an attempt number, a status code) or the length of a result
+    list.  Message text never counts: an error message repeats the
+    arguments ("unknown cosmology dataset '73'"), so two throwaway calls
+    could plant any number (round-2 review finding 2).  For the same reason
+    a number that also appears in that call's own input is dropped, and the
+    number of calls is not in this set (see ``_tool_call_tallies``).
+    """
+    found: set[int] = set()
+
+    def _walk(node: Any, key: str, reported: set[int]) -> None:
+        if isinstance(node, bool) or node is None:
+            return
+        if isinstance(node, (int, float)):
+            if (
+                _BOOKKEEPING_KEY_RE.search(key)
+                and float(node).is_integer()
+                and abs(node) < 10_000_000
+            ):
+                reported.add(int(node))
+        elif isinstance(node, str):
+            # A numeric string in a bookkeeping field is still a typed value.
+            if _BOOKKEEPING_KEY_RE.search(key) and re.fullmatch(r"\s*\d{1,7}\s*", node):
+                reported.add(int(node))
+        elif isinstance(node, dict):
+            for child_key, child in node.items():
+                _walk(child, str(child_key), reported)
+        elif isinstance(node, (list, tuple)):
+            if _BOOKKEEPING_KEY_RE.search(key) or key in {"data", "items", "tables"}:
+                reported.add(len(node))
+            for child in node:
+                _walk(child, key, reported)
+
+    for _name, call_input, result in _turn_tool_entries(tool_results):
+        reported: set[int] = set()
+        _walk(result, "", reported)
+        found.update(reported - _model_written_integers(call_input))
+    return found
+
+
+def _tool_call_tallies(tool_results: Any) -> set[int]:
+    """How many tools ran, failed or came back empty this turn, per tool too.
+
+    The model chooses how many calls it makes, so these numbers vouch only
+    for a statement about that number of tools or calls, never for a count
+    of results, steps or hits.
+    """
+    per_tool: dict[str, int] = {}
+    total = failed = empty = 0
+    for name, _call_input, result in _turn_tool_entries(tool_results):
         total += 1
         per_tool[name] = per_tool.get(name, 0) + 1
         status = str(
@@ -990,10 +1049,7 @@ def _tool_reported_integers(tool_results: Any) -> set[int]:
             failed += 1
         elif status == "EMPTY":
             empty += 1
-        _walk(result, "")
-    if total:
-        found.update({total, failed, empty, *per_tool.values()})
-    return found
+    return {total, failed, empty, *per_tool.values()} if total else set()
 
 
 def _user_typed_identifiers(user_text: Any) -> list[str]:
@@ -1024,8 +1080,10 @@ def _mask_supported_bookkeeping(
     """Blank the numbers this turn's evidence accounts for.
 
     * identifiers the user typed in the current message;
-    * a count with an operational unit ("2 attempts", "120 s") when a tool
-      result of this turn reports that number, and "0 <unit>" always;
+    * a count with an operational unit ("2 attempts", "120 s") when a typed
+      field of a tool result of this turn reports that number, "2 tools" /
+      "2 calls" when that many ran, failed or came back empty, and
+      "0 <unit>" always;
     * "HTTP 503" style labels under the same rule; a position label below
       ten ("step 2") is plain ordering, unless the text talks about a
       measurement (``allow_position_labels`` is then False).
@@ -1035,10 +1093,15 @@ def _mask_supported_bookkeeping(
             rf"(?<![\w.+\-/]){re.escape(identifier)}(?![\w+\-/]|\.\w)", " ", text
         )
     reported = _tool_reported_integers(tool_results)
+    tallies = _tool_call_tallies(tool_results)
 
     def _count(match: "re.Match[str]") -> str:
         numbers = [int(number) for number in re.findall(r"\d+", match.group())]
-        if all(number == 0 or number in reported for number in numbers):
+        unit = re.search(r"[A-Za-z]+$", match.group())
+        allowed = reported
+        if unit is not None and unit.group().lower() in _CALL_TALLY_UNITS:
+            allowed = reported | tallies
+        if all(number == 0 or number in allowed for number in numbers):
             return " "
         return match.group()
 
