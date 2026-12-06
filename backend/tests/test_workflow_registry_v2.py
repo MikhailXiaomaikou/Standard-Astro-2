@@ -125,14 +125,14 @@ def test_registry_compiles_union3_and_desi_without_python_import_paths():
 def test_formal_registry_compatibility_snapshot():
     snapshot = registry_snapshot()
     assert snapshot["registry_hash"] == (
-        "sha256:86c1ce8d43943a9b80be5d1b56914561e67c0890a30f68fbb4779fd5a0e83b4b"
+        "sha256:0b9afe3a0f449206603ae91b978828136fed3e09faaaa3174b2ea1ddddf816cb"
     )
     assert snapshot["workflow_entry_hashes"] == {
         "desi_dr2_dark_energy_matrix_v1@1.0.0": (
-            "sha256:4ed6fa928b12db1083c3d66b7591def39759259a985999a5be0fc2091297c4a5"
+            "sha256:472d66625001f9028c01dd2b141a62739d9f056f9a09ff1dc8ae598bbe82bb31"
         ),
         "union3_flat_lcdm_sn_only_v1@1.0.0": (
-            "sha256:130322476ea3984534fbeac4949b06c3bd8498e3f45871d34c6bb61ca0d0e0cb"
+            "sha256:2a0a0054e54f9ece0db85e1f6875e557ee6c9b27e5568f5d9bf8711691d05341"
         ),
     }
 
