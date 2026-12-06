@@ -121,6 +121,41 @@ def run_controlled_nested_sampler(
             ),
         }
 
+    # Same overlap rule as the in-process sampler: registered datasets that
+    # declare do_not_combine_with (either direction) share measurements, so
+    # multiplying their Gaussians double-counts and is refused before dynesty.
+    from app.services.cosmology_likelihoods import dataset_overlap_refusal
+
+    overlap = dataset_overlap_refusal(_registry_keys_for_overlap(likelihood_specs))
+    if overlap is not None:
+        return {
+            "success": True,
+            "__tool_status__": "BLOCKED",
+            "analysis_status": "BLOCKED",
+            "publication_ready": False,
+            "preliminary_ready": False,
+            "chain_tier": "blocked",
+            "publication_gate": {"eligible": False, "reasons": [overlap["reason"]]},
+            "preliminary_reasons": [overlap["reason"]],
+            "claim_scope": "controlled_gaussian_nested_sampler",
+            "overlapping_pairs": overlap["overlapping_pairs"],
+            "likelihoods_used": [],
+            "likelihoods_not_run": [
+                _likelihood_to_dict(spec) for spec in likelihood_specs
+            ],
+            "warnings": list(overlap["warnings"]),
+            "__do_not_claim__": True,
+            "do_not_claim_reasons": [
+                "Overlapping registered datasets were rejected before dynesty "
+                "execution; their joint likelihood double-counts shared measurements."
+            ],
+            "__message_to_model__": (
+                "Nested sampling was not run: "
+                + " ".join(overlap["warnings"])
+                + " Do not quote posterior, logZ, or Bayes factors from this call."
+            ),
+        }
+
     config = dict(sampler_config or {})
     seed = int(random_seed if random_seed is not None else config.get("random_seed", 20260507))
     nlive = max(20, min(int(config.get("nlive", 120)), 1000))
@@ -387,6 +422,51 @@ def _parse_likelihoods(
     return parsed
 
 
+def _registry_keys_for_overlap(specs: list[GaussianLikelihoodSpec]) -> list[str]:
+    """Registry datasets these likelihood blocks are, by key or by values.
+
+    The overlap refusal must not depend on how the caller labelled a block. A
+    key in another letter case, or the registered mean and covariance sent
+    with no key at all, is still the registered measurement: both used to
+    pass the exact-key check and were co-added with a ``do_not_combine_with``
+    partner.
+    """
+    from app.services.cosmology_likelihoods.registry import _REGISTRY
+
+    by_folded_key = {key.casefold(): key for key in _REGISTRY}
+    resolved: list[str] = []
+    for spec in specs:
+        key = by_folded_key.get(spec.dataset_key.casefold()) if spec.dataset_key else None
+        if key is None:
+            key = next(
+                (
+                    registry_key
+                    for registry_key, entry in _REGISTRY.items()
+                    if _is_registered_gaussian(entry, spec)
+                ),
+                None,
+            )
+        if key is not None:
+            resolved.append(key)
+    return resolved
+
+
+def _is_registered_gaussian(entry: Any, spec: GaussianLikelihoodSpec) -> bool:
+    registered = getattr(entry, "compressed_likelihood", None)
+    if registered is None or tuple(registered.parameters) != spec.parameters:
+        return False
+    try:
+        return bool(
+            np.array_equal(np.asarray(registered.mean, dtype=float), np.asarray(spec.mean, dtype=float))
+            and np.array_equal(
+                np.asarray(registered.covariance, dtype=float),
+                np.asarray(spec.covariance, dtype=float),
+            )
+        )
+    except (TypeError, ValueError):
+        return False
+
+
 def _verify_registered_likelihood(
     spec: GaussianLikelihoodSpec,
 ) -> GaussianLikelihoodSpec:
@@ -537,12 +617,17 @@ def _prepare_gaussian(spec: GaussianLikelihoodSpec, parameter_order: list[str]) 
 
 
 def _posterior_summary(values: np.ndarray) -> dict[str, Any]:
+    # Equal-weight resampled draws: a true narrowest-interval 94% HDI, not the
+    # 3%/97% equal-tailed percentiles the field names would misdescribe.
+    from app.services.cosmology_mcmc import highest_density_interval
+
+    hdi_low, hdi_high = highest_density_interval(values, 0.94)
     return {
         "mean": round(float(np.mean(values)), 6),
         "std": round(float(np.std(values)), 6),
         "median": round(float(np.median(values)), 6),
-        "hdi_low_94": round(float(np.percentile(values, 3.0)), 6),
-        "hdi_high_94": round(float(np.percentile(values, 97.0)), 6),
+        "hdi_low_94": round(hdi_low, 6),
+        "hdi_high_94": round(hdi_high, 6),
         "status": "nested_sampling",
     }
 

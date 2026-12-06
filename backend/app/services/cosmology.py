@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -162,6 +163,43 @@ PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
+# H0-anchor presets that are not statistically independent although they cite
+# different publications. This mirrors the dataset registry, which declares
+# the SH0ES anchor and the CCHP TRGB anchors reciprocal ``do_not_combine_with``
+# partners (``shoes_h0_riess22`` / ``trgb_h0_freedman19`` /
+# ``cchp_h0_freedman24``): both distance ladders end on overlapping SN Ia
+# samples and calibrator hosts. ``tests/test_auditfix_cosmo_anchor_independence.py``
+# checks that the two declarations agree.
+PRESET_SHARED_DATA: tuple[tuple[frozenset[str], str], ...] = (
+    (
+        frozenset({"riess22_shoes", "freedman21_trgb"}),
+        "both distance ladders are calibrated on overlapping SN Ia samples and "
+        "host galaxies (the dataset registry declares the SH0ES and CCHP TRGB "
+        "anchors do_not_combine_with each other)",
+    ),
+)
+
+
+def preset_non_independence(first: str | None, second: str | None) -> str | None:
+    """Why two curated presets are not independent measurements, else None.
+
+    Two presets fitted from one publication are data combinations of a single
+    analysis (``planck18`` and ``planck18_bao`` are two columns of one table).
+    ``PRESET_SHARED_DATA`` adds the pairs that share data across publications.
+    ``None`` means no declared dependence, not proven independence.
+    """
+    one = PRESETS.get(str(first or "")) or {}
+    other = PRESETS.get(str(second or "")) or {}
+    for key in ("bibcode", "doi"):
+        if one.get(key) and one.get(key) == other.get(key):
+            return f"both are fitted from the same publication ({one[key]})"
+    pair = frozenset({str(first or ""), str(second or "")})
+    for members, reason in PRESET_SHARED_DATA:
+        if pair == members:
+            return reason
+    return None
+
+
 DEFAULT_PRESET = "planck18"
 
 
@@ -173,9 +211,9 @@ def list_presets() -> list[str]:
 def default_cosmology_name() -> str:
     """The platform-wide default preset name.
 
-    Reads ``ASTRO_COSMOLOGY`` env var; if unset or invalid, returns
-    ``planck18``. Backwards compat: also accepts the old astropy-style
-    name ``"Planck18"``.
+    Reads ``ASTRO_COSMOLOGY`` env var; if unset, returns ``planck18``.
+    Backwards compat: also accepts the old astropy-style name
+    ``"Planck18"``. Any other value raises ``ValueError``.
     """
     raw = (os.getenv("ASTRO_COSMOLOGY") or "").strip()
     if not raw:
@@ -184,11 +222,49 @@ def default_cosmology_name() -> str:
         return raw
     if raw == "Planck18":
         return "planck18"
-    logger.warning(
-        "ASTRO_COSMOLOGY=%r not a known preset; using %s. Available: %s",
-        raw, DEFAULT_PRESET, list_presets(),
+    # A configured default that does not exist must not be replaced by
+    # planck18: every "default cosmology" result would then be computed
+    # with a cosmology the operator did not choose.
+    raise ValueError(
+        f"ASTRO_COSMOLOGY={raw!r} is not a known preset; set it to one of "
+        f"{list_presets()} or leave it unset for {DEFAULT_PRESET}"
     )
-    return DEFAULT_PRESET
+
+
+_FLAT_LCDM_SPEC_PREFIX = "FlatLambdaCDM"
+_FLAT_LCDM_SPEC_RE = re.compile(
+    r"FlatLambdaCDM_H(?P<h0>\d+(?:[p.]\d+)?)_Om(?P<om0>\d+(?:[p.]\d+)?)"
+)
+# Input-validation bounds for a user-written spec, not measured constants:
+# a flat LCDM background needs 0 < Om0 <= 1, and an H0 outside this range is
+# a typing error (for example h given instead of H0).
+_FLAT_LCDM_SPEC_H0_RANGE = (20.0, 150.0)
+
+
+def parse_flat_lcdm_spec(key: str) -> tuple[float, float]:
+    """H0 and Om0 from a ``FlatLambdaCDM_H<H0>_Om<Om0>`` spec.
+
+    Both tokens are required and nothing else is accepted. The parser used to
+    fill a missing or unrecognised token with 67.4 / 0.315, so a misspelt spec
+    (``FlatLambdaCDM_h70_om0p3``, ``FlatLambdaCDM_H70``) returned a cosmology
+    the caller had not asked for under the caller's name.
+    """
+    match = _FLAT_LCDM_SPEC_RE.fullmatch(key)
+    if match is None:
+        raise ValueError(
+            f"malformed cosmology spec {key!r}: expected "
+            "FlatLambdaCDM_H<H0>_Om<Om0> with both values, e.g. "
+            "FlatLambdaCDM_H73p8_Om0p295"
+        )
+    h0 = float(match.group("h0").replace("p", "."))
+    om0 = float(match.group("om0").replace("p", "."))
+    low, high = _FLAT_LCDM_SPEC_H0_RANGE
+    if not low <= h0 <= high or not 0.0 < om0 <= 1.0:
+        raise ValueError(
+            f"malformed cosmology spec {key!r}: H0 must be within "
+            f"[{low:g}, {high:g}] km/s/Mpc and Om0 within (0, 1]"
+        )
+    return h0, om0
 
 
 def get_preset(name: str | None = None) -> dict[str, Any]:
@@ -212,8 +288,10 @@ def get_preset(name: str | None = None) -> dict[str, Any]:
 
     # Legacy compat shims for non-PART-AA cosmologies still referenced
     # by callers; these have no bibcode in our table.
+    if key.startswith(_FLAT_LCDM_SPEC_PREFIX):
+        parse_flat_lcdm_spec(key)  # raises on a malformed or partial spec
     if key in {"Planck15", "WMAP9", "WMAP7", "WMAP5"} or key.startswith(
-        "FlatLambdaCDM"
+        _FLAT_LCDM_SPEC_PREFIX
     ):
         return {
             "name": key,
@@ -298,8 +376,9 @@ def get_cosmology(name: str | None = None):
       - ``FlatLambdaCDM_H<H0>_Om<Om>`` spec, e.g.
         ``FlatLambdaCDM_H73p8_Om0p295``.
 
-    Unknown names fall back to the default preset (planck18) with a
-    warning so the caller still gets a valid cosmology.
+    Unknown names raise ``ValueError`` listing the valid presets. They used
+    to fall back to planck18 with only a log line, which returned Planck
+    distances under whatever name the caller had asked for.
     """
     from astropy.cosmology import FlatLambdaCDM, Planck15, WMAP5, WMAP7, WMAP9
 
@@ -326,25 +405,15 @@ def get_cosmology(name: str | None = None):
         return table[key]
 
     # Legacy spec parser: FlatLambdaCDM_H73p8_Om0p295
-    if key.startswith("FlatLambdaCDM"):
-        parts = key.split("_")
-        h0 = 67.4
-        om0 = 0.315
-        for p in parts[1:]:
-            if p.startswith("H"):
-                try:
-                    h0 = float(p[1:].replace("p", "."))
-                except ValueError:
-                    pass
-            elif p.startswith("Om"):
-                try:
-                    om0 = float(p[2:].replace("p", "."))
-                except ValueError:
-                    pass
+    if key.startswith(_FLAT_LCDM_SPEC_PREFIX):
+        h0, om0 = parse_flat_lcdm_spec(key)
         return FlatLambdaCDM(H0=h0, Om0=om0)
 
-    logger.warning("Unknown cosmology %r; falling back to planck18 preset", key)
-    return build_cosmology_from_preset("planck18")
+    raise ValueError(
+        f"unknown cosmology {key!r}; choose one of the presets {list_presets()}, "
+        "a legacy Astropy alias (Planck18, Planck15, WMAP9, WMAP7, WMAP5), or a "
+        "FlatLambdaCDM_H<H0>_Om<Om0> spec"
+    )
 
 
 def cosmology_manifest(name: str | None = None) -> dict[str, Any]:

@@ -203,8 +203,9 @@ def chain_diagnostics(
                 hdi_vals = az.hdi(col, hdi_prob=0.94).tolist()
                 hdi_low, hdi_high = float(hdi_vals[0]), float(hdi_vals[1])
             except Exception:
-                hdi_low = float(np.percentile(col, 3.0))
-                hdi_high = float(np.percentile(col, 97.0))
+                from app.services.cosmology_mcmc import highest_density_interval
+
+                hdi_low, hdi_high = highest_density_interval(col, 0.94)
 
             rhat_val = _f(rhat[name])
             ess_bulk_val = _f(ess_bulk[name])
@@ -666,10 +667,11 @@ def kelly07_linmix_fit(
         mean = float(np.mean(samples))
         std = float(np.std(samples))
         median = float(np.median(samples))
-        # 94% HDI ≈ percentile 3..97 for unimodal posteriors; use
-        # arviz when available for tighter HDI on skewed posteriors.
-        hdi_low = float(np.percentile(samples, 3.0))
-        hdi_high = float(np.percentile(samples, 97.0))
+        # Highest-density interval (not the 3%/97% percentiles, which differ
+        # for skewed posteriors); ArviZ replaces it below when available.
+        from app.services.cosmology_mcmc import highest_density_interval
+
+        hdi_low, hdi_high = highest_density_interval(samples, 0.94)
         ess: float | None = None
         rhat: float | None = None
         try:

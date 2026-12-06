@@ -13,6 +13,8 @@ from typing import Any
 
 import numpy as np
 
+from app.services.cosmology_mcmc import highest_density_interval
+
 from app.services.cosmology_likelihoods.core import (
     CMB_PARAMETER_PRIORS,
     CompressedLikelihoodSpec,
@@ -32,6 +34,7 @@ from app.services.cosmology_likelihoods.config_builder import (
     _collect_citations,
     _combination_warnings,
     _config_hash,
+    _overlapping_dataset_pairs,
 )
 
 from app.services.cosmology_likelihoods.bao import (
@@ -90,8 +93,13 @@ from app.services.cosmology_likelihoods.verification import (
     _is_executable_grid_bao_entry,
     _is_executable_rsd_entry,
     _is_executable_sn_entry,
+    execution_gate_notes,
 )
 
+
+# Registry probes whose likelihood constrains the primary CMB acoustic scale
+# (full Planck/SPT likelihoods and the compressed distance priors).
+_PRIMARY_CMB_PROBES = frozenset({"cmb", "cmb_compressed"})
 
 # ESS floor below which a single-cell chain auto-upgrades from importance
 # sampling to compressed-emcee.  Multi-probe products (3+ likelihoods) push the
@@ -100,6 +108,42 @@ from app.services.cosmology_likelihoods.verification import (
 # (≈780) in ~11 s, well inside the 45 s tool deadline.  Robustness/research
 # matrices keep the fast importance path so they stay inside their own deadline.
 _EMCEE_FALLBACK_ESS_FLOOR = 400.0
+
+# emcee's own reliability criterion for the integrated autocorrelation time:
+# the estimate is trusted only when the chain is at least 50 tau long
+# (emcee.autocorr.integrated_time default ``tol=50``; with ``quiet=False`` it
+# raises AutocorrError below that — Foreman-Mackey et al. 2013, PASP 125, 306,
+# and the emcee "Autocorrelation analysis & convergence" tutorial). This is the
+# sampler's convention, not a tunable platform floor.
+EMCEE_AUTOCORR_MIN_STEPS_PER_TAU = 50.0
+
+# Exploratory-tier ESS floor of the in-process runners (unchanged value; named
+# so the unreliable-autocorrelation branch cannot drift from it).
+_EXPLORATORY_ESS_FLOOR = 100.0
+
+
+class _UnreliableEmceeEss(float):
+    """ESS estimate built on an autocorrelation time emcee flags as unreliable.
+
+    ``_run_emcee_chain`` keeps its 5-tuple return shape; this float subclass
+    carries the reliability verdict inside the ESS slot. It still orders like
+    the raw estimate, so a hopeless chain keeps failing the exploratory floor,
+    but the runner never lets it SATISFY a floor: it is reported as unverified
+    with the tau diagnostics attached.
+    """
+
+    tau_max: float
+    post_burn_steps: int
+
+    def __new__(cls, estimate: float, *, tau_max: float, post_burn_steps: int):
+        instance = super().__new__(cls, estimate)
+        instance.tau_max = float(tau_max)
+        instance.post_burn_steps = int(post_burn_steps)
+        return instance
+
+    @property
+    def steps_per_tau(self) -> float:
+        return self.post_burn_steps / self.tau_max
 
 
 def _sn_emcee_bypass_active(
@@ -330,7 +374,19 @@ def _run_sampling_likelihood_chain(
                     # emcee autocorrelation estimate failed (NaN), a measured
                     # importance ESS — even a low one — is strictly more honest
                     # than an unverifiable chain.
-                    if math.isfinite(_em_ess) and _em_ess > proposal_ess:
+                    # An emcee estimate with an unreliable autocorrelation
+                    # time is unverified too: it may replace an importance
+                    # result that is itself below the exploratory floor, but
+                    # never a measured importance ESS that already clears it.
+                    _em_unreliable = isinstance(_em_ess, _UnreliableEmceeEss)
+                    if (
+                        math.isfinite(_em_ess)
+                        and _em_ess > proposal_ess
+                        and (
+                            not _em_unreliable
+                            or proposal_ess < _EXPLORATORY_ESS_FLOOR
+                        )
+                    ):
                         posterior_samples = _em_samples
                         best_chi2 = _em_best_chi2
                         proposal_ess = _em_ess
@@ -427,29 +483,85 @@ def _run_sampling_likelihood_chain(
             + ": posterior constraints may be set by caller prior bounds. "
             "Run and attest a prior-sensitivity analysis before interpretation."
         )
-    if (bao_entries or fsbao_entries or dr12_entries or grid_bao_entries) and not any(entry.probe == "cmb" for entry in used_entries):
+    has_bao_term = bool(bao_entries or fsbao_entries or dr12_entries or grid_bao_entries)
+    # Any primary-CMB term calibrates the sound-horizon scale: the registry
+    # uses probe "cmb" for the full Planck/SPT likelihoods and "cmb_compressed"
+    # for the distance priors. CMB lensing alone does not anchor theta_*.
+    has_cmb_term = any(entry.probe in _PRIMARY_CMB_PROBES for entry in used_entries)
+    if has_bao_term and not has_cmb_term:
         warnings.append(
             "BAO-only H0 and rd constraints are prior/calibration dependent; "
             "quote Omega_m or H0*rd more strongly than H0 alone."
         )
+    # C6 disclosure: rd is sampled as a free flat-prior parameter even when a
+    # CMB term is present; it is NOT derived from the early-universe parameters
+    # (ombh2, omch2) that the same CMB term constrains.
+    sound_horizon_treatment: dict[str, Any] | None = None
+    if "rd" in parameter_order:
+        rd_low, rd_high = prior_bounds["rd"]
+        sound_horizon_treatment = {
+            "rd_sampled_free": True,
+            "rd_prior": [float(rd_low), float(rd_high)],
+            "rd_derived_from_early_universe_parameters": False,
+            "cmb_term_present": bool(has_cmb_term),
+            "weaker_than_published_joint_analysis": bool(has_cmb_term),
+            "note": (
+                "rd is a free flat-prior nuisance parameter here; it is not "
+                "computed from ombh2/omch2. "
+                + (
+                    "The CMB term therefore does not calibrate the BAO ruler, "
+                    "and BAO+CMB constraints (H0 in particular) are weaker than "
+                    "the published joint analyses that derive rd from the same "
+                    "early-universe parameters."
+                    if has_cmb_term
+                    else "Without a CMB term the BAO data constrain H0*rd, not "
+                    "H0 or rd separately."
+                )
+            ),
+        }
+        if has_cmb_term:
+            warnings.append(
+                "Sound horizon not derived: rd is sampled as a free flat-prior "
+                f"parameter [{rd_low:g}, {rd_high:g}] Mpc instead of being "
+                "computed from the early-universe parameters the CMB term "
+                "constrains. BAO+CMB constraints from this runner are weaker "
+                "than the published joint analysis and must not be compared "
+                "with it as like-for-like."
+            )
     if skipped_entries:
         warnings.append(
             "Datasets not run in compressed phase: "
             + ", ".join(entry.key for entry in skipped_entries)
             + ". Generate external Cobaya/CosmoSIS configs for those datasets."
         )
+        warnings.extend(execution_gate_notes(skipped_entries))
     if invalid_specs:
         warnings.extend(invalid_specs)
     # ess_unknown: the emcee autocorrelation estimate failed (NaN channel from
     # _run_emcee_chain) — convergence is UNVERIFIED, which is different from
     # "low": it blocks publication and caps the tier at exploratory below.
     ess_unknown = not math.isfinite(proposal_ess)
+    # ess_unreliable: emcee returned a finite tau, but the chain is shorter
+    # than 50 tau, so emcee itself rejects the estimate. The number is an
+    # optimistic upper-side guess and must not satisfy any ESS floor.
+    ess_unreliable = isinstance(proposal_ess, _UnreliableEmceeEss) and not ess_unknown
+    ess_unverified = ess_unknown or ess_unreliable
     if ess_unknown:
         warnings.append(
             f"{sampler_used} effective-sample-size estimate unavailable "
             "(autocorrelation time could not be estimated — pathological or "
             "too-short chain). Convergence is UNVERIFIED; result capped at "
             "exploratory."
+        )
+    elif ess_unreliable:
+        warnings.append(
+            f"{sampler_used} effective-sample-size estimate is UNVERIFIED: the "
+            f"chain has {proposal_ess.post_burn_steps} post-burn steps, only "
+            f"{proposal_ess.steps_per_tau:.1f}x the integrated autocorrelation "
+            f"time (tau={proposal_ess.tau_max:.1f}); emcee requires at least "
+            f"{EMCEE_AUTOCORR_MIN_STEPS_PER_TAU:.0f}x for a reliable estimate. "
+            f"The raw estimate ({float(proposal_ess):.0f}) does not satisfy any "
+            "ESS floor; result capped at exploratory."
         )
     elif proposal_ess < 400.0:
         warnings.append(
@@ -508,6 +620,7 @@ def _run_sampling_likelihood_chain(
         "requested_dataset_not_executed" if skipped_entries else None,
         "off_anchor_frontier" if off_anchor else None,
         "overlapping_dataset_combination" if combination_conflict else None,
+        "emcee_autocorr_time_unreliable" if ess_unreliable else None,
         "flattened_coupled_emcee_ensemble" if is_flattened_emcee else None,
         "importance_samples_are_not_independent_chains" if not is_flattened_emcee else None,
         "prior_dominance_screen_failed" if not prior_dominance["screen_passed"] else None,
@@ -524,6 +637,7 @@ def _run_sampling_likelihood_chain(
     publication_ready = (
         not invalid_specs
         and not skipped_entries
+        and not ess_unverified
         and proposal_ess >= 400.0
         and fidelity_ok
         and not off_anchor
@@ -535,12 +649,20 @@ def _run_sampling_likelihood_chain(
     # with explicit caveats; blocked is reserved for unverified data, invalid
     # likelihoods, double counting, or a catastrophically underpowered sampler.
     preliminary_data_safe = cov_fidelity not in (None, "unverified")
+    # A verified ESS must clear the exploratory floor. An unverified ESS never
+    # satisfies it: such a chain is admitted only through the pre-existing
+    # "convergence unverified, capped at exploratory" channel — and not even
+    # that when its optimistic raw estimate is itself below the floor.
+    ess_floor_met = (not ess_unverified) and proposal_ess >= _EXPLORATORY_ESS_FLOOR
+    unverified_ess_cap = ess_unknown or (
+        ess_unreliable and proposal_ess >= _EXPLORATORY_ESS_FLOOR
+    )
     preliminary_ready = (
         preliminary_data_safe
         and not invalid_specs
         and not skipped_entries
         and not combination_conflict
-        and (proposal_ess >= 100.0 or ess_unknown)
+        and (ess_floor_met or unverified_ess_cap)
     )
     if publication_ready:
         chain_tier = "publication"
@@ -559,6 +681,12 @@ def _run_sampling_likelihood_chain(
         exploratory_reasons.append(
             "the effective-sample-size estimate failed (autocorrelation time "
             "not estimable), so convergence is unverified"
+        )
+    elif ess_unreliable:
+        exploratory_reasons.append(
+            "the emcee autocorrelation time is unreliable (chain shorter than "
+            f"{EMCEE_AUTOCORR_MIN_STEPS_PER_TAU:.0f} tau), so the effective "
+            "sample size is unverified"
         )
     elif proposal_ess < 400.0:
         exploratory_reasons.append(
@@ -624,6 +752,11 @@ def _run_sampling_likelihood_chain(
         "parameters": summaries,
         "posterior_summary": summaries,
         "prior_dominance_screen": prior_dominance,
+        **(
+            {"sound_horizon_treatment": sound_horizon_treatment}
+            if sound_horizon_treatment is not None
+            else {}
+        ),
         "derived_params": derived_summaries,
         "pairwise_tensions": _pairwise_tensions(_tension_entries),
         "fit_statistics": {
@@ -659,17 +792,30 @@ def _run_sampling_likelihood_chain(
             "rhat": None,
             "rhat_note": "not computed on the in-process runner",
             "ess_bulk": (
-                None if ess_unknown else int(min(round(proposal_ess), sample_count))
+                None if ess_unverified else int(min(round(proposal_ess), sample_count))
             ),
             "ess_source": (
                 "autocorr_failed" if ess_unknown
+                else "emcee_autocorr_unreliable" if ess_unreliable
                 else (
                     "emcee_autocorr"
                     if sampler_used in ("compressed_emcee", "sn_emcee")
                     else "importance_weights"
                 )
             ),
-            "proposal_ess": None if ess_unknown else round(proposal_ess, 3),
+            "proposal_ess": None if ess_unverified else round(proposal_ess, 3),
+            **(
+                {
+                    # Diagnostics only; never an input to any ESS floor.
+                    "ess_reliable": False,
+                    "ess_estimate_unreliable": round(float(proposal_ess), 3),
+                    "autocorr_time_max": round(proposal_ess.tau_max, 3),
+                    "autocorr_steps_per_tau": round(proposal_ess.steps_per_tau, 3),
+                    "autocorr_min_steps_per_tau": EMCEE_AUTOCORR_MIN_STEPS_PER_TAU,
+                }
+                if ess_unreliable
+                else {}
+            ),
             "proposal_draws": int(proposal_draws),
             "n_draws": sample_count,
             "n_chains": 1,
@@ -739,16 +885,50 @@ def _run_sampling_likelihood_chain(
             if result.pop(key, None) is not None
         ]
         result["redacted_fields"] = redacted_fields
-        blocked_reason = (
-            f"Importance sampler ESS={proposal_ess:.0f} below exploratory floor 100"
-            if not invalid_specs and proposal_ess < 100.0
-            else "Requested datasets were not numerically included: "
-            + ", ".join(entry.key for entry in skipped_entries)
-            if skipped_entries
-            else "Invalid compressed-likelihood specs: " + "; ".join(invalid_specs)
-            if invalid_specs
-            else "Chain did not reach a quotable posterior"
+        gate_notes = "".join(
+            ". " + note.rstrip(".") for note in execution_gate_notes(skipped_entries)
         )
+        if not invalid_specs and proposal_ess < _EXPLORATORY_ESS_FLOOR:
+            blocked_reason = (
+                (
+                    "emcee ESS estimate"
+                    if is_flattened_emcee
+                    else "Importance sampler ESS"
+                )
+                + f"={proposal_ess:.0f} below exploratory floor 100"
+            )
+            if (
+                not is_flattened_emcee
+                and not allow_emcee_fallback
+                and not skipped_entries
+            ):
+                # The importance proposal is intentionally fail-closed when it
+                # collapses (extended dark-energy axes, multi-probe unions);
+                # name the supported remedy instead of leaving a dead end.
+                blocked_reason += (
+                    " (the importance proposal collapsed for this model/data "
+                    "combination; rerun with allow_emcee_fallback=True — the "
+                    "chat tool's default — to sample it with emcee)"
+                )
+        elif skipped_entries:
+            blocked_reason = (
+                "Requested datasets were not numerically included: "
+                + ", ".join(entry.key for entry in skipped_entries)
+                + gate_notes
+            )
+        elif invalid_specs:
+            blocked_reason = "Invalid compressed-likelihood specs: " + "; ".join(invalid_specs)
+        elif combination_conflict:
+            blocked_reason = (
+                "Overlapping datasets were co-added (do_not_combine_with): "
+                + "; ".join(
+                    f"{left} + {right}"
+                    for left, right in _overlapping_dataset_pairs(entries)
+                )
+                + " — the joint likelihood double-counts shared measurements"
+            )
+        else:
+            blocked_reason = "Chain did not reach a quotable posterior"
         result["__message_to_model__"] = (
             blocked_reason
             + ". Do not cite H0, Om0, w0, wa, sigma8, S8, HDI, or posterior "
@@ -1324,6 +1504,15 @@ def _run_emcee_chain(
         if not math.isfinite(max_tau) or max_tau <= 0:
             raise ValueError("non-finite autocorrelation time")
         ess_estimate = float(n_draws_total / max(max_tau, 1.0))
+        post_burn_steps = n_steps - n_burn
+        if post_burn_steps < EMCEE_AUTOCORR_MIN_STEPS_PER_TAU * max_tau:
+            # quiet=True above only suppresses emcee's AutocorrError; the
+            # chain is still shorter than 50 tau, so tau (and this ESS) is an
+            # optimistic, unverified estimate. Mark it instead of passing it
+            # off as a measured effective sample size.
+            ess_estimate = _UnreliableEmceeEss(
+                ess_estimate, tau_max=max_tau, post_burn_steps=post_burn_steps
+            )
     except Exception:
         # 2026-06-12 review: the old n/10 fallback (~4800 for a default chain)
         # sailed OVER the 400 publication floor at the exact moment the ESS
@@ -1761,8 +1950,12 @@ def _sanitize_runner_priors(
 
 
 def _posterior_summary(values: np.ndarray) -> dict[str, Any]:
-    hdi_low = round(float(np.percentile(values, 3.0)), 6)
-    hdi_high = round(float(np.percentile(values, 97.0)), 6)
+    # True 94% highest-density interval (narrowest interval holding 94% of the
+    # equal-weight posterior draws) — the fields are named hdi_*, so they must
+    # not carry the 3%/97% equal-tailed percentiles.
+    raw_low, raw_high = highest_density_interval(values, 0.94)
+    hdi_low = round(raw_low, 6)
+    hdi_high = round(raw_high, 6)
     return {
         "mean": round(float(np.mean(values)), 6),
         "std": round(float(np.std(values)), 6),
@@ -1770,14 +1963,20 @@ def _posterior_summary(values: np.ndarray) -> dict[str, Any]:
         "hdi_low_94": hdi_low,
         "hdi_high_94": hdi_high,
         "hdi_94": [hdi_low, hdi_high],
-        # These are posterior summaries from an importance-resampled cloud,
-        # not independent MCMC chains.  The citeability diagnostic lives in
-        # chain_diagnostics.proposal_ess; do not imply per-parameter ESS=N.
+        # These are posterior summaries of the returned draws, not per-parameter
+        # MCMC diagnostics; do not imply per-parameter ESS=N. The citeability
+        # diagnostics live in chain_diagnostics: proposal_ess for an importance
+        # run, ess_bulk for an emcee run, and neither when ess_source says the
+        # estimate is unreliable. The note must not name a field that is None.
         "rhat": None,
         "ess_bulk": None,
         "ess_tail": None,
         "status": "importance_resampled_summary",
-        "diagnostic_note": "Use chain_diagnostics.proposal_ess for the publication gate.",
+        "diagnostic_note": (
+            "No per-parameter ESS is computed. The publication gate reads "
+            "chain_diagnostics (ess_source names which ESS field applies, if any) "
+            "and publication_gate.reasons."
+        ),
     }
 
 

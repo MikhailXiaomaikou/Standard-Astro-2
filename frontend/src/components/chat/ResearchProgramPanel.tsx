@@ -101,6 +101,67 @@ function finiteNumber(value: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+// An emcee chain shorter than 50 autocorrelation times has no reliable
+// effective sample size; the backend then reports no ESS at all.
+function essLabel(diagnostics: Record<string, unknown>): string {
+  if (diagnostics.ess_source === "emcee_autocorr_unreliable") return "unverified (chain too short)";
+  return fmtNumber(diagnostics.proposal_ess ?? diagnostics.ess_bulk, 1);
+}
+
+function gateReasons(resultObj: Record<string, unknown>): string[] {
+  const fromGate = asArray<unknown>(asRecord(resultObj.publication_gate).reasons);
+  const reasons = fromGate.length ? fromGate : asArray<unknown>(resultObj.publication_gate_reasons);
+  return reasons.filter((reason): reason is string => typeof reason === "string");
+}
+
+function notRunEntries(value: unknown): Record<string, unknown>[] {
+  return asArray<unknown>(value).filter(
+    (entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null,
+  );
+}
+
+// Requested datasets or models that the run did not execute. This is shown
+// above every view: a dropped input must never be visible only as an absence.
+function InputsNotRunNotice({ result }: { result: Record<string, unknown> }) {
+  const notRun = notRunEntries(result.inputs_not_run);
+  const candidates = notRunEntries(result.plan_candidates_not_run);
+  const cut = asRecord(result.inputs_not_run__preview__);
+  if (!notRun.length && !candidates.length) return null;
+  const list = (entries: Record<string, unknown>[]) => (
+    <ul style={{ margin: "2px 0 0", paddingLeft: 16 }}>
+      {entries.map((entry, index) => (
+        <li key={`${String(entry.kind)}-${String(entry.key)}-${index}`}>
+          {String(entry.kind || "input")} <code>{String(entry.key ?? "?")}</code>
+          {": "}{String(entry.reason || "no reason reported")}
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <div
+      role="note"
+      aria-label="Requested inputs that were not run"
+      style={{ border: "1px solid var(--warn)", borderRadius: 6, padding: "5px 7px", marginBottom: 6, color: "var(--warn)" }}
+    >
+      {notRun.length ? (
+        <>
+          <strong>Requested but not run</strong>
+          {list(notRun)}
+          {cut.truncated ? (
+            <div>{String(cut.n_items)} in total; this copy lists the first {notRun.length}.</div>
+          ) : null}
+        </>
+      ) : null}
+      {candidates.length ? (
+        <>
+          <strong>Suggested by the question but not placed in any cell</strong>
+          {list(candidates)}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function cellChartStatus(cell: Record<string, unknown>): string {
   if (cell.publication_ready) return "ready";
   const level = String(cell.execution_level || "missing");
@@ -429,9 +490,15 @@ function MatrixView({ result }: { result: Record<string, unknown> }) {
                 </div>
                 {Object.keys(diagnostics).length || Object.keys(h0).length ? (
                   <div style={{ color: "var(--color-text-secondary)", fontSize: "0.74rem", marginTop: 2 }}>
-                    H0 median {fmtNumber(h0.median)} · ESS {fmtNumber(diagnostics.proposal_ess ?? diagnostics.ess_bulk, 1)}
+                    H0 median {fmtNumber(h0.median)} · ESS {essLabel(diagnostics)}
                     {" · "}Rhat {fmtNumber(diagnostics.rhat, 3)}
                     {diagnostics.thresholds ? " · threshold ESS≥400" : ""}
+                  </div>
+                ) : null}
+                {typeof resultObj.chain_tier === "string" || gateReasons(resultObj).length ? (
+                  <div style={{ color: "var(--color-text-tertiary)", fontSize: "0.72rem", marginTop: 2 }}>
+                    {typeof resultObj.chain_tier === "string" ? `tier ${resultObj.chain_tier}` : "tier not reported"}
+                    {gateReasons(resultObj).length ? ` · not publication-ready: ${gateReasons(resultObj).join(", ")}` : ""}
                   </div>
                 ) : null}
                 {notRun.length ? (
@@ -982,6 +1049,7 @@ export default function ResearchProgramPanel({ result }: { result: Record<string
 
   return (
     <div style={{ fontSize: "0.78rem", color: "var(--color-text-secondary)", lineHeight: 1.45 }}>
+      <InputsNotRunNotice result={normalized} />
       {hasPlan ? <PlanView plan={plan} /> : null}
       {hasMatrix ? <MatrixView result={normalized} /> : null}
       {hasEvidence ? <EvidenceView result={normalized} /> : null}

@@ -14,6 +14,8 @@ the platform relies on are populated:
 - ``covariance`` (a CovarianceSpec, even when metadata_only)
 - compressed Gaussian ``statistical_role`` (runtime-valid and explicit)
 - source-prior disclosure for posterior/proposal-only Gaussian records
+- reciprocal ``do_not_combine_with`` declarations (overlap is symmetric; a
+  one-sided, self-referencing or unregistered target fails the audit)
 - official DESI DR2 analysis-combination hashes, roles and parameter maps
 - Rubin, Euclid, and Roman schema-fixture integrity and fail-closed maturity
 - bibcode reachability: every claim_validator citation pool source must
@@ -156,6 +158,7 @@ def main() -> int:
     from app.services.cosmology_likelihoods import _REGISTRY as REGISTRY
     from app.services.cosmology_likelihoods import (
         audit_cosmology_analysis_registry,
+        audit_do_not_combine_reciprocity,
         audit_executable_pins,
     )
 
@@ -172,6 +175,7 @@ def main() -> int:
     from app.services.survey_product_registry import audit_survey_product_registry
 
     survey_product_registry_issues = audit_survey_product_registry()
+    do_not_combine_issues = audit_do_not_combine_reciprocity()
 
     payload = {
         "suite": "registry_audit",
@@ -183,6 +187,7 @@ def main() -> int:
         "executable_pin_issues": executable_pin_issues,
         "analysis_registry_issues": analysis_registry_issues,
         "survey_product_registry_issues": survey_product_registry_issues,
+        "do_not_combine_issues": do_not_combine_issues,
     }
     print(json.dumps(payload, indent=2, default=str))
     if args.json:
@@ -195,6 +200,7 @@ def main() -> int:
         and not executable_pin_issues
         and not analysis_registry_issues
         and not survey_product_registry_issues
+        and not do_not_combine_issues
         else 1
     )
 

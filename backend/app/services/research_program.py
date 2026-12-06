@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 import uuid
 from typing import Any
 
@@ -20,6 +21,8 @@ from app.services.cosmology_likelihoods import (
     _is_executable_sn_entry,
     build_likelihood_config,
     compute_model_comparison,
+    dataset_execution_gate_flag,
+    dataset_overlap_refusal,
     get_cosmology_dataset,
     run_likelihood_chain,
 )
@@ -370,12 +373,96 @@ def run_research_matrix(
     random_seed: int | None = None,
     n_samples: int = 4000,
 ) -> dict[str, Any]:
-    """Run the executable subset of a research plan."""
+    """Run the executable subset of a research plan.
+
+    Every explicitly requested dataset and model is either run or reported in
+    the top-level ``inputs_not_run`` list (mirrored into ``warnings``); nothing
+    the caller asked for is silently dropped or replaced by a ΛCDM default.
+    """
+    plan_supplied = bool(research_plan)
     if research_plan:
         plan = dict(research_plan)
     else:
         plan = plan_research_program(question=str(question or ""))["research_plan"]
     plan_question = str(question or plan.get("research_question") or "")
+    plan_matrix = plan.get("proposed_experiment_matrix")
+    plan_matrix = plan_matrix if isinstance(plan_matrix, list) else []
+
+    explicit_dataset_keys = _requested_strings(dataset_keys)
+    explicit_models = _requested_strings(models)
+    inputs_not_run: list[dict[str, str]] = []
+    normalized_inputs: list[dict[str, str]] = []
+    # (requested spelling, canonical key) for every resolvable explicit model.
+    requested_models: list[tuple[str, str]] = []
+    for raw_model in explicit_models:
+        canonical = _normalize_model_name(raw_model)
+        if canonical is None:
+            _record_input_not_run(
+                inputs_not_run,
+                "model",
+                raw_model,
+                "unknown model name; valid models: " + ", ".join(_MATRIX_MODEL_KEYS),
+            )
+            continue
+        if canonical != raw_model:
+            normalized_inputs.append(
+                {"kind": "model", "requested": raw_model, "normalized": canonical}
+            )
+        if all(canonical != known for _, known in requested_models):
+            requested_models.append((raw_model, canonical))
+    valid_explicit_datasets = [
+        key for key in explicit_dataset_keys if _dataset_exists(key)
+    ]
+    for key in explicit_dataset_keys:
+        if key not in valid_explicit_datasets:
+            _record_input_not_run(
+                inputs_not_run,
+                "dataset",
+                key,
+                "unknown dataset key (not in the cosmology dataset registry)",
+            )
+    input_notes = [
+        f"Requested {item['kind']} '{item['requested']}' was normalised to "
+        f"'{item['normalized']}'."
+        for item in normalized_inputs
+    ]
+    if explicit_models and not requested_models:
+        return _matrix_input_error(
+            plan=plan,
+            normalized_inputs=normalized_inputs,
+            inputs_not_run=inputs_not_run,
+            notes=input_notes,
+            error_class="no_valid_model",
+            error=(
+                "None of the requested models is supported ("
+                + ", ".join(repr(name) for name in explicit_models)
+                + "). No ΛCDM substitute was run. Valid models: "
+                + ", ".join(_MATRIX_MODEL_KEYS)
+                + "."
+            ),
+        )
+    # A caller-supplied plan matrix stands on its own; otherwise explicit
+    # dataset keys must resolve, or the run would silently fall back to the
+    # question-derived datasets.
+    if (
+        explicit_dataset_keys
+        and not valid_explicit_datasets
+        and not (plan_supplied and plan_matrix)
+    ):
+        return _matrix_input_error(
+            plan=plan,
+            normalized_inputs=normalized_inputs,
+            inputs_not_run=inputs_not_run,
+            notes=input_notes,
+            error_class="no_valid_dataset",
+            error=(
+                "None of the requested dataset keys is registered ("
+                + ", ".join(repr(key) for key in explicit_dataset_keys)
+                + "). No substitute dataset was run; use keys from the "
+                "cosmology dataset registry."
+            ),
+        )
+
     if _is_primary_cmb_rotation_question(plan_question.lower()):
         rotation_keys = [
             key
@@ -412,6 +499,22 @@ def run_research_matrix(
             "result": run,
             "warnings": run.get("warnings", []),
         }]
+        _extend_inputs_not_run(
+            inputs_not_run,
+            _matrix_inputs_not_run(
+                requested_datasets=valid_explicit_datasets,
+                requested_models=requested_models,
+                cells=rotation_cells,
+                missing_dataset_reason=(
+                    "not a CMB polarization-rotation dataset; late-time BAO/SN/H0 "
+                    "probes are not valid substitutes in this workflow"
+                ),
+                missing_model_reason=(
+                    "the CMB polarization-rotation workflow runs only the "
+                    "isotropic_beta model"
+                ),
+            ),
+        )
         return {
             "success": True,
             "__tool_status__": "PARTIAL",
@@ -428,7 +531,13 @@ def run_research_matrix(
             "research_charts": _research_matrix_charts(rotation_cells),
             "matrix_size": 1,
             "ready_cells": 1 if run.get("publication_ready") is True else 0,
-            "warnings": run_warnings or [gap],
+            "inputs_not_run": inputs_not_run,
+            "normalized_inputs": normalized_inputs,
+            "warnings": [
+                *(run_warnings or [gap]),
+                *input_notes,
+                *_inputs_not_run_warnings(inputs_not_run),
+            ],
             "failure_categories": []
             if run.get("publication_ready") is True
             else ["runner missing", "wrong routing"],
@@ -439,11 +548,90 @@ def run_research_matrix(
                 "missing EB/TB/covariance/calibration-prior/rotation-likelihood gap."
             ),
         }
-    datasets = _clean_dataset_keys(dataset_keys or plan.get("candidate_dataset_keys") or [])
-    model_list = _clean_models(models or plan.get("model_families") or ["lcdm"])
-    matrix = plan.get("proposed_experiment_matrix")
-    if not isinstance(matrix, list) or not matrix:
-        matrix = _proposed_experiment_matrix(datasets, model_list, str(question or plan.get("research_question") or ""))
+    datasets = (
+        valid_explicit_datasets
+        if explicit_dataset_keys
+        else _clean_dataset_keys(plan.get("candidate_dataset_keys") or [])
+    )
+    # The plan's own matrix is used when the caller supplied the plan, or when
+    # no explicit dataset/model was requested. A question-derived plan must not
+    # override explicit inputs (they used to be ignored whenever the question
+    # alone produced a matrix).
+    use_plan_matrix = bool(plan_matrix) and (
+        plan_supplied or not (explicit_dataset_keys or explicit_models)
+    )
+    if requested_models:
+        model_list = [canonical for _, canonical in requested_models]
+    else:
+        model_list = []
+        for raw_model in _requested_strings(plan.get("model_families")):
+            canonical = _normalize_model_name(raw_model)
+            if canonical is None:
+                _record_input_not_run(
+                    inputs_not_run,
+                    "model",
+                    raw_model,
+                    "unknown model name in research_plan.model_families; valid "
+                    "models: " + ", ".join(_MATRIX_MODEL_KEYS),
+                )
+            elif canonical not in model_list:
+                model_list.append(canonical)
+        if not model_list:
+            if _requested_strings(plan.get("model_families")) and not use_plan_matrix:
+                return _matrix_input_error(
+                    plan=plan,
+                    normalized_inputs=normalized_inputs,
+                    inputs_not_run=inputs_not_run,
+                    notes=input_notes,
+                    error_class="no_valid_model",
+                    error=(
+                        "None of the research_plan model families is supported. "
+                        "No ΛCDM substitute was run. Valid models: "
+                        + ", ".join(_MATRIX_MODEL_KEYS)
+                        + "."
+                    ),
+                )
+            model_list = ["lcdm"]
+    if use_plan_matrix:
+        matrix = plan_matrix
+    else:
+        matrix = _proposed_experiment_matrix(
+            datasets,
+            model_list,
+            str(question or plan.get("research_question") or ""),
+            cover_all_keys=bool(explicit_dataset_keys),
+        )
+        # A requested model that does not apply to the requested datasets
+        # (isotropic_beta with late-time probes) must not turn into a ΛCDM run.
+        requested_canonical = {canonical for _, canonical in requested_models}
+        cell_models = {
+            _cell_model_key(cell.get("model")) for cell in matrix if isinstance(cell, dict)
+        }
+        if (
+            requested_canonical
+            and not (requested_canonical & cell_models)
+            and "lcdm" in cell_models
+        ):
+            for raw_model, _canonical in requested_models:
+                _record_input_not_run(
+                    inputs_not_run,
+                    "model",
+                    raw_model,
+                    "does not apply to the requested datasets",
+                )
+            return _matrix_input_error(
+                plan=plan,
+                normalized_inputs=normalized_inputs,
+                inputs_not_run=inputs_not_run,
+                notes=input_notes,
+                error_class="no_applicable_model",
+                error=(
+                    "None of the requested models applies to the requested "
+                    "datasets ("
+                    + ", ".join(repr(name) for name, _ in requested_models)
+                    + "). No ΛCDM substitute was run."
+                ),
+            )
 
     base_seed = int(random_seed if random_seed is not None else 20260503)
     cells: list[dict[str, Any]] = []
@@ -459,6 +647,15 @@ def run_research_matrix(
     emcee_cell_count = 0
     emcee_capped_cells = 0
     budget_stub_cells = 0
+    time_stub_cells = 0
+    matrix_started = time.monotonic()
+
+    def _time_budget_spent() -> bool:
+        return time.monotonic() - matrix_started >= _MATRIX_TIME_BUDGET_SECONDS
+
+    _TIME_BUDGET_WARNING = (
+        "Matrix time budget reached; this cell was not numerically run."
+    )
     # The anchor is DERIVED here, not just trusted from the plan: an lcdm cell
     # whose datasets equal an extended branch cell's datasets is the baseline
     # half of a comparison pair, and importance proposals collapse on those
@@ -469,15 +666,63 @@ def run_research_matrix(
         tuple(sorted(_clean_dataset_keys(c.get("dataset_keys") or [])))
         for c in matrix
         if isinstance(c, dict)
-        and str(c.get("model") or "") in _PHASE1_RUNNABLE_MODELS
-        and str(c.get("model") or "") != "lcdm"
+        and _cell_model_key(c.get("model")) in _PHASE1_RUNNABLE_MODELS
+        and _cell_model_key(c.get("model")) != "lcdm"
     }
     for index, cell in enumerate(matrix):
-        cell_datasets = _clean_dataset_keys(cell.get("dataset_keys") if isinstance(cell, dict) else [])
+        raw_cell_keys = _requested_strings(
+            cell.get("dataset_keys") if isinstance(cell, dict) else []
+        )
+        cell_datasets = _clean_dataset_keys(raw_cell_keys)
+        model = (
+            _cell_model_key(cell.get("model")) if isinstance(cell, dict) else model_list[0]
+        )
+        label = str(cell.get("label") if isinstance(cell, dict) else "Research cell")
+        raw_cell_model = (
+            str(cell.get("model") or "").strip() if isinstance(cell, dict) else ""
+        )
+        if raw_cell_model and raw_cell_model != model and not any(
+            item["kind"] == "model" and item["requested"] == raw_cell_model
+            for item in normalized_inputs
+        ):
+            # A caller-supplied plan can spell a model its own way ("Flat
+            # LCDM"); the cell then runs under the canonical key, so say so.
+            normalized_inputs.append(
+                {"kind": "model", "requested": raw_cell_model, "normalized": model}
+            )
+            input_notes.append(
+                f"Requested model '{raw_cell_model}' was normalised to '{model}'."
+            )
+        unknown_cell_keys = [key for key in raw_cell_keys if key not in cell_datasets]
+        if unknown_cell_keys:
+            # Never run the remaining subset under the original label: a cell
+            # that names an unregistered dataset is reported, not trimmed.
+            for key in unknown_cell_keys:
+                _record_input_not_run(
+                    inputs_not_run,
+                    "dataset",
+                    key,
+                    f"unknown dataset key in matrix cell '{label}' (not in the "
+                    "cosmology dataset registry)",
+                )
+            cells.append({
+                "label": label,
+                "model": model,
+                "dataset_keys": raw_cell_keys,
+                "publication_ready": False,
+                "runnable": False,
+                "execution_level": "not_available",
+                "error": "unknown dataset key(s): " + ", ".join(unknown_cell_keys),
+                "error_class": "unknown_dataset_key",
+                "unknown_dataset_keys": unknown_cell_keys,
+                "warnings": [
+                    "This cell was not run because it names dataset key(s) that are "
+                    "not registered: " + ", ".join(unknown_cell_keys) + "."
+                ],
+            })
+            continue
         if not cell_datasets:
             continue
-        model = str(cell.get("model") if isinstance(cell, dict) else model_list[0])
-        label = str(cell.get("label") if isinstance(cell, dict) else "Research cell")
         cell_key = (model, tuple(sorted(cell_datasets)))
         if cell_key in seen_cell_keys:
             skipped_duplicate_cells += 1
@@ -486,8 +731,12 @@ def run_research_matrix(
         try:
             rotation_keys = [key for key in cell_datasets if cmb_rotation_dataset_exists(key)]
             if rotation_keys:
-                if run_cell_count >= _MATRIX_MAX_RUN_CELLS:
-                    budget_stub_cells += 1
+                out_of_time = _time_budget_spent()
+                if run_cell_count >= _MATRIX_MAX_RUN_CELLS or out_of_time:
+                    if run_cell_count >= _MATRIX_MAX_RUN_CELLS:
+                        budget_stub_cells += 1
+                    else:
+                        time_stub_cells += 1
                     cells.append({
                         "label": label,
                         "model": "isotropic_beta",
@@ -496,7 +745,9 @@ def run_research_matrix(
                         "runnable": False,
                         "execution_level": "config_only",
                         "warnings": [
-                            "Matrix execution budget reached; this cell was not numerically run.",
+                            "Matrix execution budget reached; this cell was not numerically run."
+                            if run_cell_count >= _MATRIX_MAX_RUN_CELLS
+                            else _TIME_BUDGET_WARNING,
                         ],
                     })
                     continue
@@ -598,8 +849,12 @@ def run_research_matrix(
                     ],
                 })
                 continue
-            if run_cell_count >= _MATRIX_MAX_RUN_CELLS:
-                budget_stub_cells += 1
+            out_of_time = _time_budget_spent()
+            if run_cell_count >= _MATRIX_MAX_RUN_CELLS or out_of_time:
+                if run_cell_count >= _MATRIX_MAX_RUN_CELLS:
+                    budget_stub_cells += 1
+                else:
+                    time_stub_cells += 1
                 cells.append({
                     "label": label,
                     "model": model,
@@ -609,7 +864,9 @@ def run_research_matrix(
                     "execution_level": "config_only",
                     "config_hash": config.get("config_hash"),
                     "warnings": [
-                        "Matrix execution budget reached; this cell was not numerically run.",
+                        "Matrix execution budget reached; this cell was not numerically run."
+                        if run_cell_count >= _MATRIX_MAX_RUN_CELLS
+                        else _TIME_BUDGET_WARNING,
                     ],
                 })
                 continue
@@ -695,7 +952,54 @@ def run_research_matrix(
                 "error": str(exc),
                 "error_class": exc.__class__.__name__,
             })
+            if model not in _MATRIX_MODEL_KEYS:
+                _record_input_not_run(
+                    inputs_not_run,
+                    "model",
+                    model,
+                    f"unknown model name in matrix cell '{label}'; valid models: "
+                    + ", ".join(_MATRIX_MODEL_KEYS),
+                )
 
+    _extend_inputs_not_run(
+        inputs_not_run,
+        _matrix_inputs_not_run(
+            requested_datasets=valid_explicit_datasets,
+            requested_models=requested_models,
+            cells=cells,
+            missing_dataset_reason=(
+                "not part of the supplied research_plan matrix"
+                if use_plan_matrix
+                else "not placed in any matrix cell"
+            ),
+            missing_model_reason=(
+                "no cell for this model in the supplied research_plan matrix"
+                if use_plan_matrix
+                else "no matrix cell was built for this model"
+            ),
+        ),
+    )
+    # Question-derived plan candidates are inferred, not explicitly requested,
+    # so they are disclosed separately from inputs_not_run — but a dataset the
+    # planner listed and the matrix never ran must not go unmentioned either
+    # (the cell builder places one representative per probe).
+    plan_candidates_not_run: list[dict[str, str]] = []
+    if not explicit_dataset_keys:
+        executed_keys: set[str] = set()
+        for cell in cells:
+            executed_keys |= _cell_executed_dataset_keys(cell)
+        for key in _clean_dataset_keys(plan.get("candidate_dataset_keys") or []):
+            if key in executed_keys:
+                continue
+            holders = [
+                cell for cell in cells if key in (cell.get("dataset_keys") or [])
+            ]
+            plan_candidates_not_run.append({
+                "key": key,
+                "reason": _dataset_not_run_reason(
+                    key, holders, "not placed in any matrix cell"
+                ),
+            })
     ready = [cell for cell in cells if cell.get("publication_ready")]
     # Model comparison: pair the ΛCDM baseline cell with each extended-model cell
     # computed on the SAME datasets (Δχ²/ΔAIC/ΔBIC). Reuses cells already fit —
@@ -742,10 +1046,28 @@ def run_research_matrix(
         "model_comparisons": model_comparisons,
         "matrix_size": len(cells),
         "ready_cells": len(ready),
+        "inputs_not_run": inputs_not_run,
+        "normalized_inputs": normalized_inputs,
+        "plan_candidates_not_run": plan_candidates_not_run,
         "warnings": [
             "Research matrix is diagnostic only. It runs released likelihood "
             "paths and role-approved priors/approximations; context/config-only "
             "cells are not numerical evidence.",
+            *input_notes,
+            *_inputs_not_run_warnings(inputs_not_run),
+            *(
+                [
+                    "Plan candidate dataset(s) inferred from the question were "
+                    "not run in this matrix: "
+                    + "; ".join(
+                        f"{item['key']} ({item['reason']})"
+                        for item in plan_candidates_not_run
+                    )
+                    + "."
+                ]
+                if plan_candidates_not_run
+                else []
+            ),
             *(
                 [
                     "Some model comparisons carry comparison_valid=false (a representation "
@@ -774,6 +1096,15 @@ def run_research_matrix(
             ),
             *(
                 [
+                    f"{time_stub_cells} cell(s) were not numerically run because the "
+                    f"{_MATRIX_TIME_BUDGET_SECONDS:g} s matrix time budget was reached; "
+                    "request fewer datasets or models per call to run them."
+                ]
+                if time_stub_cells
+                else []
+            ),
+            *(
+                [
                     f"{emcee_capped_cells} cell(s) ran importance-only (diagnostics may "
                     f"be degraded) because the {_MATRIX_MAX_EMCEE_CELLS}-cell emcee "
                     "budget was reached."
@@ -797,6 +1128,12 @@ def run_research_matrix(
             "Do not quote posterior or model-comparison numbers from this aggregate. "
             "Use a direct result whose own publication_ready=true; otherwise describe "
             "the cell's likelihood/context/config gap."
+            + (
+                " Requested inputs that were NOT run are listed in inputs_not_run: "
+                "name them explicitly and never present this matrix as covering them."
+                if inputs_not_run
+                else ""
+            )
             + (
                 " Model comparisons: quote a model-preference verdict (preferred, "
                 "delta_aic, delta_bic) ONLY from entries with comparison_valid=true, "
@@ -1198,8 +1535,9 @@ def export_research_report(
     * 6 trace tool name/status/publication_ready, and every matrix-table column
       (label, model, datasets, status, outputs, diagnostics);
     * 7 failed-attempt tool name/status words/error_class/error, failed-cell
-      label/execution_level/reasons/datasets_not_run/error_class/error, and
-      capability-gap component/category/status/details;
+      label/execution_level/reasons/datasets_not_run/error_class/error,
+      capability-gap component/category/status/details, and the matrix's
+      inputs_not_run / plan_candidates_not_run kind/key/reason;
     * 8 ready-finding cell label/model/dataset_keys, tool name, parameter names
       and non-numeric parameter values, and the evidence graph's
       claimable_parameters;
@@ -1707,7 +2045,7 @@ def _report_failed_attempts(
 ) -> list[str]:
     """List every attempt in this run that produced no usable evidence.
 
-    Three independent sources, none of which may be dropped:
+    Four independent sources, none of which may be dropped:
 
     1. tool results whose own status word is in a failure vocabulary
        (``_REPORT_FAILED_TOOL_STATUSES`` / ``_REPORT_ERROR_TOOL_STATUSES`` /
@@ -1717,7 +2055,10 @@ def _report_failed_attempts(
     2. every research-matrix cell that is not publication-ready, rendered as
        ``label: execution_level; reasons=...; datasets_not_run=...`` from the
        cell's own ``preliminary_reasons`` / ``publication_gate.reasons``;
-    3. every ``capability_gap_matrix`` row whose status is not ``available``.
+    3. every ``capability_gap_matrix`` row whose status is not ``available``;
+    4. every ``inputs_not_run`` / ``plan_candidates_not_run`` record of a
+       research matrix (requested model or dataset, or a dataset the plan
+       listed, that no cell numerically ran).
 
     Deliberately NOT a source: ``run_research_matrix``'s ``failure_categories``.
     That is a static taxonomy list, identical on every run, and is rendered only
@@ -1782,6 +2123,25 @@ def _report_failed_attempts(
             if not isinstance(cell, dict) or cell.get("publication_ready") is True:
                 continue
             _add(_report_failed_cell_line(cell))
+        # Requested inputs and plan candidates the matrix did not run. Without
+        # them the report reads as if the whole request had been analysed.
+        for record in result.get("inputs_not_run") or []:
+            if isinstance(record, dict) and record.get("key"):
+                _add(
+                    "requested {kind} {key}: not run; {reason}".format(
+                        kind=_report_safe_text(record.get("kind"), "input"),
+                        key=_report_safe_text(record.get("key")),
+                        reason=_md_table_cell(str(record.get("reason") or "no reason recorded")),
+                    )
+                )
+        for record in result.get("plan_candidates_not_run") or []:
+            if isinstance(record, dict) and record.get("key"):
+                _add(
+                    "plan candidate dataset {key}: not run; {reason}".format(
+                        key=_report_safe_text(record.get("key")),
+                        reason=_md_table_cell(str(record.get("reason") or "no reason recorded")),
+                    )
+                )
 
     for row in _report_capability_gap_rows(tool_results, plan):
         _add(
@@ -2866,7 +3226,20 @@ def _is_physical_dark_energy_history_question(prompt: str) -> bool:
     return any(tok in prompt for tok in ("thawing", "emergent", "mirage", "physical dark-energy", "physical dark energy"))
 
 
-def _proposed_experiment_matrix(dataset_keys: list[str], models: list[str], text: str) -> list[dict[str, Any]]:
+def _proposed_experiment_matrix(
+    dataset_keys: list[str],
+    models: list[str],
+    text: str,
+    *,
+    cover_all_keys: bool = False,
+) -> list[dict[str, Any]]:
+    """Build the matrix cells.
+
+    The stock combinations use one representative per probe. With
+    ``cover_all_keys`` (explicitly requested keys) every remaining dataset also
+    gets a cell of its own, so a second BAO/SN/H0 set or a probe outside the
+    stock groups is run or reported instead of being dropped.
+    """
     keys = _clean_dataset_keys(dataset_keys)
     if not keys:
         return []
@@ -2983,6 +3356,34 @@ def _proposed_experiment_matrix(dataset_keys: list[str], models: list[str], text
         # Branch cells go FIRST: they answer the question being asked, and the
         # frontend chart payloads truncate long matrices from the tail.
         matrix = branch_cells + matrix
+    if cover_all_keys:
+        runnable_cover: set[str] = set()
+        placed: set[str] = set()
+        for cell in matrix:
+            cell_keys = [str(key) for key in cell.get("dataset_keys") or []]
+            placed.update(cell_keys)
+            # A cell covers its datasets only if it can actually co-add them.
+            if (
+                dataset_overlap_refusal(cell_keys) is None
+                and not _non_executable_dataset_keys(cell_keys)
+            ):
+                runnable_cover.update(cell_keys)
+        for key in matrix_keys:
+            if key in runnable_cover:
+                continue
+            if key in placed and _non_executable_dataset_keys([key]):
+                # Already present in a cell that reports why it cannot run.
+                continue
+            matrix.append({
+                "label": (
+                    "ΛCDM baseline — " if extended_models or special_model_gap else ""
+                )
+                + f"Requested dataset — {key}",
+                "dataset_keys": [key],
+                "model": baseline_model,
+                "baseline_only": bool(extended_models or special_model_gap),
+                "coverage_cell": True,
+            })
     if rotation_keys:
         matrix.append({
             "label": "CMB rotation — isotropic beta",
@@ -4158,14 +4559,293 @@ _PHASE1_RUNNABLE_MODELS = ("lcdm", "wcdm", "w0wa_cdm")
 # import headroom).
 _MATRIX_MAX_RUN_CELLS = 24
 _MATRIX_MAX_EMCEE_CELLS = 3
+# Wall-clock budget for STARTING numerically-run cells. Explicitly requested
+# datasets add one coverage cell each, so the cell caps alone do not bound the
+# run time. The tool deadline for run_research_matrix is 120 s
+# (agent_runtime/tool_execution.py); when it fires the whole matrix is lost,
+# including the cells that did run. A cell already in flight still finishes
+# (an emcee cell takes ~13-30 s), so new cells stop being started early enough
+# to return what ran, and the rest is reported as not run.
+_MATRIX_TIME_BUDGET_SECONDS = 75.0
+
+
+# Canonical model keys a research matrix can name.
+_MATRIX_MODEL_KEYS: tuple[str, ...] = (
+    "lcdm",
+    "wcdm",
+    "w0wa_cdm",
+    "ok_lcdm",
+    "ok_wcdm",
+    "ok_w0wa_cdm",
+    "lcdm_mnu",
+    "w0wa_cdm_mnu",
+    "isotropic_beta",
+)
+
+# Spellings callers actually type, keyed by the squeezed form produced by
+# _squeeze_model_name (case-folded, separators removed, Greek lambda spelled
+# out). Only unambiguous aliases belong here; anything else is reported as an
+# unknown model rather than guessed.
+_MATRIX_MODEL_ALIASES: dict[str, str] = {
+    "lcdm": "lcdm",
+    "lambdacdm": "lcdm",
+    "flatlcdm": "lcdm",
+    "flatlambdacdm": "lcdm",
+    "wcdm": "wcdm",
+    "flatwcdm": "wcdm",
+    "w0wacdm": "w0wa_cdm",
+    "w0wa": "w0wa_cdm",
+    "cpl": "w0wa_cdm",
+    "flatw0wacdm": "w0wa_cdm",
+    "oklcdm": "ok_lcdm",
+    "olcdm": "ok_lcdm",
+    "olambdacdm": "ok_lcdm",
+    "curvedlcdm": "ok_lcdm",
+    "okwcdm": "ok_wcdm",
+    "owcdm": "ok_wcdm",
+    "curvedwcdm": "ok_wcdm",
+    "okw0wacdm": "ok_w0wa_cdm",
+    "ow0wacdm": "ok_w0wa_cdm",
+    "curvedw0wa": "ok_w0wa_cdm",
+    "curvedw0wacdm": "ok_w0wa_cdm",
+    "lcdmmnu": "lcdm_mnu",
+    "lambdacdmmnu": "lcdm_mnu",
+    "w0wacdmmnu": "w0wa_cdm_mnu",
+    "isotropicbeta": "isotropic_beta",
+}
+
+
+def _squeeze_model_name(text: str) -> str:
+    return re.sub(r"[\s_\-+/.,()]", "", text.casefold()).replace("λ", "lambda")
+
+
+def _normalize_model_name(model: Any) -> str | None:
+    """Canonical matrix model key for a requested spelling, or None if unknown."""
+    text = str(model or "").strip()
+    if text in _MATRIX_MODEL_KEYS:
+        return text
+    return _MATRIX_MODEL_ALIASES.get(_squeeze_model_name(text))
+
+
+def _cell_model_key(model: Any) -> str:
+    """A plan cell's model, normalised when recognisable and verbatim otherwise
+    (an unknown name then fails loudly in the cell instead of being replaced)."""
+    return _normalize_model_name(model) or str(model)
+
+
+def _requested_strings(values: Any) -> list[str]:
+    """Ordered, de-duplicated, stripped strings from a caller-supplied list."""
+    if not isinstance(values, (list, tuple)):
+        return []
+    result: list[str] = []
+    for value in values:
+        text = str(value if value is not None else "").strip()
+        if text and text not in result:
+            result.append(text)
+    return result
+
+
+def _record_input_not_run(
+    items: list[dict[str, str]], kind: str, key: str, reason: str
+) -> None:
+    """Append one ``inputs_not_run`` record unless that input is already listed."""
+    if any(item["kind"] == kind and item["key"] == key for item in items):
+        return
+    items.append({"kind": kind, "key": key, "reason": reason})
+
+
+def _extend_inputs_not_run(
+    items: list[dict[str, str]], extra: list[dict[str, str]]
+) -> None:
+    for item in extra:
+        _record_input_not_run(items, item["kind"], item["key"], item["reason"])
+
+
+def _inputs_not_run_warnings(items: list[dict[str, str]]) -> list[str]:
+    return [
+        f"Requested {item['kind']} '{item['key']}' was not run: {item['reason']}."
+        for item in items
+    ]
+
+
+def _cell_executed_dataset_keys(cell: dict[str, Any]) -> set[str]:
+    """Datasets a cell's runner reports as numerically included."""
+    result = cell.get("result")
+    if not isinstance(result, dict):
+        return set()
+    used = result.get("datasets_used")
+    keys: set[str] = set()
+    if isinstance(used, list):
+        for item in used:
+            key = item.get("key") if isinstance(item, dict) else item
+            if key:
+                keys.add(str(key))
+    return keys
+
+
+def _dataset_gate_reason(key: str) -> str | None:
+    """Why a registered dataset is not executable in-process, when it is not."""
+    if cmb_rotation_dataset_exists(key):
+        if get_cmb_rotation_dataset(key).is_executable:
+            return None
+        return "config-only CMB rotation dataset (no executable EB/TB likelihood)"
+    entry = get_cosmology_dataset(key)
+    level = _dataset_plan_status(entry.to_dict()).get("execution_level")
+    if level == "context_only":
+        reason = (
+            "published posterior summary is literature context only, not an "
+            "executable likelihood"
+        )
+    elif level == "config_only":
+        reason = "config-only dataset that needs an external Cobaya/CosmoSIS run"
+    else:
+        return None
+    flag = dataset_execution_gate_flag(entry)
+    if flag:
+        reason += f"; its likelihood runs only with the environment flag {flag} (off)"
+    return reason
+
+
+def _matrix_inputs_not_run(
+    *,
+    requested_datasets: list[str],
+    requested_models: list[tuple[str, str]],
+    cells: list[dict[str, Any]],
+    missing_dataset_reason: str,
+    missing_model_reason: str,
+) -> list[dict[str, str]]:
+    """Explicitly requested datasets/models that no executed cell covers."""
+    items: list[dict[str, str]] = []
+    executed_by_cell = [(cell, _cell_executed_dataset_keys(cell)) for cell in cells]
+    for key in requested_datasets:
+        if any(key in executed for _, executed in executed_by_cell):
+            continue
+        holders = [
+            cell for cell in cells if key in (cell.get("dataset_keys") or [])
+        ]
+        _record_input_not_run(
+            items, "dataset", key, _dataset_not_run_reason(key, holders, missing_dataset_reason)
+        )
+    for requested, canonical in requested_models:
+        model_cells = [cell for cell in cells if str(cell.get("model")) == canonical]
+        if any(_cell_executed_dataset_keys(cell) for cell in model_cells):
+            continue
+        if not model_cells:
+            reason = missing_model_reason
+        elif canonical not in _PHASE1_RUNNABLE_MODELS and canonical != "isotropic_beta":
+            reason = (
+                "not executable in the in-process matrix: curvature and "
+                "neutrino-mass branches run only on the external Cobaya CMB path "
+                "(EXTERNAL_COBAYA_ENABLED)"
+            )
+        else:
+            failed = next((cell for cell in model_cells if cell.get("error")), None)
+            reason = (
+                f"matrix cell '{failed.get('label')}' failed: "
+                + str(failed.get("error"))[:200]
+                if failed is not None
+                else "no matrix cell for this model was numerically run (see cell warnings)"
+            )
+        _record_input_not_run(items, "model", requested, reason)
+    return items
+
+
+def _dataset_not_run_reason(
+    key: str, holders: list[dict[str, Any]], missing_reason: str
+) -> str:
+    if not holders:
+        return missing_reason
+    gate = _dataset_gate_reason(key)
+    if gate is not None:
+        return gate
+    if any(
+        "execution budget reached" in str(warning)
+        for cell in holders
+        for warning in cell.get("warnings") or []
+    ):
+        return "matrix execution budget reached before its cell ran"
+    if any(
+        "time budget reached" in str(warning)
+        for cell in holders
+        for warning in cell.get("warnings") or []
+    ):
+        return "matrix time budget reached before its cell ran"
+    failed = next((cell for cell in holders if cell.get("error")), None)
+    if failed is not None:
+        return f"matrix cell '{failed.get('label')}' failed: " + str(failed.get("error"))[:200]
+    blocked_by = sorted({
+        str(other)
+        for cell in holders
+        for other in cell.get("non_executable_dataset_keys") or []
+        if other != key
+    })
+    if blocked_by:
+        return (
+            "its cell was not run because it also contains non-executable "
+            "dataset(s): " + ", ".join(blocked_by)
+        )
+    unrunnable_models = sorted({
+        str(cell.get("model"))
+        for cell in holders
+        if str(cell.get("model")) not in _PHASE1_RUNNABLE_MODELS
+        and str(cell.get("model")) != "isotropic_beta"
+    })
+    if unrunnable_models and len(unrunnable_models) == len({str(c.get("model")) for c in holders}):
+        return (
+            "only placed in cells for model branch(es) that are not executable "
+            "in-process: " + ", ".join(unrunnable_models)
+        )
+    if any(isinstance(cell.get("result"), dict) for cell in holders):
+        return "its cell ran, but the runner did not numerically include this dataset"
+    return "no matrix cell containing it was numerically run (see cell warnings)"
+
+
+def _matrix_input_error(
+    *,
+    plan: dict[str, Any],
+    normalized_inputs: list[dict[str, str]],
+    inputs_not_run: list[dict[str, str]],
+    notes: list[str],
+    error_class: str,
+    error: str,
+) -> dict[str, Any]:
+    """Explicit failure when no requested model/dataset is usable.
+
+    Returned instead of running a default: a matrix built from a silently
+    substituted ΛCDM model or question-derived datasets would answer a
+    different question from the one asked.
+    """
+    return {
+        "success": False,
+        "__tool_status__": "FAILED",
+        "analysis_status": "FAILED",
+        "publication_ready": False,
+        "error": error,
+        "error_class": error_class,
+        "claim_scope": "research_matrix_input_error",
+        "research_plan": plan,
+        "matrix": [],
+        "matrix_size": 0,
+        "ready_cells": 0,
+        "inputs_not_run": inputs_not_run,
+        # Same disclosure keys as a matrix that ran, so consumers read one shape.
+        "normalized_inputs": normalized_inputs,
+        "plan_candidates_not_run": [],
+        "warnings": [error, *notes, *_inputs_not_run_warnings(inputs_not_run)],
+        "__do_not_claim__": True,
+        "__message_to_model__": (
+            error
+            + " Nothing was run; do not quote posterior, fit, or comparison "
+            "numbers from this call. Fix the request and call the tool again."
+        ),
+    }
 
 
 def _clean_models(models: list[Any]) -> list[str]:
-    allowed = {"lcdm", "wcdm", "w0wa_cdm", "ok_lcdm", "ok_wcdm", "ok_w0wa_cdm", "lcdm_mnu", "w0wa_cdm_mnu", "isotropic_beta"}
     result: list[str] = []
     for model in models:
         text = str(model or "").strip()
-        if text in allowed and text not in result:
+        if text in _MATRIX_MODEL_KEYS and text not in result:
             result.append(text)
     return result or ["lcdm"]
 

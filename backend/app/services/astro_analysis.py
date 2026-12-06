@@ -1165,6 +1165,28 @@ def bpt_classify(log_nii_ha, log_oiii_hb):
     return result
 
 
+def _named_background(cosmology: str):
+    """Resolve a cosmology name to ``(H0, Om0, astropy_cosmology_or_None)``.
+
+    Curated presets carry their own H0 and Om0; an H0-only anchor preset
+    (TRGB, SH0ES) takes the Planck 2018 Om0 as its documented background
+    assumption. Legacy Astropy aliases (``Planck15``, ``WMAP9`` ...) and
+    ``FlatLambdaCDM_H<H0>_Om<Om0>`` specs have no numbers in the preset
+    table. They are resolved through ``get_cosmology`` and that object is
+    returned for the caller to use directly. These helpers used to fall back
+    to the planck18 values for them, so the result carried the caller's
+    cosmology name over Planck 2018 distances.
+    """
+    from app.services.cosmology import PRESETS, get_cosmology, get_preset
+
+    preset = get_preset(cosmology)
+    if preset["H0"] is None:
+        named = get_cosmology(cosmology)
+        return float(named.H0.value), float(named.Om0), named
+    om0 = preset["Om0"] if preset["Om0"] is not None else PRESETS["planck18"]["Om0"]
+    return float(preset["H0"]), float(om0), None
+
+
 def compute_luminosity_distance(z, H0=None, Om0=None, *, cosmology=None):
     """Compute luminosity distance in Mpc.
 
@@ -1190,15 +1212,13 @@ def compute_luminosity_distance(z, H0=None, Om0=None, *, cosmology=None):
     # caller passed explicit H0 OR Om0 we respect them (legacy ergonomics)
     # and fill the missing one with the previous H0=70/Om0=0.3 defaults
     # rather than the preset values.
-    from app.services.cosmology import get_preset
 
     if cosmology is None and H0 is None and Om0 is None:
         cosmology = "planck18"
 
+    named_cosmo = None
     if cosmology is not None:
-        preset = get_preset(cosmology)
-        H0_eff = preset["H0"] if preset["H0"] is not None else 67.36
-        Om0_eff = preset["Om0"] if preset["Om0"] is not None else 0.3153
+        H0_eff, Om0_eff, named_cosmo = _named_background(cosmology)
     else:
         H0_eff = H0 if H0 is not None else 70.0
         Om0_eff = Om0 if Om0 is not None else 0.3
@@ -1225,7 +1245,7 @@ def compute_luminosity_distance(z, H0=None, Om0=None, *, cosmology=None):
     try:
         from astropy.cosmology import FlatLambdaCDM
         import astropy.units as u
-        cosmo = FlatLambdaCDM(H0=H0_eff, Om0=Om0_eff)
+        cosmo = named_cosmo if named_cosmo is not None else FlatLambdaCDM(H0=H0_eff, Om0=Om0_eff)
         dl = cosmo.luminosity_distance(z)
         return dl.to(u.Mpc).value
     except ImportError:
@@ -1586,20 +1606,18 @@ def cosmological_calculator(z, H0=None, Om0=None, *, cosmology=None):
         distance_modulus, comoving_volume_gpc3, scale_factor.
     """
     from astropy.cosmology import FlatLambdaCDM
-    from app.services.cosmology import get_preset
     import astropy.units as u
 
     if cosmology is None and H0 is None and Om0 is None:
         cosmology = "planck18"
+    named_cosmo = None
     if cosmology is not None:
-        preset = get_preset(cosmology)
-        H0_eff = preset["H0"] if preset["H0"] is not None else 67.36
-        Om0_eff = preset["Om0"] if preset["Om0"] is not None else 0.3153
+        H0_eff, Om0_eff, named_cosmo = _named_background(cosmology)
     else:
         H0_eff = H0 if H0 is not None else 67.4
         Om0_eff = Om0 if Om0 is not None else 0.315
 
-    cosmo = FlatLambdaCDM(H0=H0_eff, Om0=Om0_eff)
+    cosmo = named_cosmo if named_cosmo is not None else FlatLambdaCDM(H0=H0_eff, Om0=Om0_eff)
     z_arr = np.asarray(z, dtype=float)
 
     dl = cosmo.luminosity_distance(z_arr).to(u.Mpc).value
@@ -1640,21 +1658,19 @@ def redshift_at_age(age_gyr, H0=None, Om0=None, *, cosmology=None):
         Redshift corresponding to the given cosmic age.
     """
     from astropy.cosmology import FlatLambdaCDM
-    from app.services.cosmology import get_preset
     import astropy.units as u
     from scipy.optimize import brentq
 
     if cosmology is None and H0 is None and Om0 is None:
         cosmology = "planck18"
+    named_cosmo = None
     if cosmology is not None:
-        preset = get_preset(cosmology)
-        H0_eff = preset["H0"] if preset["H0"] is not None else 67.36
-        Om0_eff = preset["Om0"] if preset["Om0"] is not None else 0.3153
+        H0_eff, Om0_eff, named_cosmo = _named_background(cosmology)
     else:
         H0_eff = H0 if H0 is not None else 67.4
         Om0_eff = Om0 if Om0 is not None else 0.315
 
-    cosmo = FlatLambdaCDM(H0=H0_eff, Om0=Om0_eff)
+    cosmo = named_cosmo if named_cosmo is not None else FlatLambdaCDM(H0=H0_eff, Om0=Om0_eff)
     age_now = cosmo.age(0).to(u.Gyr).value
 
     if age_gyr <= 0 or age_gyr >= age_now:

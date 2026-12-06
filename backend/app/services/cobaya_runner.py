@@ -93,6 +93,9 @@ COBAYA_PARAM_ALIASES: dict[str, str] = {
     "omegak": "omk",  # curvature density is omk in CAMB
 }
 
+# Exploratory ESS floor shared with the in-process runners (sampling.py /
+# runners.py use the same 100): below it a chain is blocked, not exploratory.
+EXPLORATORY_ESS_MIN = 100.0
 DEFAULT_EVALUATE_TIMEOUT_S = 180.0
 DEFAULT_MCMC_TIMEOUT_S = 1800.0
 
@@ -297,6 +300,24 @@ def dispatch_external_cobaya(
             error_class="no_dataset_entries",
             message="dispatch_external_cobaya called without dataset entries.",
         )
+
+    # Same overlap rule as the in-process sampler (shared helper): datasets that
+    # declare do_not_combine_with in either direction share measurements, so a
+    # joint Cobaya likelihood would double-count them. Refuse before launching.
+    from app.services.cosmology_likelihoods import dataset_overlap_refusal
+
+    overlap = dataset_overlap_refusal([entry.key for entry in entries])
+    if overlap is not None:
+        failure = _runner_failure(
+            model_key=model_key,
+            entries=entries,
+            seed=seed,
+            error_class=overlap["reason"],
+            message=" ".join(overlap["warnings"]),
+        )
+        failure["warnings"] = list(overlap["warnings"])
+        failure["overlapping_pairs"] = overlap["overlapping_pairs"]
+        return failure
 
     from app.services.cobaya_adapter_registry import is_translation_pending
 
@@ -1073,19 +1094,43 @@ def _runner_success(
         publication_gate["reasons"].append("off_anchor_frontier")
     if tau_likelihood_unverified:
         publication_gate["reasons"].append("tau_constraining_likelihood_unverified")
+    # Exploratory floor parity with the in-process runners: a measured bulk ESS
+    # below the floor, or a chain with fewer total draws than the floor (its
+    # ESS cannot reach it), is not a usable posterior. An unmeasured ESS
+    # (single chain) stays exploratory at most, exactly like the in-process
+    # ess_unknown channel; it never satisfies a floor.
+    measured_ess = _minimum_measured_ess(diagnostics, list(summaries))
+    total_draws = _total_chain_draws(diagnostics, chain_meta)
+    ess_below_floor = bool(
+        (measured_ess is not None and measured_ess < EXPLORATORY_ESS_MIN)
+        or (total_draws is not None and total_draws < EXPLORATORY_ESS_MIN)
+    )
+    sampler_diagnostics_missing = diagnostics.get("overall_status") in {
+        "no_chains",
+        "diagnostics_unavailable",
+    }
+    blocking_reasons = [
+        reason
+        for reason, active in (
+            ("no_posterior_summaries", not summaries),
+            ("unverified_likelihood_data", not data_verified),
+            ("sampler_diagnostics_unavailable", sampler_diagnostics_missing),
+            ("ess_below_exploratory_floor", ess_below_floor),
+        )
+        if active
+    ]
+    for reason in blocking_reasons:
+        if reason not in publication_gate["reasons"]:
+            publication_gate["reasons"].append(reason)
     publication_gate["eligible"] = not publication_gate["reasons"]
     publication_ready = bool(publication_gate["eligible"])
-    preliminary_ready = bool(
-        summaries
-        and data_verified
-        and diagnostics.get("overall_status")
-        not in {"no_chains", "diagnostics_unavailable"}
-    )
+    preliminary_ready = not blocking_reasons
     # Three-tier verdict mirroring the in-process runners, so downstream
     # consumers (compute_model_comparison's validity ladder) can vet external
-    # chains instead of refusing them as unvetted. Unverified data or a failed
-    # sampler status is 'blocked'; a converged-but-demoted chain (off-anchor,
-    # marginal R-hat/ESS) is 'exploratory'.
+    # chains instead of refusing them as unvetted. Unverified data, a failed
+    # sampler status or an ESS below the exploratory floor is 'blocked'; a
+    # converged-but-demoted chain (off-anchor, marginal R-hat/ESS) is
+    # 'exploratory'.
     chain_tier = (
         "publication"
         if publication_ready
@@ -1162,8 +1207,18 @@ def _runner_success(
         )
     envelope = {
         "success": True,
-        "__tool_status__": "COMPLETED" if publication_ready else "PARTIAL",
-        "analysis_status": "EXTERNAL_COBAYA_READY" if publication_ready else "PARTIAL",
+        # Same status vocabulary as the in-process runners:
+        # COMPLETED / EXPLORATORY / PARTIAL(blocked).
+        "__tool_status__": (
+            "COMPLETED" if chain_tier == "publication"
+            else "EXPLORATORY" if chain_tier == "exploratory"
+            else "PARTIAL"
+        ),
+        "analysis_status": (
+            "EXTERNAL_COBAYA_READY" if chain_tier == "publication"
+            else "EXPLORATORY" if chain_tier == "exploratory"
+            else "PARTIAL"
+        ),
         "publication_ready": publication_ready,
         "preliminary_ready": preliminary_ready,
         "publication_gate": publication_gate,
@@ -1224,7 +1279,88 @@ def _runner_success(
     }
     if fit_statistics is not None:
         envelope["fit_statistics"] = fit_statistics
+    if chain_tier == "exploratory":
+        exploratory_warning = (
+            "Exploratory external chain (publication gate: "
+            + ", ".join(reason.replace("_", " ") for reason in publication_gate["reasons"])
+            + "). Posterior summaries remain visible in the structured tool "
+            "result for diagnostics, but MUST NOT be copied into ordinary reply "
+            "prose, cited as a constraint, or added to the bibcode pool."
+        )
+        envelope["__exploratory_warning__"] = exploratory_warning
+        envelope["warnings"] = [*warnings, exploratory_warning]
+        envelope["__message_to_model__"] = (
+            exploratory_warning
+            + " State that the posterior is withheld and name the missing "
+            "evidence without quoting posterior values."
+        )
+    elif chain_tier == "blocked":
+        # Parity with the in-process blocked tier: a blocked chain must not
+        # expose claimable parameter summaries to API/UI consumers. Diagnostics
+        # and fit metadata stay for debugging only.
+        envelope["__do_not_claim__"] = True
+        envelope["redacted_fields"] = [
+            key
+            for key in ("parameters", "posterior_summary")
+            if envelope.pop(key, None) is not None
+        ]
+        envelope["blocked_reasons"] = list(blocking_reasons)
+        envelope["__message_to_model__"] = (
+            "External Cobaya chain is blocked ("
+            + ", ".join(blocking_reasons)
+            + "). Do not cite H0, Om0, w0, wa, sigma8, S8, intervals, or "
+            "posterior constraints from this result."
+        )
     return envelope
+
+
+def _minimum_measured_ess(
+    diagnostics: dict[str, Any], parameter_names: list[str]
+) -> float | None:
+    """Smallest finite per-parameter bulk ESS, or None when none was measured."""
+    per_parameter = diagnostics.get("per_parameter")
+    values: list[float] = []
+    if isinstance(per_parameter, dict):
+        for name in parameter_names:
+            record = per_parameter.get(name)
+            raw = record.get("ess_bulk") if isinstance(record, dict) else None
+            if (
+                isinstance(raw, (int, float))
+                and not isinstance(raw, bool)
+                and math.isfinite(float(raw))
+            ):
+                values.append(float(raw))
+    if values:
+        return min(values)
+    raw = diagnostics.get("ess_bulk")
+    if (
+        isinstance(raw, (int, float))
+        and not isinstance(raw, bool)
+        and math.isfinite(float(raw))
+    ):
+        return float(raw)
+    return None
+
+
+def _total_chain_draws(
+    diagnostics: dict[str, Any], chain_meta: dict[str, Any]
+) -> int | None:
+    """Total weight-expanded draws across chains when the run recorded it."""
+    raw = chain_meta.get("n_draws_total")
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+        return raw
+    n_draws = diagnostics.get("n_draws")
+    n_chains = diagnostics.get("n_chains")
+    if (
+        isinstance(n_draws, int)
+        and not isinstance(n_draws, bool)
+        and isinstance(n_chains, int)
+        and not isinstance(n_chains, bool)
+        and n_draws >= 0
+        and n_chains >= 1
+    ):
+        return n_draws * n_chains
+    return None
 
 
 def _runner_failure(
@@ -1245,6 +1381,10 @@ def _runner_failure(
         "__tool_status__": "PARTIAL",
         "analysis_status": "EXTERNAL_COBAYA_NOT_RUN",
         "publication_ready": False,
+        "preliminary_ready": False,
+        "chain_tier": "blocked",
+        "publication_gate": {"eligible": False, "reasons": [error_class]},
+        "preliminary_reasons": [error_class],
         "__do_not_claim__": True,
         "model": model_key,
         "model_label": MODEL_LABELS.get(model_key, model_key),

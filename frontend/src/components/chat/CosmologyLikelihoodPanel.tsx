@@ -38,6 +38,16 @@ function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
+// Entries of a tool payload are untyped: drop anything that is not an object
+// so one null row cannot throw while the list renders.
+function asObjects<T extends object>(value: unknown): T[] {
+  return asArray<unknown>(value).filter((item): item is T => item !== null && typeof item === "object");
+}
+
+function asStrings(value: unknown): string[] {
+  return asArray<unknown>(value).filter((item): item is string => typeof item === "string");
+}
+
 function shortHash(value: unknown): string {
   const text = typeof value === "string" ? value : "";
   return text ? text.slice(0, 12) : "—";
@@ -123,8 +133,8 @@ function DatasetList({ datasets }: { datasets: DatasetEntry[] }) {
   return (
     <div style={{ display: "grid", gap: 8 }}>
       {datasets.slice(0, 10).map((entry) => {
-        const citation = asArray<Citation>(entry.citations)[0];
-        const dataProducts = asArray<NonNullable<DatasetEntry["data_products"]>[number]>(entry.data_products);
+        const citation = asObjects<Citation>(entry.citations)[0];
+        const dataProducts = asObjects<NonNullable<DatasetEntry["data_products"]>[number]>(entry.data_products);
         const productRoles = dataProducts
           .map((product) => product.role || product.product_type)
           .filter(Boolean)
@@ -182,9 +192,9 @@ function DatasetList({ datasets }: { datasets: DatasetEntry[] }) {
 }
 
 export default function CosmologyLikelihoodPanel({ result }: { result: Record<string, unknown> }) {
-  const datasets = asArray<DatasetEntry>(result.datasets);
-  const matrix = asArray<Record<string, unknown>>(result.matrix);
-  const warnings = asArray<string>(result.warnings);
+  const datasets = asObjects<DatasetEntry>(result.datasets);
+  const matrix = asObjects<Record<string, unknown>>(result.matrix);
+  const warnings = asStrings(result.warnings);
   const hasConfig = Boolean(result.config_hash || result.cobaya || result.cosmosis);
   const isMatrix = matrix.length > 0;
   const parse = asRecord(result.parse);
@@ -300,13 +310,15 @@ export default function CosmologyLikelihoodPanel({ result }: { result: Record<st
                 const diagnostics = asRecord(resultObj.chain_diagnostics);
                 const parameters = asRecord(resultObj.parameters);
                 const h0 = asRecord(parameters.H0);
-                const notRun = asArray<DatasetEntry>(resultObj.datasets_not_run);
+                const notRun = asObjects<DatasetEntry>(resultObj.datasets_not_run);
                 return (
                   <>
                     {Object.keys(diagnostics).length || Object.keys(h0).length ? (
                       <div style={{ color: "var(--color-text-secondary)", fontSize: "0.72rem", marginTop: 2 }}>
                         H0 median {fmtNumber(h0.median)}
-                        {" · "}ESS {fmtNumber(diagnostics.proposal_ess ?? diagnostics.ess_bulk, 1)}
+                        {" · "}ESS {diagnostics.ess_source === "emcee_autocorr_unreliable"
+                          ? "unverified (chain too short)"
+                          : fmtNumber(diagnostics.proposal_ess ?? diagnostics.ess_bulk, 1)}
                         {" · "}Rhat {fmtNumber(diagnostics.rhat, 3)}
                       </div>
                     ) : null}

@@ -405,8 +405,10 @@ def _blocked(*, model: str, entries: list[CMBRotationDatasetEntry], seed: int, r
 
 
 def _summary(samples: np.ndarray) -> dict[str, Any]:
+    from app.services.cosmology_mcmc import highest_density_interval
+
     median = float(np.median(samples))
-    low, high = np.percentile(samples, [3.0, 97.0])
+    low, high = highest_density_interval(samples, 0.94)
     return {
         "median": round(median, 8),
         "mean": round(float(np.mean(samples)), 8),

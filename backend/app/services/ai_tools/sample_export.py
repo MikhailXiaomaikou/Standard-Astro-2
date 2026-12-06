@@ -355,12 +355,22 @@ def _exec_compare_luminosity_distances(
         get_cosmology as _get,
     )
 
-    current_manifest = (
-        _cosmology_manifest_for(baseline_name)
-        if baseline_name
-        else _current_manifest()
-    )
-    target_manifest = _cosmology_manifest_for(target_name)
+    try:
+        current_manifest = (
+            _cosmology_manifest_for(baseline_name)
+            if baseline_name
+            else _current_manifest()
+        )
+        target_manifest = _cosmology_manifest_for(target_name)
+    except ValueError as exc:
+        # An unknown name is refused, never replaced by a default cosmology.
+        return {
+            "success": False,
+            "error": str(exc),
+            "error_class": "unknown_cosmology",
+            "__tool_status__": "FAILED",
+            "__do_not_claim__": True,
+        }
 
     if comparison_mode == "h0_anchors":
         current_h0 = _finite_float(current_manifest.get("H0_km_s_Mpc"))
@@ -390,7 +400,29 @@ def _exec_compare_luminosity_distances(
         delta_h0_pct = delta_h0 / current_h0 * 100.0
         combined_error = None
         gaussian_tension_sigma = None
-        if current_err is not None and target_err is not None:
+        # Two presets fitted from one publication (e.g. two columns of the same
+        # table) share data: hypot(err, err) is not their uncertainty on the
+        # difference, so no independent-Gaussian separation is reported.
+        shared_source = next(
+            (
+                str(current_manifest[key])
+                for key in ("bibcode", "doi")
+                if current_manifest.get(key)
+                and current_manifest.get(key) == target_manifest.get(key)
+            ),
+            None,
+        )
+        # Presets from different publications can still share data (the SH0ES
+        # and TRGB ladders end on overlapping SN Ia samples); the registry
+        # declares those pairs and no sigma is defined for them either.
+        from app.services.cosmology import preset_non_independence
+
+        non_independence = preset_non_independence(
+            current_manifest.get("name"), target_manifest.get("name")
+        )
+        if shared_source is not None and non_independence is None:
+            non_independence = f"both are fitted from the same publication ({shared_source})"
+        if non_independence is None and current_err is not None and target_err is not None:
             combined_error = math.hypot(current_err, target_err)
             if combined_error > 0:
                 gaussian_tension_sigma = abs(delta_h0) / combined_error
@@ -410,6 +442,8 @@ def _exec_compare_luminosity_distances(
                 if gaussian_tension_sigma is not None
                 else None
             ),
+            "anchors_share_publication": shared_source,
+            "anchors_not_independent": non_independence,
         }
         display_values = {
             "target_minus_baseline_pct": round(delta_h0_pct, 2),
@@ -444,14 +478,26 @@ def _exec_compare_luminosity_distances(
             "display_values": display_values,
             "limitations": [
                 "No per-source luminosity distance or delta log-luminosity was computed.",
-                "The quoted sigma is the naive separation using independent Gaussian errors.",
+                (
+                    "No sigma separation is reported: the two anchors are not "
+                    f"independent measurements; {non_independence}."
+                    if non_independence
+                    else "The quoted sigma is the naive separation using independent Gaussian errors."
+                ),
             ],
             "__message_to_model__": (
                 "Curated H0-anchor comparison completed from the citation-pinned "
                 "cosmology manifests. You may report the two H0 values, their "
-                "difference, percent offset relative to the baseline, and the "
-                "explicitly labelled naive independent-Gaussian separation. "
-                "Do not claim that a per-source luminosity-distance sample was "
+                "difference and percent offset relative to the baseline. "
+                + (
+                    f"The two anchors are not independent ({non_independence}), "
+                    "so no tension or sigma separation between them is defined; "
+                    "do not state one. "
+                    if non_independence
+                    else "You may also report the explicitly labelled naive "
+                    "independent-Gaussian separation. "
+                )
+                + "Do not claim that a per-source luminosity-distance sample was "
                 "evaluated; comparison_mode='h0_anchors' intentionally does not "
                 "read latest_literature_tables."
             ),

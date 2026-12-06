@@ -78,6 +78,10 @@ from app.services.cosmology_likelihoods.config_builder import (
     _build_cosmosis_config,  # noqa: F401
     _model_theory_args,  # noqa: F401
     _combination_warnings,  # noqa: F401
+    _overlapping_dataset_pairs,  # noqa: F401
+    OVERLAP_GATE_REASON,  # noqa: F401
+    dataset_overlap_refusal,  # noqa: F401
+    audit_do_not_combine_reciprocity,  # noqa: F401
     _selection_warnings,  # noqa: F401
     _collect_citations,  # noqa: F401
     _validate_robustness_bao_dataset_key,  # noqa: F401
@@ -270,6 +274,8 @@ from app.services.cosmology_likelihoods.verification import (
     _is_executable_grid_bao_entry,  # noqa: F401
     _is_executable_sn_entry,  # noqa: F401
     _is_executable_des_sn_entry,  # noqa: F401
+    dataset_execution_gate_flag,  # noqa: F401
+    execution_gate_notes,  # noqa: F401
 )
 
 from app.services.cosmology_likelihoods.sampling import (

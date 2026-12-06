@@ -1095,7 +1095,21 @@ def test_single_cell_emcee_fallback_upgrades_collapsed_3probe() -> None:
     assert deep["preliminary_ready"] is True
     assert deep["chain_tier"] == "exploratory"
     assert "flattened_coupled_emcee_ensemble" in deep["preliminary_reasons"]
-    assert deep["chain_diagnostics"]["ess_bulk"] >= 400
+    diagnostics = deep["chain_diagnostics"]
+    # Audit fix C8 (2026-12): at the 1500-step budget this seeded chain is
+    # shorter than 50 autocorrelation times (about 30 steps per tau, measured
+    # with seed 42), so emcee's own criterion rejects the tau estimate. The
+    # raw number, which used to be asserted here as ``ess_bulk >= 400``, is no
+    # longer reported as a measured ESS: it stays visible only as an
+    # explicitly unreliable diagnostic, and the chain is capped at exploratory
+    # through the convergence-unverified channel. The source is asserted
+    # outright so this test cannot pass on a branch it did not exercise.
+    assert diagnostics["ess_source"] == "emcee_autocorr_unreliable"
+    assert diagnostics["ess_bulk"] is None
+    assert diagnostics["proposal_ess"] is None
+    assert diagnostics["ess_estimate_unreliable"] >= 400
+    assert diagnostics["autocorr_steps_per_tau"] < 50
+    assert "emcee_autocorr_time_unreliable" in deep["publication_gate"]["reasons"]
     assert deep["chain_diagnostics"]["overall_status"] == "emcee_sampled"
 
 

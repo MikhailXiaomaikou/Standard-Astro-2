@@ -73,12 +73,17 @@ def evaluate_chain_diagnostics(
         if ess < ESS_MIN:
             status = "ess_low" if status == "ok" else f"{status}+ess_low"
             warnings.append(f"{name}: ESS={ess:.1f} is below {ESS_MIN}.")
+        # A highest-density interval, as the field name says; the 3%/97%
+        # percentiles differ from it for skewed or prior-truncated posteriors.
+        from app.services.cosmology_mcmc import highest_density_interval
+
+        hdi_low, hdi_high = highest_density_interval(values, 0.94)
         diagnostics[name] = {
             "mean": round(float(np.mean(values)), 6),
             "std": round(float(np.std(values, ddof=1)), 6) if values.size > 1 else 0.0,
             "median": round(float(np.median(values)), 6),
-            "hdi_low_94": round(float(np.percentile(values, 3.0)), 6),
-            "hdi_high_94": round(float(np.percentile(values, 97.0)), 6),
+            "hdi_low_94": round(hdi_low, 6),
+            "hdi_high_94": round(hdi_high, 6),
             "rhat": round(float(rhat), 6) if rhat is not None else None,
             "ess_bulk": round(float(ess), 3),
             "mcse_mean": round(float(np.std(values, ddof=1) / math.sqrt(max(ess, 1.0))), 6)

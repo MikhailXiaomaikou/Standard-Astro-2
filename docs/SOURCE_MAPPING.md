@@ -98,7 +98,14 @@ phase-1 compressed-Gaussian description. Three execution classes now exist:
    the clik-free Planck 2018 suite — plik_lite TTTEEE, lowl TT, lowl EE,
    and lensing — where extended-model axes (mnu, omegak) are genuinely
    sampled. The in-process compressed path hard-refuses ok_*/*_mnu model
-   names rather than relabeling LambdaCDM-shaped chains.
+   names rather than relabeling LambdaCDM-shaped chains. That compressed
+   path computes the recombination redshift with a fitting formula whose
+   leading `g1` coefficient (`_ZSTAR_G1_COEFFICIENT = 0.0738` in
+   `cosmology_likelihoods/cmb.py`) is a module calibration constant, not a
+   verified literature value: the commonly quoted coefficient is 0.0783, and
+   the printed value in the cited papers has not been checked. The constant
+   is pinned by self-consistency with the Chen, Huang & Wang 2019 Table I
+   means; see the note beside it before changing it.
 3. **Role-approved scalar external measurements** (SH0ES/TRGB/CCHP/
    megamaser H0, plus the flat-LCDM-only H0LiCOW scalar): these may enter the
    preliminary Gaussian runner only within their declared model/overlap scope.
@@ -113,7 +120,10 @@ matching `claim_scope`; chains over exclusively full-fidelity products carry
 `executable_full_fidelity_likelihoods`, while priors/approximations remain
 explicitly preliminary. Overlapping samples
 declare reciprocal `do_not_combine_with` pairs (DESI vs SDSS/eBOSS BAO,
-the SN compilations among themselves); violating combinations block.
+the SN compilations among themselves, the SH0ES/TRGB/CCHP H0 anchors that
+share the SN Ia rung); `scripts/audit_registry.py` fails on a one-sided
+declaration, and violating combinations block in the in-process sampler,
+the controlled nested sampler, and the external Cobaya runner alike.
 
 Pantheon+ redshift coverage is also provenance-bound rather than being a
 free-text prompt fact. The registered `z=0.001--2.26` interval points to the

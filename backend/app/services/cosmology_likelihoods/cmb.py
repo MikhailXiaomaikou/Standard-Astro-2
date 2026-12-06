@@ -39,6 +39,35 @@ _T_CMB_RATIO4 = (_T_CMB_K / 2.7) ** 4
 # Eq (3): 3/(4 Omega_gamma h^2) = 31500 (T_CMB/2.7)^-4 ; baryon loading of `a`.
 _RS_BARYON_COEF = 31500.0 / _T_CMB_RATIO4
 
+# Leading coefficient of g1 in the recombination-redshift fitting formula
+#   z* = 1048 [1 + 0.00124 (ombh2)^-0.738] [1 + g1 (omh2)^g2],
+#   g1 = COEF (ombh2)^-0.238 / [1 + 39.5 (ombh2)^0.763]
+# The FORM of the formula is that of Hu & Sugiyama 1996 (ApJ 471, 542,
+# Eq. E-1), restated as Eqs 8-10 of Chen, Huang & Wang 2019
+# (arXiv:1808.05724).
+#
+# STATUS OF THE VALUE (audit 2026-12, finding C4): MODULE CALIBRATION
+# CONSTANT, NOT A VERIFIED LITERATURE VALUE. Do not cite either paper as the
+# source of 0.0738. The coefficient commonly quoted for this formula is
+# 0.0783; this module has always used 0.0738, and neither paper could be
+# opened from the audit environment to check which one is printed. Whoever can
+# open the PDFs should record the printed value here.
+#
+# Why 0.0738 is kept regardless of that answer: the executed likelihood
+# compares this module's own (R, l_A) with the CHW 2019 Table I means, so what
+# matters is self-consistency of this implementation with those means.
+# Measured with this module at the Planck 2018 TT,TE,EE+lowE mean
+# (Omega_m=0.3166, H0=67.27, ombh2=0.02236):
+#   0.0738 -> z*=1090.65, R=1.75036 (+0.03 sigma), l_A=301.554 (+0.93 sigma)
+#   0.0783 -> z*=1091.95,                          l_A=301.794 (+3.59 sigma)
+# relative to Table I (R=1.7502+-0.0046, l_A=301.471+-0.090). Swapping the
+# value shifts l_A by ~2.7 sigma and biases every Planck-compressed fit; if
+# the printed coefficient is 0.0783, the residual belongs to this module's
+# r_s(z*) approximation and must be fixed there, with the self-consistency
+# re-derived, before this constant changes
+# (tests/test_auditfix_cosmo_cmb_zstar.py pins both the value and the check).
+_ZSTAR_G1_COEFFICIENT = 0.0738
+
 
 def _cmb_distance_priors(omegam, h0, ombh2, w0=-1.0, wa=0.0):
     """(R, l_A, Omega_b h^2) CMB distance priors for flat (w0,wa)CDM, per
@@ -54,8 +83,8 @@ def _cmb_distance_priors(omegam, h0, ombh2, w0=-1.0, wa=0.0):
     waa = np.atleast_1d(np.asarray(wa, float))
     om, obh2, h2, w0a, waa = np.broadcast_arrays(om, obh2, h2, w0a, waa)
     omh2 = om * h2
-    # Recombination redshift z* (Eqs 8-10, Hu & Sugiyama 1996)
-    g1 = 0.0738 * obh2 ** -0.238 / (1.0 + 39.5 * obh2 ** 0.763)
+    # Recombination redshift z* (Eqs 8-10; see _ZSTAR_G1_COEFFICIENT's note).
+    g1 = _ZSTAR_G1_COEFFICIENT * obh2 ** -0.238 / (1.0 + 39.5 * obh2 ** 0.763)
     g2 = 0.560 / (1.0 + 21.1 * obh2 ** 1.81)
     zstar = 1048.0 * (1.0 + 0.00124 * obh2 ** -0.738) * (1.0 + g1 * omh2 ** g2)
     # Radiation density incl. neutrinos (Eq 6); flat closes Omega_de.

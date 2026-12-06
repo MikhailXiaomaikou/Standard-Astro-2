@@ -705,12 +705,13 @@ def _chain_diagnostics_from_emcee_chain(chain: np.ndarray, names: tuple[str, ...
         parameters = {}
         for index, name in enumerate(names):
             col = flat[:, index]
+            hdi_low, hdi_high = highest_density_interval(col, 0.94)
             parameters[name] = {
                 "mean": round(float(np.mean(col)), 6),
                 "std": round(float(np.std(col)), 6),
                 "median": round(float(np.median(col)), 6),
-                "hdi_low_94": round(float(np.percentile(col, 3)), 6),
-                "hdi_high_94": round(float(np.percentile(col, 97)), 6),
+                "hdi_low_94": round(hdi_low, 6),
+                "hdi_high_94": round(hdi_high, 6),
                 "rhat": None,
                 "ess_bulk": None,
                 "ess_tail": None,
@@ -730,12 +731,76 @@ def _chain_diagnostics_from_emcee_chain(chain: np.ndarray, names: tuple[str, ...
         }
 
 
+def highest_density_interval(
+    values: Any,
+    mass: float = 0.94,
+    weights: Any = None,
+) -> tuple[float, float]:
+    """Narrowest interval containing ``mass`` of a 1-D posterior sample.
+
+    This is the highest-density interval for a unimodal posterior; it is NOT
+    the equal-tailed percentile interval (the two differ for skewed or
+    prior-truncated posteriors). One convention is used for both forms, that
+    of ArviZ ``hdi``: with n sorted draws and k = floor(mass * n) the result
+    is the narrowest [x[i], x[i + k]], i.e. the narrowest interval whose
+    enclosed share of the sample exceeds ``mass``. With ``weights`` the same
+    rule is applied to the normalised weights, so uniform weights reproduce
+    the unweighted interval exactly. For very small samples (n <= 16 at
+    mass 0.94) that interval is the full range.
+
+    A non-finite draw (or weight) yields (nan, nan), as ``np.mean`` /
+    ``np.median`` and ArviZ do for the same sample: a summary must not pair
+    a clean interval with a NaN centre. An empty sample also yields
+    (nan, nan). Zero-weight draws are ignored.
+    """
+    if not 0.0 < float(mass) < 1.0:
+        raise ValueError("mass must lie strictly between 0 and 1")
+    data = np.asarray(values, dtype=float).ravel()
+    if weights is None:
+        if data.size == 0 or not np.all(np.isfinite(data)):
+            return math.nan, math.nan
+        data = np.sort(data)
+        n = data.size
+        span = int(math.floor(float(mass) * n))
+        if span >= n:
+            return float(data[0]), float(data[-1])
+        widths = data[span:] - data[: n - span]
+        start = int(np.argmin(widths))
+        return float(data[start]), float(data[start + span])
+
+    weight = np.asarray(weights, dtype=float).ravel()
+    if weight.shape != data.shape:
+        raise ValueError("weights must match the shape of values")
+    if not (np.all(np.isfinite(data)) and np.all(np.isfinite(weight))):
+        return math.nan, math.nan
+    keep = weight > 0.0
+    data, weight = data[keep], weight[keep]
+    if data.size == 0:
+        return math.nan, math.nan
+    order = np.argsort(data, kind="stable")
+    data, weight = data[order], weight[order]
+    cumulative = np.cumsum(weight) / float(np.sum(weight))
+    before = np.concatenate(([0.0], cumulative[:-1]))
+    # Smallest right edge whose enclosed weight EXCEEDS ``mass`` for each left
+    # edge (the unweighted k = floor(mass * n) rule). The tolerance keeps an
+    # interval holding exactly ``mass`` from counting as exceeding it through
+    # floating-point rounding.
+    right = np.searchsorted(cumulative, before + float(mass) + 1e-12, side="right")
+    valid = right < data.size
+    if not np.any(valid):
+        return float(data[0]), float(data[-1])
+    left = np.nonzero(valid)[0]
+    widths = data[right[valid]] - data[left]
+    best = int(np.argmin(widths))
+    return float(data[left[best]]), float(data[right[valid][best]])
+
+
 def _safe_hdi(values: np.ndarray, az: Any) -> tuple[float, float]:
     try:
         hdi = az.hdi(values, hdi_prob=0.94)
         return float(hdi[0]), float(hdi[1])
     except Exception:
-        return float(np.percentile(values, 3)), float(np.percentile(values, 97))
+        return highest_density_interval(values, 0.94)
 
 
 def _safe_float(value: Any) -> float:

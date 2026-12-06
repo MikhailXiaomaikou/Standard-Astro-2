@@ -39,9 +39,10 @@ describe("CosmologyMCMCPanel", () => {
 
     expect(screen.getByText("Cosmology MCMC")).toBeInTheDocument();
     expect(screen.getByText(/flat_w0wa_cdm/)).toBeInTheDocument();
-    // chain_tier not emitted by the fixture and publication_ready=false →
-    // panel falls back to "blocked".
-    expect(screen.getByText("blocked — do not cite")).toBeInTheDocument();
+    // Audit fix: the fixture emits no chain_tier, so the panel reports the
+    // tier as missing and not claimable. It no longer infers a tier (this
+    // used to expect the inferred "blocked — do not cite").
+    expect(screen.getByText("tier not reported — do not cite")).toBeInTheDocument();
     expect(screen.getByText("H0")).toBeInTheDocument();
     expect(screen.getByText("w0")).toBeInTheDocument();
     expect(screen.getByText("70.1234")).toBeInTheDocument();
@@ -76,7 +77,12 @@ describe("CosmologyMCMCPanel", () => {
     );
 
     expect(screen.getByText("Cosmology MCMC")).toBeInTheDocument();
-    expect(screen.getByText("publication-ready")).toBeInTheDocument();
+    // Audit fix: this compressed fixture carries no chain_tier. The panel
+    // used to infer "publication-ready" from publication_ready=true, which
+    // contradicts the rule that compressed chains stay withheld; the
+    // expectation now pins the non-claimable label instead.
+    expect(screen.queryByText("publication-ready")).not.toBeInTheDocument();
+    expect(screen.getByText("tier not reported — do not cite")).toBeInTheDocument();
     expect(screen.getByText("compressed likelihood")).toBeInTheDocument();
     expect(screen.getByText(/Preliminary compressed-Gaussian result/)).toBeInTheDocument();
     expect(screen.getByText(/1 selected dataset/)).toBeInTheDocument();
@@ -120,6 +126,9 @@ describe("CosmologyMCMCPanel", () => {
           sampler: "compressed_gaussian_analytic",
           model: "lcdm",
           publication_ready: false,
+          // Audit fix: the runner emits chain_tier="blocked" on this path; the
+          // fixture now carries it because the panel no longer infers a tier.
+          chain_tier: "blocked",
           analysis_status: "NO_COMPRESSED_LIKELIHOOD",
           warnings: ["No selected dataset has a registered compressed Gaussian likelihood."],
           parameters: {},

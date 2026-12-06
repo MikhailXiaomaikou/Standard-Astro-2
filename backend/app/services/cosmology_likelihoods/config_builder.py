@@ -332,28 +332,95 @@ def _model_theory_args(model: str) -> dict[str, Any]:
     return args
 
 
-def _combination_warnings(entries: list[CosmologyDatasetEntry]) -> list[str]:
-    """Warn when two co-selected datasets declare each other in do_not_combine_with
-    — overlapping/subset data products that would double-count if their likelihoods
-    are co-added in one fit (e.g. the GA2018 31-point CC compilation and its
-    Moresco-2020 15-point subset)."""
+OVERLAP_GATE_REASON = "overlapping_dataset_combination"
+
+
+def _overlapping_dataset_pairs(
+    entries: list[CosmologyDatasetEntry],
+) -> list[tuple[str, str]]:
+    """Co-selected dataset pairs that must not be co-added in one likelihood.
+
+    The relation is treated symmetrically: a pair is returned when EITHER
+    member declares the other in ``do_not_combine_with``, so a one-sided
+    registry declaration can never open a double-counting hole. Each pair is
+    reported once, in selection order.
+    """
     keys = {entry.key for entry in entries}
     seen: set[frozenset[str]] = set()
-    msgs: list[str] = []
+    pairs: list[tuple[str, str]] = []
     for entry in entries:
         for other in entry.do_not_combine_with:
-            if other not in keys:
+            if other not in keys or other == entry.key:
                 continue
             pair = frozenset({entry.key, other})
             if pair in seen:
                 continue
             seen.add(pair)
-            msgs.append(
-                f"Datasets '{entry.key}' and '{other}' overlap and must not be co-added "
-                "in one likelihood (double-counts shared measurements); use them as "
-                "robustness alternatives, not a joint fit."
-            )
-    return msgs
+            pairs.append((entry.key, other))
+    return pairs
+
+
+def _combination_warnings(entries: list[CosmologyDatasetEntry]) -> list[str]:
+    """Warn when two co-selected datasets declare each other in do_not_combine_with
+    — overlapping/subset data products that would double-count if their likelihoods
+    are co-added in one fit (e.g. the GA2018 31-point CC compilation and its
+    Moresco-2020 15-point subset)."""
+    return [
+        f"Datasets '{left}' and '{right}' overlap and must not be co-added "
+        "in one likelihood (double-counts shared measurements); use them as "
+        "robustness alternatives, not a joint fit."
+        for left, right in _overlapping_dataset_pairs(entries)
+    ]
+
+
+def dataset_overlap_refusal(dataset_keys: list[str]) -> dict[str, Any] | None:
+    """Shared overlap rule for every sampler that co-adds registered datasets.
+
+    Returns ``None`` when the selection is overlap-free. Otherwise returns the
+    machine-readable refusal the in-process sampler reports: the stable gate
+    reason, the offending pairs and the same warning text. Keys that are not
+    in the registry are ignored here; each caller reports those separately.
+    """
+    entries: list[CosmologyDatasetEntry] = []
+    for key in dict.fromkeys(str(key) for key in dataset_keys if key):
+        try:
+            entries.append(get_cosmology_dataset(key))
+        except Exception:
+            continue
+    pairs = _overlapping_dataset_pairs(entries)
+    if not pairs:
+        return None
+    return {
+        "reason": OVERLAP_GATE_REASON,
+        "overlapping_pairs": [list(pair) for pair in pairs],
+        "warnings": _combination_warnings(entries),
+    }
+
+
+def audit_do_not_combine_reciprocity() -> list[str]:
+    """Issues (empty == clean) in the registry's ``do_not_combine_with`` graph.
+
+    Overlap is a symmetric physical fact, so every declaration must name a
+    registered dataset, must not name itself, and must be mirrored on the
+    other entry. Used by tests and scripts/audit_registry.py.
+    """
+    from app.services.cosmology_likelihoods.registry import _REGISTRY
+
+    issues: list[str] = []
+    for key, entry in sorted(_REGISTRY.items()):
+        for other in entry.do_not_combine_with:
+            if other == key:
+                issues.append(f"{key}: do_not_combine_with names itself")
+            elif other not in _REGISTRY:
+                issues.append(
+                    f"{key}: do_not_combine_with names unregistered dataset {other!r}"
+                )
+            elif key not in _REGISTRY[other].do_not_combine_with:
+                issues.append(
+                    f"{key}: do_not_combine_with {other!r} is not reciprocal "
+                    f"({other!r} does not declare {key!r})"
+                )
+    return issues
 
 
 def _can_add_shoes_h0_prior(dataset_keys: list[str]) -> bool:

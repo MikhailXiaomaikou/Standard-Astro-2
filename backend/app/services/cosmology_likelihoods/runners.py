@@ -54,6 +54,7 @@ from app.services.cosmology_likelihoods.verification import (
     _is_executable_grid_bao_entry,
     _is_executable_rsd_entry,
     _is_executable_sn_entry,
+    execution_gate_notes,
 )
 
 from app.services.cosmology_likelihoods.sampling import (
@@ -346,11 +347,22 @@ def compute_model_comparison(
             "representation comparability could not be established; no "
             "model-preference verdict can be read from this pair."
         )
-    if comparison_warning is None and isinstance(base_axes, dict) and isinstance(ext_axes, dict):
+    # The representation and MLE-attestation checks below describe the two
+    # likelihoods, not the sampler, so an unverified ESS must not mask them:
+    # they would keep the pair invalid after a longer chain as well. When the
+    # only earlier finding is "convergence unverified" they are still
+    # evaluated and appended to it (the verdict stays 'undetermined' either
+    # way). Blocked / unvetted / missing-axes findings keep short-circuiting.
+    convergence_warning = comparison_warning if ess_unknown_inputs and not (
+        blocked_inputs or unvetted_inputs
+    ) else None
+    structural_checks_apply = comparison_warning is None or convergence_warning is not None
+    structural_warning = None
+    if structural_checks_apply and isinstance(base_axes, dict) and isinstance(ext_axes, dict):
         extra_beyond_model = (set(ext_axes) - set(base_axes)) - model_extension_params
         missing_from_ext = set(base_axes) - set(ext_axes)
         if extra_beyond_model or missing_from_ext:
-            comparison_warning = (
+            structural_warning = (
                 "sampled axes differ beyond the extended model's own parameters "
                 f"(extra: {sorted(extra_beyond_model)}, missing: {sorted(missing_from_ext)}): "
                 "a selected dataset uses a model-dependent compressed representation, "
@@ -358,12 +370,12 @@ def compute_model_comparison(
                 "delta_chi2/delta_aic are not a valid model comparison."
             )
 
-    if comparison_warning is None:
+    if structural_checks_apply and structural_warning is None:
         unattested_mle_inputs = [
             label for label, q in quality.items() if not q["mle_attested"]
         ]
         if unattested_mle_inputs:
-            comparison_warning = (
+            structural_warning = (
                 "model preference is withheld because the "
                 + " and ".join(unattested_mle_inputs)
                 + " fit(s) do not carry a converged likelihood-only MLE "
@@ -375,16 +387,22 @@ def compute_model_comparison(
             quality["baseline"]["likelihood_fingerprint"]
             != quality["extended"]["likelihood_fingerprint"]
         ):
-            comparison_warning = (
+            structural_warning = (
                 "the baseline and extended fits carry different likelihood "
                 "fingerprints, so their chi2/AIC/BIC values are not a matched "
                 "model comparison."
             )
         elif delta_aic is None:
-            comparison_warning = (
+            structural_warning = (
                 "AIC is unavailable on at least one side; no model-preference "
                 "verdict can be computed."
             )
+    if structural_warning is not None:
+        comparison_warning = (
+            structural_warning
+            if convergence_warning is None
+            else convergence_warning + " In addition, " + structural_warning
+        )
 
     if comparison_warning is not None:
         preferred = "undetermined"
@@ -521,6 +539,7 @@ def run_likelihood_chain(
                 "No selected dataset has an executable compressed likelihood or "
                 "external prior. Published posterior summaries are context-only "
                 "and cannot be multiplied as likelihood factors."
+                + "".join(" " + note for note in execution_gate_notes(entries))
             ),
         )
 
@@ -683,6 +702,7 @@ def run_likelihood_chain(
             + ", ".join(entry.key for entry in skipped_entries)
             + ". Generate external Cobaya/CosmoSIS configs for those datasets."
         )
+        warnings.extend(execution_gate_notes(skipped_entries))
     if invalid_specs:
         warnings.extend(invalid_specs)
     warnings.append(
@@ -913,6 +933,10 @@ def run_likelihood_chain(
             blocked_reason = (
                 "Requested datasets were not numerically included: "
                 + ", ".join(entry.key for entry in skipped_entries)
+                + "".join(
+                    ". " + note.rstrip(".")
+                    for note in execution_gate_notes(skipped_entries)
+                )
             )
         else:
             blocked_reason = "Compressed-Gaussian analytic chain blocked"

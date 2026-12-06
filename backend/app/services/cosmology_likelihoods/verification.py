@@ -611,3 +611,52 @@ def _is_executable_des_sn_entry(entry: CosmologyDatasetEntry) -> bool:
         or entry.key in UNION3_EXECUTABLE_KEYS
         or entry.key in PANTHEON18_EXECUTABLE_KEYS
     )
+
+
+def dataset_execution_gate_flag(entry: CosmologyDatasetEntry) -> str | None:
+    """Exact name of the disabled environment flag that keeps this dataset's
+    own likelihood from executing, or ``None`` when no flag is the reason.
+
+    Callers put the name in the not-run reason, so an operator can tell
+    "switched off in this deployment" from "no runner exists".
+    """
+    if entry.key == "pantheon_plus":
+        return (
+            None
+            if entry.key in PANTHEON_PLUS_EXECUTABLE_KEYS
+            else "PANTHEON_PLUS_FULL_CHI2_ENABLED"
+        )
+    if entry.key == "des_sn5yr":
+        return (
+            None
+            if entry.key in DES_SN5YR_EXECUTABLE_KEYS
+            else "DES_SN5YR_FULL_CHI2_ENABLED"
+        )
+    if entry.key == "pantheon18":
+        return (
+            None
+            if entry.key in PANTHEON18_EXECUTABLE_KEYS
+            else "PANTHEON18_FULL_CHI2_ENABLED"
+        )
+    if entry.execution_mode == "external_cobaya":
+        from app.services import cobaya_runner
+
+        if cobaya_runner._cobaya_likelihood_translatable(
+            entry.cobaya_likelihood
+        ) and not cobaya_runner._env_truthy(cobaya_runner.EXTERNAL_COBAYA_ENV):
+            return cobaya_runner.EXTERNAL_COBAYA_ENV
+    return None
+
+
+def execution_gate_notes(entries: list[CosmologyDatasetEntry]) -> list[str]:
+    """One sentence per not-run dataset whose likelihood is env-flag gated."""
+    notes: list[str] = []
+    for entry in entries:
+        flag = dataset_execution_gate_flag(entry)
+        if flag:
+            notes.append(
+                f"Dataset '{entry.key}' was not run: its likelihood executes only "
+                f"when the environment flag {flag} is enabled, and it is off in "
+                "this process."
+            )
+    return notes
