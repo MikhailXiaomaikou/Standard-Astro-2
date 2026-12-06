@@ -19,6 +19,7 @@ RUNNER = BACKEND / "app/services/newton_sfr/runner.py"
 STUDY = "sdss_newton_sfr_20261004"
 REPLAY_TIMEOUT_SECONDS = 180
 MAX_RESULT_BYTES = 4 * 1024 * 1024
+_INHERITED_ENVIRONMENT = frozenset({"PATH", "HOME", "LANG", "LANGUAGE", "TMPDIR", "TZ"})
 
 TOOL_SCHEMAS = [{
     "name": "replay_newton_sfr",
@@ -66,6 +67,20 @@ def replay_runtime_manifest() -> dict:
     }
 
 
+def replay_environment() -> dict[str, str]:
+    """Minimal child environment: the scientific runtime never sees service secrets.
+
+    Only process basics are inherited by name; API keys, database URLs and any
+    Python path overrides stay in the parent.
+    """
+    inherited = {key: value for key, value in os.environ.items()
+                 if key in _INHERITED_ENVIRONMENT or key.startswith("LC_")}
+    # The report is Chinese JSON on stdout; do not let a bare locale pick ASCII.
+    inherited.update(PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1", OPENBLAS_NUM_THREADS="1",
+                     OMP_NUM_THREADS="1", VECLIB_MAXIMUM_THREADS="1")
+    return inherited
+
+
 def _failure(message: str, error_class: str) -> dict:
     return {"success": False, "error": message, "error_class": error_class,
             "__tool_status__": "FAILED", "publication_ready": False,
@@ -101,11 +116,7 @@ async def execute_newton_sfr(inputs: dict) -> dict:
     executable = replay_python()
     if not executable.is_file():
         return _failure("The local scientific Python runtime is missing. See docs/NEWTON_SFR.md.", "replay_runtime_unavailable")
-    environment = dict(os.environ)
-    for key in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
-        environment.pop(key, None)
-    environment.update(PYTHONDONTWRITEBYTECODE="1", OPENBLAS_NUM_THREADS="1",
-                       OMP_NUM_THREADS="1", VECLIB_MAXIMUM_THREADS="1")
+    environment = replay_environment()
     try:
         process = await asyncio.create_subprocess_exec(
             str(executable), "-B", str(RUNNER), cwd=str(BACKEND), env=environment,
@@ -139,6 +150,7 @@ async def execute_newton_sfr(inputs: dict) -> dict:
         result = json.loads(stdout, parse_constant=_reject_constant)
         if (not isinstance(result, dict) or result.get("success") is not True
                 or result.get("publication_ready") is not False
+                or result.get("__do_not_claim__") is not True
                 or result.get("__tool_status__") != "EXPLORATORY"
                 or not isinstance(result.get("newton_sfr"), dict)
                 or result["newton_sfr"].get("study_id") != STUDY

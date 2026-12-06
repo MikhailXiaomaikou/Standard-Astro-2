@@ -11,8 +11,30 @@ BUNDLE_MANIFEST_SHA256 = "60209b0c35d160eb606099c740471aa02ac05b38138a47c4aeac1a
 STUDY_ID = "sdss_newton_sfr_20261004"
 
 
+# File-manager bookkeeping that appears when a user merely opens the folder.
+_OS_METADATA_NAMES = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
+_APPLEDOUBLE_MAGIC = b"\x00\x05\x16\x07"
+
+
 class ReplayVerificationError(ValueError):
     """The supplied artifacts or recomputation do not match frozen evidence."""
+
+
+def _is_os_metadata(path: Path) -> bool:
+    """Recognise OS junk narrowly, so unexpected real files are still rejected.
+
+    The replay opens manifest-listed paths only; a file skipped here is never
+    read as an input or executed.
+    """
+    if path.is_symlink():
+        return False
+    if path.name in _OS_METADATA_NAMES:
+        return True
+    # macOS AppleDouble companion ("._name") of an entry that exists beside it.
+    if path.name.startswith("._") and len(path.name) > 2 and (path.parent / path.name[2:]).exists():
+        with path.open("rb") as handle:
+            return handle.read(4) == _APPLEDOUBLE_MAGIC
+    return False
 
 
 def digest(path: Path) -> str:
@@ -50,7 +72,15 @@ def verify_bundle(bundle_dir: Path = BUNDLE_DIR) -> dict:
         path = root.joinpath(*pure.parts)
         require(path.resolve() == path and path.is_file(), f"Missing or linked bundle file: {relative}")
         require(digest(path) == expected, f"Frozen artifact hash mismatch: {relative}")
-    inventory = {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}
+    inventory, ignored = set(), []
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        relative = str(path.relative_to(root))
+        if relative not in hashes and relative != "manifest.json" and _is_os_metadata(path):
+            ignored.append(relative)
+        else:
+            inventory.add(relative)
     require(inventory == set(hashes) | {"manifest.json"}, "Unexpected files in frozen bundle")
 
     coupling = root / "coupling"
@@ -86,6 +116,7 @@ def verify_bundle(bundle_dir: Path = BUNDLE_DIR) -> dict:
         "verified_bundle_files": len(hashes),
         "verified_original_frozen_references": checked,
         "all_frozen_hashes_match": True,
+        "ignored_os_metadata_files": sorted(ignored),
         "original_model_manifest_sha256": hashes["coupling/models/FROZEN.json"],
         "original_physics_weights_sha256": hashes["physicsnet/experiments/compact/compact.pt"],
     }

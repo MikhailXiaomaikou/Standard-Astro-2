@@ -8,6 +8,108 @@ from typing import Any
 
 
 _SSE_FIELD_BIBCODES_PER_COLUMN = 50
+_SSE_INPUTS_NOT_RUN_MAX_ITEMS = 50
+_SSE_SHORT_TEXT_MAX_CHARS = 500
+
+# Frozen Newton/SFR replay (docs/NEWTON_SFR.md).  The result is ~200 KB, almost
+# all of it the per-object prediction CSV; the card needs only the study block
+# below and the Markdown report.  Each piece is sent whole or not at all: a
+# truncated report or table could cut off the limitations it must carry.
+_SSE_NEWTON_SFR_STUDY_KEYS = (
+    "study_id", "counts", "model_rows", "comparisons", "primary_success",
+    "primary_comparison", "primary_threshold_mae_dex",
+    "mlp_individual_seed_C1_minus_C2_mae_dex", "tidal_feature_redundancy",
+    "verification", "limitations", "source",
+)
+# Per-model / per-parameter detail the card does not render.
+_SSE_NEWTON_SFR_NESTED_OMIT = {
+    "verification": ("prediction_errors_by_model_dex",),
+    "source": ("gravity_metadata",),
+}
+_SSE_NEWTON_SFR_SCOPE_KEYS = (
+    "publication_ready", "claim_scope", "publication_gate_reasons", "source_urls",
+)
+# Sizes are of the JSON-escaped wire form (Chinese text costs 6 bytes a character).
+_SSE_NEWTON_SFR_STUDY_MAX_BYTES = 32_000
+_SSE_NEWTON_SFR_SCOPE_MAX_BYTES = 4_000
+_SSE_NEWTON_SFR_MARKDOWN_MAX_BYTES = 48_000
+_SSE_NEWTON_SFR_INLINE_CSV_MAX_CHARS = 2_000
+
+
+def _bounded_scalar_for_sse(value: Any) -> Any:
+    if isinstance(value, str):
+        return value[:_SSE_SHORT_TEXT_MAX_CHARS]
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    return str(value)[:_SSE_SHORT_TEXT_MAX_CHARS]
+
+
+def _bounded_inputs_not_run(value: list[Any]) -> tuple[list[Any], int]:
+    """Bound the list of requested inputs that were not executed.
+
+    Each entry is a small ``{kind, key, reason}`` record.  Returns the wire
+    copy and the number of entries cut from it, so a dropped dataset is never
+    silent.
+    """
+    items: list[Any] = []
+    for item in value[:_SSE_INPUTS_NOT_RUN_MAX_ITEMS]:
+        if isinstance(item, dict):
+            items.append({
+                str(key)[:80]: (
+                    [_bounded_scalar_for_sse(entry) for entry in field[:12]]
+                    if isinstance(field, (list, tuple)) else _bounded_scalar_for_sse(field)
+                )
+                for key, field in list(item.items())[:12]
+            })
+        else:
+            items.append(_bounded_scalar_for_sse(item))
+    return items, max(0, len(value) - _SSE_INPUTS_NOT_RUN_MAX_ITEMS)
+
+
+def _slim_newton_sfr_for_sse(src: dict[str, Any], slim: dict[str, Any]) -> None:
+    """Keep what the frozen-replay card renders; mark what the stream omits."""
+    study = src["newton_sfr"]
+    subset: dict[str, Any] = {}
+    omitted: list[str] = []
+    for key, value in study.items():
+        if key not in _SSE_NEWTON_SFR_STUDY_KEYS:
+            omitted.append(str(key))
+            continue
+        nested_omit = _SSE_NEWTON_SFR_NESTED_OMIT.get(key, ())
+        if nested_omit and isinstance(value, dict):
+            omitted.extend(f"{key}.{name}" for name in nested_omit if name in value)
+            value = {name: item for name, item in value.items() if name not in nested_omit}
+        subset[key] = value
+    if omitted:
+        subset["__stream_omitted__"] = sorted(omitted)
+    if len(json.dumps(subset, default=str)) <= _SSE_NEWTON_SFR_STUDY_MAX_BYTES:
+        slim["newton_sfr"] = subset
+    else:
+        # Fail closed: without the study block the card reports "not verified".
+        slim["newton_sfr__preview__"] = {"n_keys": len(study), "truncated": True}
+
+    for key in _SSE_NEWTON_SFR_SCOPE_KEYS:
+        if key in src and len(json.dumps(src[key], default=str)) <= _SSE_NEWTON_SFR_SCOPE_MAX_BYTES:
+            slim[key] = src[key]
+
+    report = src.get("markdown")
+    if isinstance(report, str):
+        if len(json.dumps(report)) <= _SSE_NEWTON_SFR_MARKDOWN_MAX_BYTES:
+            slim["markdown"] = report
+        else:
+            slim["markdown__preview__"] = {"n_chars": len(report), "truncated": True}
+
+    predictions = src.get("predictions_csv")
+    if isinstance(predictions, str):
+        if len(predictions) <= _SSE_NEWTON_SFR_INLINE_CSV_MAX_CHARS:
+            slim["predictions_csv"] = predictions
+        else:
+            # Never a partial table: a truncated CSV would download as if complete.
+            slim["predictions_csv__preview__"] = {
+                "n_chars": len(predictions),
+                "n_rows": max(0, len(predictions.splitlines()) - 1),
+                "truncated": True,
+            }
 
 
 def _bounded_provenance_for_sse(provenance: Any) -> Any:
@@ -52,6 +154,94 @@ def _bounded_provenance_for_sse(provenance: Any) -> Any:
     return slim_prov
 
 
+# Fields of a cosmology chain / matrix result that decide what a reader may
+# conclude from it. The browser card renders the tier, the gate reasons and the
+# disclosures from these, so they must survive slimming; they are listed in the
+# order in which they are kept when the stream budget runs out.
+_SSE_CHAIN_FIELDS = (
+    "chain_tier", "publication_ready", "publication_gate", "claim_scope",
+    "__exploratory_warning__", "preliminary_ready", "preliminary_reasons",
+    "compressed_likelihood_preliminary", "compressed_rotation_preliminary",
+    "off_anchor_review_required", "overlapping_pairs", "datasets_not_run",
+    "warnings", "sound_horizon_treatment", "plan_candidates_not_run",
+    "normalized_inputs", "dataset_keys", "model", "model_label", "sampler",
+    "n_samples", "random_seed", "runner_hash", "data_hash",
+    "acceptance_fraction", "chain_diagnostics", "parameters", "derived_params",
+    "fit_statistics", "prior_dominance_screen", "pairwise_tensions", "priors",
+    "chain_downloads",
+)
+_SSE_CHAIN_FIELD_MAX_BYTES = 6_000
+_SSE_CHAIN_TOTAL_MAX_BYTES = 24_000
+_SSE_DATASET_SUMMARY_KEYS = (
+    "key", "display_name", "version", "probe", "status", "execution_mode",
+    "likelihood_family", "source_url",
+)
+
+
+def _keep_chain_fields_for_sse(src: dict[str, Any], slim: dict[str, Any]) -> None:
+    """Carry a chain result's tier, gate and disclosure fields onto the wire.
+
+    Each field is kept whole or replaced by a preview marker, never cut in the
+    middle, and every field left out is named in ``__stream_omitted__`` so the
+    card can say that the stream copy is incomplete.
+    """
+    budget = _SSE_CHAIN_TOTAL_MAX_BYTES
+    omitted: list[str] = []
+    for key in _SSE_CHAIN_FIELDS:
+        if key not in src or key in slim:
+            continue
+        try:
+            size = len(json.dumps(src[key], default=str))
+        except (TypeError, ValueError):
+            omitted.append(key)
+            continue
+        if size > _SSE_CHAIN_FIELD_MAX_BYTES or size > budget:
+            omitted.append(key)
+            slim[f"{key}__preview__"] = {"n_bytes": size, "truncated": True}
+            continue
+        slim[key] = src[key]
+        budget -= size
+    datasets = src.get("datasets_used")
+    if isinstance(datasets, list):
+        # The full registry entries are large; the card needs which releases
+        # were fit, not their product manifests.
+        slim["datasets_used"] = [
+            {
+                name: _bounded_scalar_for_sse(entry.get(name))
+                for name in _SSE_DATASET_SUMMARY_KEYS
+                if name in entry
+            }
+            for entry in datasets[:32]
+            if isinstance(entry, dict)
+        ]
+        if len(datasets) > 32:
+            slim["datasets_used__preview__"] = {"n_items": len(datasets), "truncated": True}
+    if omitted:
+        slim["__stream_omitted__"] = sorted(set(slim.get("__stream_omitted__") or []) | set(omitted))
+
+
+def _event_with_displayable_tool_name(evt: dict) -> dict:
+    """Thinking-stream event with a tool name that is safe to render.
+
+    ``tool_call`` and ``tool_result`` events carry the name the model chose.
+    A name that matches no registered tool is free text, so it is replaced by
+    the fixed label and, having no schema, its input is not forwarded either.
+    Events for registered tools are returned unchanged (same object).
+    """
+    if evt.get("type") not in {"tool_call", "tool_result"} or "tool" not in evt:
+        return evt
+    from app.services.ai_tools import UNREGISTERED_TOOL_LABEL, display_tool_name
+
+    shown = display_tool_name(evt.get("tool"))
+    if shown == evt.get("tool"):
+        return evt
+    cleaned = dict(evt)
+    cleaned["tool"] = shown
+    if shown == UNREGISTERED_TOOL_LABEL and "input" in cleaned:
+        cleaned["input"] = {}
+    return cleaned
+
+
 def _slim_tool_result_for_sse(result: Any, *, max_bytes: int = 8000) -> Any:
     """Shrink large tool results before putting them on the live SSE wire.
 
@@ -92,6 +282,34 @@ def _slim_tool_result_for_sse(result: Any, *, max_bytes: int = 8000) -> Any:
         slim["provenance"] = _bounded_provenance_for_sse(src["provenance"])
     status = str(src.get("analysis_status") or "")
 
+    # Requested inputs that did not run (research plan / matrix) must stay
+    # visible in the browser even when the matrix itself is compacted or absent.
+    if isinstance(src.get("inputs_not_run"), list):
+        slim["inputs_not_run"], cut = _bounded_inputs_not_run(src["inputs_not_run"])
+        if cut:
+            slim["inputs_not_run__preview__"] = {
+                "n_items": len(src["inputs_not_run"]), "truncated": True,
+            }
+
+    if isinstance(src.get("newton_sfr"), dict):
+        _slim_newton_sfr_for_sse(src, slim)
+
+    if "chain_tier" in src or isinstance(src.get("publication_gate"), dict):
+        _keep_chain_fields_for_sse(src, slim)
+    else:
+        # Research plan / matrix results carry the same disclosures top-level.
+        for key in ("plan_candidates_not_run", "normalized_inputs", "warnings"):
+            if key not in src:
+                continue
+            try:
+                size = len(json.dumps(src[key], default=str))
+            except (TypeError, ValueError):
+                continue
+            if size <= _SSE_CHAIN_FIELD_MAX_BYTES:
+                slim[key] = src[key]
+            else:
+                slim[f"{key}__preview__"] = {"n_bytes": size, "truncated": True}
+
     if status == "RESEARCH_PLAN_READY" and isinstance(src.get("research_plan"), dict):
         slim["research_plan"] = src["research_plan"]
         for key in ("plan_id", "dataset_count", "matrix_size", "publication_ready"):
@@ -124,6 +342,16 @@ def _slim_tool_result_for_sse(result: Any, *, max_bytes: int = 8000) -> Any:
                 "warnings": cell.get("warnings"),
                 "result": {
                     "publication_ready": result_obj.get("publication_ready") if isinstance(result_obj, dict) else None,
+                    "chain_tier": result_obj.get("chain_tier") if isinstance(result_obj, dict) else None,
+                    "publication_gate_reasons": (
+                        [
+                            _bounded_scalar_for_sse(reason)
+                            for reason in (result_obj.get("publication_gate") or {}).get("reasons", [])[:12]
+                        ]
+                        if isinstance(result_obj, dict) and isinstance(result_obj.get("publication_gate"), dict)
+                        and isinstance(result_obj["publication_gate"].get("reasons"), list)
+                        else None
+                    ),
                     "parameters": {
                         name: params.get(name)
                         for name in ("H0", "omegam", "sigma8", "S8", "rd", "H0_rd")

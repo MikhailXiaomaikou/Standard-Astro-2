@@ -7,14 +7,22 @@ and checksummed under `backend/data/newton_sfr/`.
 
 ## Use in SA2
 
-Open the task center, create a task, and select **Newton–SFR · frozen experiment
-replay** (Chinese: **引力与恒星形成率 · 冻结实验复现**).
+Open **Research tasks** (研究任务), create a task, and select **Newton–SFR · frozen
+experiment replay** (Chinese: **引力与恒星形成率 · 固定模型重算**).
 Run the task. Its result compares ordinary predictors, analytic Newtonian tidal
-proxies and learned-gravity tidal proxies for both ridge and neural predictors.
+proxies and learned-gravity tidal proxies for both ridge and neural predictors,
+together with the two control models described under "Model labels" below.
 Download the recalculated prediction CSV, Chinese Markdown report or full JSON.
 The report remains exploratory even when all reproduction checks pass.
 The task's formal reproduction-review flag is separate from these numerical
 checks: this workflow does not perform the ClaimAudit reviewer/finalizer process.
+
+The chat assistant can run the same replay through the `replay_newton_sfr` tool.
+The live chat stream carries a bounded copy of the result: the verification
+summary, the six-row table, all paired comparisons and the complete Markdown
+report. The 292-row prediction CSV (about 170 KB) and per-seed detail are not
+sent to the chat card, which says so instead of offering a download. Use a
+research task for the CSV and the full JSON.
 
 The replay uses 2,003 selected targets, including 292 objects in the original
 grouped test split. This is an internal exploratory test of an already studied
@@ -24,6 +32,26 @@ enforced central-force direction, exchange symmetry and pairwise superposition;
 the compact version retains those structures and adds a stronger, 14-parameter
 power-law-family prior. Stellar masses and projected separations define a proxy,
 not the true total gravitational field.
+
+### Model labels
+
+The names below are the ones used by the bundle (`coupling/models/FROZEN.json`),
+the result JSON and the report. `C0` extends `B`, `C1` extends `C0`, and `C2`
+and `C3` each extend `C1`.
+
+| Group | Inputs | Result JSON | Card label |
+| --- | --- | --- | --- |
+| `B` | `Mr` only (ridge only) | `metrics.ridge_B` | not shown in the table |
+| `C0` | 5 target controls: `Mr`, stellar mass, redshift, half-light radius, fibre coverage | `metrics.ridge_C0`, `metrics.mlp_C0` | not shown in the table |
+| `C1` | `C0` + 6 ordinary neighbour statistics (11 inputs) | `model_rows[].variant = "baseline"` | Baseline · ordinary inputs |
+| `C2` | `C1` + `log_tide_analytic` (12 inputs) | `variant = "analytic"` | Added analytic gravity indicator |
+| `C3` | `C1` + `log_tide_newtonnet` (12 inputs) | `variant = "neural"` | Added neural gravity indicator |
+
+"Baseline" therefore means `C1`, which already contains neighbour counts,
+separations, mass ratios and directions; it is not the target-only control `C0`.
+`ridge` is the primary quadratic ridge regression and `mlp` the three-seed
+ensemble of the secondary neural predictor. The Markdown report lists `B` and
+`C0` next to `C1`–`C3`; the card table shows `C1`–`C3` only.
 
 ## Local scientific environment
 
@@ -101,12 +129,108 @@ versions, input/model hashes and current verification results accompany the outp
 These checks establish reproducibility of the frozen local study; they do not
 establish a fresh archive observation or publication eligibility.
 
-Positive `C1_minus_C2` differences mean an improvement of the analytic tidal model
-over the same ordinary inputs. The original primary criterion remains an MAE gain
-of at least 0.01 dex with a positive lower confidence bound plus the original neural
-predictor robustness checks. The saved experiment did not meet this criterion;
-SA2 must report the recalculated result, including an absence of improvement.
+### Paired comparisons
+
+`newton_sfr.comparisons` holds the nine paired comparisons that the frozen
+protocol fixed before any test score was computed, keyed
+`<family>_<first>_minus_<second>`. Each value is the first group's test error
+minus the second's, so a positive difference means the second group predicts
+better and a negative one means it predicts worse. Except in the `C2`/`C3`
+equivalence check, the second group is the one with more inputs.
+Intervals are 95% percentile intervals from 1,000 paired whole-component
+bootstrap resamples (seed 20261005). The study is post-primary and exploratory;
+"pre-specified" here does not mean a prospective pre-registration.
+
+| Key | Role in the frozen protocol |
+| --- | --- |
+| `ridge_C1_minus_C2` | Primary: tidal feature beyond ordinary neighbour statistics |
+| `mlp_C1_minus_C2` | Robustness check of the same direction |
+| `ridge_C0_minus_C1`, `mlp_C0_minus_C1` | Secondary: ordinary neighbour information |
+| `ridge_C0_minus_C3`, `mlp_C0_minus_C3` | Secondary: full path against the target-only control |
+| `ridge_C2_minus_C3`, `mlp_C2_minus_C3` | Equivalence of the analytic and learned gravity paths |
+| `ridge_B_minus_C0` | Gain from target properties; unrelated to neighbours or tides |
+
+The original primary criterion remains a `ridge_C1_minus_C2` MAE gain of at least
+0.01 dex with a positive lower confidence bound, plus a positive `mlp_C1_minus_C2`
+difference with at least two of three seeds agreeing. The saved experiment did not
+meet this criterion; SA2 must report the recalculated result, including an
+absence of improvement.
+
+Values recomputed by the replay (MAE difference in dex, 95% interval; the saved
+references are in `coupling/results/coupling_evaluation.json`):
+
+- `ridge_C1_minus_C2`: −0.000270 [−0.000936, +0.000364]. No improvement shown.
+- `mlp_C1_minus_C2`: −0.001281 [−0.003223, +0.000659]; one of three seeds positive.
+- `mlp_C0_minus_C3`: −0.004046 [−0.008064, −0.000259]. The interval excludes zero
+  in the unfavourable direction: with the neural predictor the full path (`C3`)
+  has a larger test error than the target-only control (`C0`). The RMSE interval
+  for the same comparison includes zero.
+- `ridge_C0_minus_C3`: −0.005151 [−0.011209, +0.002121], interval includes zero.
+- `ridge_B_minus_C0`: +0.012373 [+0.001439, +0.023019]. Target properties beyond
+  `Mr` reduce the error; this says nothing about neighbours or tides.
+
+The Markdown report lists all nine comparisons with both metrics and states the
+direction of each one, including the unfavourable result. The card's
+paired-difference table shows only the comparisons among `C1`–`C3`. The nine
+comparisons carry no multiple-comparison correction. None of them is a causal
+or publication-grade statement.
 
 Failures and timeouts withhold scientific results. Cancelled tasks do not release
 their output. A completed task and a reproducible calculation are distinct from a
 supported astrophysical claim; publication readiness remains false.
+
+## Known limitations
+
+**The primary comparison has almost no statistical power.** On the 292 held-out
+test targets the analytic tidal feature is nearly a linear function of the 11
+`C1` inputs (in-sample least-squares R² = 0.9968). For the 257 targets with a
+single neighbour the proxy reduces to `sqrt(6) · (M_neighbour/M_target) ·
+(R50/r_p)³`, so its logarithm equals
+`log10(sqrt(6)) + log_sum_massratio + 3·log_radius − 3·log_min_rp` exactly
+(maximum deviation 1.8e-15 dex). Adding it to `C1` can therefore change the
+prediction very little. The missing improvement in `C1 − C2` is expected under
+this redundancy and is evidence neither for nor against a tidal dependence of
+SFR. The replay measures these numbers on every run from the recomputed feature
+(`newton_sfr.tidal_feature_redundancy`) and repeats them in the report and in
+`limitations`; the values quoted here were measured on the pinned bundle on
+2026-12-03. This is a property of the frozen study design. The bundle is not
+changed to work around it.
+
+**Checkpoint loading.** The frozen source `physicsnet/compact_model.py` calls
+`torch.load(..., weights_only=False)`. That file is hash-pinned and is not
+edited. The replay verifies the bundle manifest, the bridge source, the model
+source and the checkpoint hash before anything is loaded, and it forces
+PyTorch's restricted unpickler (`weights_only=True`) around the frozen loader.
+The pinned checkpoints contain only tensors and plain Python containers and
+load unchanged in that mode.
+
+**Developer path inside the weights.** The metadata of
+`physicsnet/experiments/compact/compact.pt` includes a `training_file` string
+that records an absolute path under the original author's home directory. It is
+never opened by the replay. Removing it would change the pinned checkpoint
+hash, so it stays until the bundle is reissued.
+
+**Scientific requirements are not hash-locked.**
+`backend/requirements-newton-sfr.txt` pins five direct dependencies by version
+only; transitive packages and wheel hashes are not pinned, unlike
+`backend/requirements.lock` for the core service. A hashed, transitive lock can
+be produced the same way as the core lock (`uv pip compile --universal
+--generate-hashes` for Python 3.12) and installed with `--require-hashes`. It
+has to include the wheels from the PyTorch CPU index that Linux uses as well as
+the PyPI wheels, and `scripts/setup-v2.py` has to install from it. This has not
+been done. Until then, numerical agreement with the frozen predictions is the
+check on the installed environment.
+
+**Operating-system metadata in the bundle folder.** The integrity check rejects
+any file that the manifest does not list. The only exceptions are regular files
+named exactly `.DS_Store`, `Thumbs.db` or `desktop.ini`, and macOS AppleDouble
+companions (`._name` next to an existing `name`, with the AppleDouble header).
+They are never read, and they are listed in
+`verification.ignored_os_metadata_files`. Any other extra file, including
+`.gitkeep`, editor backups, bytecode and symlinks, still fails the replay.
+
+**Process isolation.** The replay runs in a separate interpreter with a minimal
+environment: `PATH`, `HOME`, `LANG`, `LANGUAGE`, `LC_*`, `TMPDIR` and `TZ` from
+the service, plus fixed single-thread and UTF-8 settings. API keys, database
+URLs and Python path overrides are not passed to it. This is not a sandbox: the
+process has the service account's file permissions.

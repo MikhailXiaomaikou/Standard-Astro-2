@@ -9,6 +9,7 @@ unchanged 14-parameter gravity model, rather than substituting analytic gravity.
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
 import platform
 from pathlib import Path
@@ -28,6 +29,23 @@ COMPARISONS = (
     ("ridge", "C0", "C3"), ("ridge", "C2", "C3"), ("mlp", "C0", "C1"),
     ("mlp", "C1", "C2"), ("mlp", "C0", "C3"), ("mlp", "C2", "C3"),
 )
+TOLERANCE = 1e-9
+# Feature groups and comparison roles follow sections 7 and 9 of the frozen protocol.
+GROUP_LABELS = {
+    "B": "B：仅 Mr（光度参照）", "C0": "C0：目标自身控制量", "C1": "C1：普通邻居控制",
+    "C2": "C2：加入解析潮汐", "C3": "C3：加入冻结网络潮汐",
+}
+GROUP_PHRASES = {
+    "B": "仅含 Mr 的 B", "C0": "仅含目标自身控制量的 C0", "C1": "含普通邻居统计的 C1",
+    "C2": "加入解析潮汐的 C2", "C3": "完整路径 C3（普通邻居统计加冻结网络潮汐）",
+}
+COMPARISON_ROLES = {
+    ("B", "C0"): "目标属性的增益，不涉及邻居或潮汐",
+    ("C0", "C1"): "次要比较：普通邻居信息",
+    ("C1", "C2"): "解析潮汐超出普通邻居描述的收益",
+    ("C0", "C3"): "次要比较：完整连接路径相对目标控制",
+    ("C2", "C3"): "等价性检查：解析与网络引力路径",
+}
 LIMITATIONS = [
     "Historical labels were already exposed; this is a post-primary exploratory internal grouped test.",
     "The tide is a projected stellar-mass point-source proxy, not the true three-dimensional or total-mass gravitational field.",
@@ -52,7 +70,7 @@ def _finite(value, name):
         require(bool(np.isfinite(value).all()), f"Nonfinite values in {name}")
 
 
-def _max_error(actual, expected, name, tolerance=1e-9):
+def _max_error(actual, expected, name, tolerance=TOLERANCE):
     actual, expected = np.asarray(actual, dtype=float), np.asarray(expected, dtype=float)
     require(actual.shape == expected.shape, f"Shape mismatch: {name}")
     _finite(actual, name)
@@ -155,6 +173,27 @@ def _load_helpers(path, expected_sha256, functions):
     return scope
 
 
+@contextlib.contextmanager
+def _weights_only_checkpoints():
+    """Force torch's restricted unpickler for checkpoints the frozen source loads.
+
+    The hash-pinned ``physicsnet/compact_model.py`` requests ``weights_only=False``
+    and its bytes must not change, so the safe mode is imposed around the call.
+    The frozen checkpoint holds only tensors and plain Python containers.
+    """
+    original = torch.load
+
+    def load(*args, **kwargs):
+        kwargs["weights_only"] = True
+        return original(*args, **kwargs)
+
+    torch.load = load
+    try:
+        yield
+    finally:
+        torch.load = original
+
+
 def _bridge(root, hashes):
     path = root / "coupling/src/newton_bridge.py"
     source = path.read_bytes()
@@ -162,7 +201,9 @@ def _bridge(root, hashes):
     module = types.ModuleType("sa2_frozen_newton_bridge")
     module.__file__ = str(path)
     exec(compile(source, str(path), "exec"), module.__dict__)
-    return module.NewtonBridge(root / "physicsnet")
+    # The bridge re-hashes the model source and checkpoint before loading them.
+    with _weights_only_checkpoints():
+        return module.NewtonBridge(root / "physicsnet")
 
 
 def _recompute_tides(bridge, features, pairs):
@@ -207,6 +248,49 @@ def _recompute_tides(bridge, features, pairs):
         "analytic_tensor_units_max_relative_error": float(relative.max()),
         "aggregation": "Frobenius norm after summing the full dimensionless tidal tensors",
     }
+
+
+def _tide_redundancy(fresh, frozen):
+    """Measure how much of the tidal feature the ordinary C1 inputs already carry.
+
+    With one neighbour the proxy is sqrt(6) * (Mn/Mt) * (R50/rp)^3, so its log
+    is a fixed linear combination of three C1 inputs and C2/C3 add nothing new.
+    """
+    names = frozen["feature_groups"]["C1"]
+    require("log_tide_analytic" not in names, "C1 baseline already contains the tidal feature")
+    test = fresh.loc[fresh.split == "test"]
+    single = test.loc[test.n_neighbors == 1]
+    require(min(len(test), len(single)) > len(names) + 1, "Too few test targets for the redundancy diagnostic")
+
+    def linear_r2(frame):
+        target = frame["log_tide_analytic"].to_numpy(dtype=float)
+        design = np.column_stack((np.ones(len(frame)), frame[names].to_numpy(dtype=float)))
+        residual = target - design @ np.linalg.lstsq(design, target, rcond=None)[0]
+        return 1 - float(residual @ residual) / float(((target - target.mean())**2).sum())
+
+    identity = np.log10(np.sqrt(6)) + single.log_sum_massratio + 3 * single.log_radius - 3 * single.log_min_rp
+    return {
+        "feature": "log_tide_analytic",
+        "baseline_features": list(names),
+        "method": "in-sample ordinary least squares with intercept on the held-out test split",
+        "test_targets": len(test),
+        "test_linear_r2": linear_r2(test),
+        "single_neighbour_test_targets": len(single),
+        "single_neighbour_linear_r2": linear_r2(single),
+        "single_neighbour_identity": "log10(sqrt(6)) + log_sum_massratio + 3*log_radius - 3*log_min_rp",
+        "single_neighbour_identity_max_abs_error_dex": float(np.max(np.abs(identity - single.log_tide_analytic))),
+    }
+
+
+def _redundancy_limitation(redundancy):
+    return (
+        f"On the {redundancy['test_targets']}-target test split the analytic tidal feature is almost a linear function of the "
+        f"{len(redundancy['baseline_features'])} C1 baseline inputs (in-sample least-squares R^2 = {redundancy['test_linear_r2']:.4f}); "
+        f"for the {redundancy['single_neighbour_test_targets']} single-neighbour targets it equals a fixed linear combination of "
+        f"log mass ratio, log radius and log separation (R^2 = {redundancy['single_neighbour_linear_r2']:.4f}, maximum deviation "
+        f"{redundancy['single_neighbour_identity_max_abs_error_dex']:.1e} dex). The primary C1-versus-C2 comparison therefore has "
+        "very little power to detect information added by the tidal feature; its null result is not evidence for or against a tidal dependence of SFR."
+    )
 
 
 def _predict(root, fresh, labels, frozen, hashes):
@@ -300,12 +384,54 @@ def _comparisons(root, predictions, metrics, hashes, frozen):
     }
 
 
+def _direction(effect):
+    """Classify a paired difference (first minus second error) by its interval."""
+    low, high = effect["ci95"]
+    # Differences below the replay's own agreement tolerance carry no sign.
+    if max(abs(low), abs(high), abs(effect["difference"])) <= TOLERANCE:
+        return "equal"
+    if low > TOLERANCE:
+        return "second_better"
+    if high < -TOLERANCE:
+        return "second_worse"
+    return "inconclusive"
+
+
+def _effect_cell(effect):
+    return f"{effect['difference']:+.4g} [{effect['ci95'][0]:+.4g}, {effect['ci95'][1]:+.4g}]"
+
+
 def _markdown(study):
     counts, verification = study["counts"], study["verification"]
+    require(study["primary_success"] is False, "Report wording assumes the frozen primary criterion was not met")
     primary = study["comparisons"]["ridge_C1_minus_C2"]["mae_dex"]
     mlp = study["comparisons"]["mlp_C1_minus_C2"]["mae_dex"]
-    label = {"baseline": "C1：普通邻居控制", "analytic": "C2：加入解析潮汐", "neural": "C3：加入冻结网络潮汐"}
-    table = "\n".join(f"| {row['family']} | {label[row['variant']]} | {row['mae_dex']:.9f} | {row['rmse_dex']:.9f} |" for row in study["model_rows"])
+    metrics = study["metrics"]
+    table = "\n".join(
+        f"| {family} | {label} | {metrics[f'{family}_{group}']['mae_dex']:.9f} | {metrics[f'{family}_{group}']['rmse_dex']:.9f} |"
+        for family in ("ridge", "mlp") for group, label in GROUP_LABELS.items() if f"{family}_{group}" in metrics)
+    seeds = study["mlp_individual_seed_C1_minus_C2_mae_dex"]
+    positive_seeds = sum(value > 0 for value in seeds.values())
+    wording = {"equal": "数值等同（低于复算容差）", "second_better": "后者误差更小，区间不含零",
+               "second_worse": "后者误差更大，区间不含零", "inconclusive": "区间含零，未显示差别"}
+    comparison_rows, notable = [], []
+    for family, first, second in COMPARISONS:
+        row = study["comparisons"][f"{family}_{first}_minus_{second}"]
+        role = COMPARISON_ROLES[first, second]
+        if (first, second) == ("C1", "C2"):
+            role = ("主要比较：" if family == "ridge" else "稳健性核查：") + role
+        mae, rmse = row["mae_dex"], row["rmse_dex"]
+        comparison_rows.append(f"| {family} | {first} − {second} | {role} | {_effect_cell(mae)} | {wording[_direction(mae)]} "
+                               f"| {_effect_cell(rmse)} | {wording[_direction(rmse)]} |")
+        if _direction(mae) == "second_worse":
+            notable.append(f"- **后者更差（不利方向）**：{family} 的 {first} − {second}（{role}），ΔMAE = {_effect_cell(mae)} dex，"
+                           f"区间整体小于零，即{GROUP_PHRASES[second]}，其测试 MAE 高于{GROUP_PHRASES[first]}。")
+        elif _direction(mae) == "second_better":
+            notable.append(f"- 后者更好：{family} 的 {first} − {second}（{role}），ΔMAE = {_effect_cell(mae)} dex，"
+                           f"区间整体大于零，即{GROUP_PHRASES[second]}，其测试 MAE 低于{GROUP_PHRASES[first]}。")
+    comparison_table = "\n".join(comparison_rows)
+    notable_text = "\n".join(notable) if notable else "- 没有任何一项比较的 MAE 区间不含零。"
+    redundancy = study["tidal_feature_redundancy"]
     return f"""# NewtonNet × SDSS：冻结实验复算报告
 
 **已完成真实模型复算；主要收益判据未通过，尚未证明加入潮汐指标改善恒星形成率预测。** 本结果为后续探索实验内的分组留出评估（EXPLORATORY），不能作为独立确认或发表就绪的证据。
@@ -320,15 +446,35 @@ def _markdown(study):
 |---|---|---:|---:|
 {table}
 
-C1 已包含目标光度、恒星质量、红移、半光径、光纤覆盖，以及普通邻居数量、距离、质量比和方向统计。C2 额外加入解析潮汐；C3 额外加入冻结网络潮汐。这里的 SFR MLP 与计算引力的14参数网络是两个不同模块。标签是目录中的 log10[SFR/(Msun/yr)]，未重复取对数。
+B 只含 r 波段绝对星等 Mr，按协议仅拟合 ridge。C0 含目标光度、恒星质量、红移、半光径和光纤覆盖。C1 已包含目标光度、恒星质量、红移、半光径、光纤覆盖，以及普通邻居数量、距离、质量比和方向统计。C2 额外加入解析潮汐；C3 额外加入冻结网络潮汐。这里的 SFR MLP 与计算引力的14参数网络是两个不同模块。标签是目录中的 log10[SFR/(Msun/yr)]，未重复取对数。
 
 ## 主要比较与结论
 
 按原协议，主要效应为 **ridge 的 C1 MAE − C2 MAE**，正数表示加入潮汐后误差下降。本次为 {primary['difference']:+.9f} dex；95% 组件配对 bootstrap 区间为 [{primary['ci95'][0]:+.9f}, {primary['ci95'][1]:+.9f}] dex。这未达到预定至少 +0.01 dex 且区间下限大于零的要求。
 
-MLP 的同方向集成效应为 {mlp['difference']:+.9f} dex，其95%区间为 [{mlp['ci95'][0]:+.9f}, {mlp['ci95'][1]:+.9f}] dex；还保留了“至少两个固定初值方向为正”的稳健性要求。全部比较使用原来的1,000次整组件配对重采样及种子20261005，没有重选阈值。
+MLP 的同方向集成效应为 {mlp['difference']:+.9f} dex，其95%区间为 [{mlp['ci95'][0]:+.9f}, {mlp['ci95'][1]:+.9f}] dex；还保留了“至少两个固定初值方向为正”的稳健性要求，本次 {len(seeds)} 个固定初值中有 {positive_seeds} 个为正。全部比较使用原来的1,000次整组件配对重采样及种子20261005，没有重选阈值。
 
 C2 与 C3 的近等价验证了两条引力计算路径的数值一致性，并不意味着额外的天体物理信息或预测提升。引力计算的数值误差不能解释为恒星形成率的真实精度，也不能沿用理想力学实验的0.0001%口径。
+
+## 全部预定比较
+
+下表列出本次结果中的全部 {len(comparison_rows)} 项预定配对比较，包括对加入邻居或潮汐不利的结果。差值为前者误差减后者误差，单位 dex；正值表示后者测试误差更小，负值表示后者误差更大。除 C2 − C3 的等价性检查外，后者是输入更多的一组。方括号内为同一组件配对 bootstrap 的95%区间。
+
+| SFR 预测器 | 前者 − 后者 | 协议角色 | ΔMAE [95%区间] | MAE 方向 | ΔRMSE [95%区间] | RMSE 方向 |
+|---|---|---|---:|---|---:|---|
+{comparison_table}
+
+MAE 区间不含零的比较：
+
+{notable_text}
+
+其余比较的 MAE 区间包含零或数值等同。这些比较没有做多重比较校正，属于同一探索性分组留出评估内的描述；任何一项区间不含零，都不构成因果证据、独立确认或发表依据。
+
+## 统计功效限制：潮汐量与基线输入近乎共线
+
+在 {redundancy['test_targets']} 个测试目标上，用 C1 的 {len(redundancy['baseline_features'])} 个基线输入对解析潮汐量 `log_tide_analytic` 做带截距的样本内最小二乘拟合，R² = {redundancy['test_linear_r2']:.4f}。其中 {redundancy['single_neighbour_test_targets']} 个目标只有一个伴星，其潮汐量等于 log10(√6) + log_sum_massratio + 3·log_radius − 3·log_min_rp，是三个 C1 输入的固定线性组合（R² = {redundancy['single_neighbour_linear_r2']:.4f}，最大偏差 {redundancy['single_neighbour_identity_max_abs_error_dex']:.1e} dex）。
+
+因此主要比较（C1 − C2）几乎没有统计功效去发现潮汐量带来的额外信息。在这种冗余下本来就难以出现改善，所以未见改善既不能说明潮汐与恒星形成率无关，也不能作为两者有关的证据。以上数值由本次复算从冻结输入直接算出。
 
 ## 复算与来源验证
 
@@ -375,6 +521,8 @@ def run_replay(bundle_dir=BUNDLE_DIR):
     require(metadata["default_units"]["mass_solar"] == 1e10 and metadata["default_units"]["length_kpc"] == 25, "Frozen physical scales changed")
     fresh, tide_verification = _recompute_tides(bridge, features, pairs)
     verification.update(tide_verification)
+    redundancy = _tide_redundancy(fresh, frozen)
+    limitations = [*LIMITATIONS, _redundancy_limitation(redundancy)]
     predictions, metrics, prediction_verification = _predict(root, fresh, labels, frozen, hashes)
     verification.update(prediction_verification)
     comparisons, seed_differences, success, bootstrap_verification = _comparisons(root, predictions, metrics, hashes, frozen)
@@ -397,7 +545,8 @@ def run_replay(bundle_dir=BUNDLE_DIR):
         "metrics": metrics, "comparisons": comparisons, "primary_success": success,
         "primary_comparison": "ridge_C1_minus_C2", "primary_threshold_mae_dex": .01,
         "mlp_individual_seed_C1_minus_C2_mae_dex": seed_differences,
-        "verification": verification, "limitations": LIMITATIONS,
+        "tidal_feature_redundancy": redundancy,
+        "verification": verification, "limitations": limitations,
         "source": {"kind": "frozen_observational_exploratory_replay", "catalogue": "SDSS DR12 legacy MPA-JHU",
                    "gravity_model": "CompactPhysicsNet, 14-parameter power-law model, frozen seed 427",
                    "sfr_target": "catalogue sfr_tot_p50 = log10[SFR/(Msun/yr)]", "gravity_metadata": metadata,
@@ -411,7 +560,7 @@ def run_replay(bundle_dir=BUNDLE_DIR):
         "publication_gate_reasons": ["exploratory_internal_grouped_test", "historical_labels_already_exposed",
                                      "projected_stellar_mass_proxy", "no_external_validation"],
         "claim_scope": "Recomputed frozen derived local observational sample, not a fresh archive query. Post-primary exploratory internal grouped test; numerical replay only, no independent or causal confirmation.",
-        "reasons": LIMITATIONS, "newton_sfr": study, "markdown": _markdown(study),
+        "reasons": limitations, "newton_sfr": study, "markdown": _markdown(study),
         "predictions_csv": predictions.to_csv(index=False),
     }
     _finite(result, "output")

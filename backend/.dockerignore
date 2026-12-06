@@ -4,6 +4,9 @@
 # local `docker compose build`.
 venv/
 .venv/
+# Host-built Newton–SFR scientific environment (PyTorch): large, and not
+# portable into a Linux image. See docs/NEWTON_SFR.md.
+newton-venv/
 packages/
 cobaya_runs/
 tmp/
