@@ -671,6 +671,138 @@ def _prompt_correlation_pairs(text: str) -> dict[tuple[str, str], float] | None:
     return pairs
 
 
+_COVARIANCE_WORD = r"(?:covariance(?:\s+matrix)?|cov(?![A-Za-z])|协方差(?:矩阵)?)"
+_MATRIX_ROW = rf"\[\s*{_SCALAR_VALUE}(?:\s*,\s*{_SCALAR_VALUE})*\s*\]"
+_COVARIANCE_MATRIX_RE = re.compile(
+    rf"{_COVARIANCE_WORD}[^.;。；\n\[\]]{{0,40}}?"
+    rf"(?P<matrix>\[\s*{_MATRIX_ROW}(?:\s*,\s*{_MATRIX_ROW})*\s*\])",
+    re.I,
+)
+_COVARIANCE_PAIR_RE = re.compile(
+    rf"{_COVARIANCE_WORD}\s*(?:"
+    rf"\(\s*(?P<left>{_SCALAR_LABEL})\s*,\s*(?P<right>{_SCALAR_LABEL})\s*\)|"
+    rf"(?:between|of)\s+(?P<left_word>{_SCALAR_LABEL})\s+and\s+"
+    rf"(?P<right_word>{_SCALAR_LABEL})"
+    rf")\s*(?:=|:|\bof\b|\bis\b|为|是)?\s*(?P<value>{_SCALAR_VALUE})",
+    re.I,
+)
+_COVARIANCE_VALUE_RE = re.compile(
+    rf"{_COVARIANCE_WORD}\s*(?:=|:|\bof\b|\bis\b|为|是)\s*(?P<value>{_SCALAR_VALUE})",
+    re.I,
+)
+
+
+def _prompt_covariance_statements(
+    text: str,
+) -> tuple[list[list[list[float]]], dict[tuple[str, str], float] | None, list[float]]:
+    """Covariances the user typed: matrix literals, pair-bound and bare values.
+
+    Statements the user negated or framed as hypothetical are skipped, as
+    for correlations.  The pair mapping is ``None`` when two statements for
+    one pair disagree.
+    """
+    normalized = text.replace("−", "-")
+
+    def active(match: re.Match[str]) -> bool:
+        return not _correlation_match_is_inactive(normalized, match.start(), match.end())
+
+    matrices: list[list[list[float]]] = []
+    for match in _COVARIANCE_MATRIX_RE.finditer(normalized):
+        if not active(match):
+            continue
+        rows = [
+            [float(cell) for cell in re.findall(_SCALAR_VALUE, row)]
+            for row in re.findall(_MATRIX_ROW, match.group("matrix"))
+        ]
+        if rows not in matrices:
+            matrices.append(rows)
+    pairs: dict[tuple[str, str], float] | None = {}
+    for match in _COVARIANCE_PAIR_RE.finditer(normalized):
+        if not active(match):
+            continue
+        left = _canonical_scalar_label(match.group("left") or match.group("left_word"))
+        right = _canonical_scalar_label(match.group("right") or match.group("right_word"))
+        value = float(match.group("value"))
+        key = (min(left, right), max(left, right))
+        if not left or not right or left == right or pairs.get(key, value) != value:
+            pairs = None
+            break
+        pairs[key] = value
+    values = [
+        float(match.group("value"))
+        for match in _COVARIANCE_VALUE_RE.finditer(normalized)
+        if active(match)
+    ]
+    return matrices, pairs, values
+
+
+def _scalar_covariance_echo_violation(
+    call_input: dict[str, Any], prompt_text: str, parsed: list[dict[str, Any]]
+) -> str | None:
+    """Require every covariance cell to be the covariance the user typed.
+
+    Round-1 review item 19: the kind was refused outright, so a user who
+    typed a covariance could not have it used.  A matrix literal in the
+    prompt is echoed cell by cell in the prompt's quantity order; otherwise
+    the off-diagonal cells must be covariances the user stated and the
+    diagonal the square of the user's own uncertainties.
+    """
+    quantities = call_input.get("quantities") or []
+    matrix = (call_input.get("uncertainty_model") or {}).get("matrix")
+    count = len(quantities)
+    if (
+        not isinstance(matrix, list)
+        or len(matrix) != count
+        or any(not isinstance(row, list) or len(row) != count for row in matrix)
+    ):
+        return "covariance matrix shape does not match the prompt quantities"
+
+    def close(left: float, right: float) -> bool:
+        return left == right or abs(left - right) <= 1e-12 * max(abs(left), abs(right))
+
+    labels = [
+        _canonical_scalar_label(quantity.get("label") or quantity.get("id"))
+        for quantity in quantities
+    ]
+    matrices, pairs, values = _prompt_covariance_statements(prompt_text)
+    if len(matrices) > 1:
+        return "the prompt states more than one covariance matrix"
+    if matrices:
+        literal = matrices[0]
+        order = {
+            _canonical_scalar_label(quantity.get("label") or quantity.get("id")): index
+            for index, quantity in enumerate(parsed)
+        }
+        if len(literal) != len(order) or any(len(row) != len(order) for row in literal):
+            return "the prompt's covariance matrix does not match its quantities"
+        for i in range(count):
+            for j in range(count):
+                expected = literal[order[labels[i]]][order[labels[j]]]
+                if not close(float(matrix[i][j]), expected):
+                    return "covariance matrix does not match the matrix in the user prompt"
+        return None
+    if pairs is None:
+        return "the prompt states conflicting covariances for one pair"
+    for i in range(count):
+        variance = float(quantities[i]["standard_uncertainty"]) ** 2
+        if abs(float(matrix[i][i]) - variance) > 1e-6 * variance:
+            return "covariance diagonal is not the square of the prompt's uncertainties"
+        for j in range(i + 1, count):
+            key = (min(labels[i], labels[j]), max(labels[i], labels[j]))
+            if key in pairs:
+                expected = pairs[key]
+            elif count == 2 and not pairs and len(set(values)) == 1:
+                expected = values[0]
+            else:
+                return "covariance is not bound to a covariance statement in the user prompt"
+            if not (
+                close(float(matrix[i][j]), expected)
+                and close(float(matrix[j][i]), expected)
+            ):
+                return "covariance is not bound to a covariance statement in the user prompt"
+    return None
+
+
 def _canonical_source_identity(kind: Any, identifier: Any) -> tuple[str, str]:
     source_kind = str(kind or "").strip().lower()
     value = str(identifier or "").strip().rstrip(".,;)")
@@ -784,9 +916,15 @@ def _scalar_source_echo_violation(
         (call_input.get("uncertainty_model") or {}).get("source_ref") or ""
     ).strip()
     model = call_input.get("uncertainty_model") or {}
-    if expected_identities and model.get("kind") == "correlation_matrix":
+    if expected_identities and model.get("kind") in {
+        "correlation_matrix",
+        "covariance_matrix",
+    }:
+        matrix_word = (
+            "correlation" if model.get("kind") == "correlation_matrix" else "covariance"
+        )
         if not model_source_ref:
-            return "cited correlation source_ref is missing"
+            return f"cited {matrix_word} source_ref is missing"
         model_source = sources_by_id.get(model_source_ref)
         if model_source is None:
             return f"uncertainty source_ref {model_source_ref!r} is not declared"
@@ -794,7 +932,7 @@ def _scalar_source_echo_violation(
             model_source.get("kind"), model_source.get("identifier")
         )
         if model_identity not in expected_identities:
-            return "cited correlation was changed to a different source"
+            return f"cited {matrix_word} was changed to a different source"
     if model_source_ref:
         if model_source_ref not in sources_by_id:
             return f"uncertainty source_ref {model_source_ref!r} is not declared"
@@ -831,6 +969,9 @@ def scalar_call_echo_violation(
             f"operation {call_operation!r} does not match the user-requested "
             f"operation {requested_operation!r}"
         )
+
+    if call_operation not in _SCALAR_CALL_OPERATIONS:
+        return "operation is not one of ratio, difference, product, weighted_mean"
 
     repeated_labels = _repeated_scalar_labels(_normalized_task_text(prompt_text))
     if repeated_labels:
@@ -896,6 +1037,19 @@ def scalar_call_echo_violation(
         return source_violation
     model = call_input.get("uncertainty_model") or {}
     kind = model.get("kind")
+    if model.get("matrix") is not None:
+        # The receipt echoes the matrix, so a cell is a number or nothing.
+        if kind == "independent":
+            return "an independent uncertainty model carries no matrix"
+        if not isinstance(model["matrix"], list) or any(
+            not isinstance(row, list)
+            or any(
+                isinstance(cell, bool) or not isinstance(cell, (int, float))
+                for cell in row
+            )
+            for row in model["matrix"]
+        ):
+            return "uncertainty matrix cells must be numbers"
     if kind == "correlation_matrix":
         quantities = call_input.get("quantities") or []
         matrix = model.get("matrix") or []
@@ -940,15 +1094,136 @@ def scalar_call_echo_violation(
                             f"correlation coefficient {cell!r} is not bound to a "
                             "correlation statement in the user prompt"
                         )
+    elif kind == "covariance_matrix":
+        if covariance_violation := _scalar_covariance_echo_violation(
+            call_input, prompt_text, parsed
+        ):
+            return covariance_violation
     elif kind == "independent":
         if not _active_independence_stated(prompt_text):
             return "independence was not stated by the user"
     else:
-        return (
-            f"uncertainty_model kind {kind!r} is not allowed for the "
-            "incomplete-packet fallback"
-        )
+        return "uncertainty_model kind is not one the calculator supports"
     return None
+
+
+_SCALAR_CALL_OPERATIONS = frozenset({"ratio", "difference", "product", "weighted_mean"})
+_PLATFORM_SOURCE_ID_RE = re.compile(
+    r"^(?:source-\d{1,2}|user-supplied(?:-fixed|-prompt|-\d{1,2})?)$"
+)
+_PLATFORM_USER_SOURCE_IDENTIFIERS = (
+    "values in current user prompt",
+    "fixed comparator in current prompt",
+    "user-supplied quantity in current prompt",
+)
+
+
+def scalar_call_in_platform_text(
+    call_input: dict[str, Any], prompt_text: str
+) -> dict[str, Any]:
+    """Rebuild an echo-validated scalar call from the platform's own reading.
+
+    Round-1 review item 6: echo validation binds the numbers, but labels,
+    ids, source identifiers and locators are only compared in canonical
+    form, so a call can pass while carrying text the user never wrote, and
+    the receipt card renders those fields.  Every free-text field is
+    therefore replaced by what the platform parser reads in the prompt, and
+    keys outside the schema are dropped.  Call only for input that
+    ``scalar_call_echo_violation`` accepted; a call already shaped like the
+    platform's own comes back unchanged.
+    """
+    normalized = _normalized_task_text(prompt_text)
+    parsed_by_key = {
+        _canonical_scalar_label(quantity.get("label") or quantity.get("id")): quantity
+        for quantity in _scalar_quantities_from_prompt(normalized)
+    }
+    prompt_identifiers = {
+        _canonical_source_identity(reference["kind"], reference["identifier"]): reference[
+            "identifier"
+        ]
+        for reference in _source_references_from_prompt(normalized)
+    }
+    expected_locator = _source_locator_from_prompt(normalized)
+    user_labels = _prompt_user_supplied_quantity_labels(normalized)
+
+    sources: list[dict[str, str]] = []
+    new_ids: dict[str, str] = {}
+    kinds: dict[str, str] = {}
+    for source in call_input.get("sources") or []:
+        old_id = str(source.get("id") or "").strip()
+        kind, canonical_identifier = _canonical_source_identity(
+            source.get("kind"), source.get("identifier")
+        )
+        taken = set(new_ids.values())
+        new_id = old_id
+        if not _PLATFORM_SOURCE_ID_RE.match(old_id) or old_id in taken:
+            stem = "user-supplied" if kind == "user_supplied" else "source"
+            new_id = next(
+                candidate
+                for candidate in (
+                    ([stem] if kind == "user_supplied" else [])
+                    + [f"{stem}-{number}" for number in range(1, 100)]
+                )
+                if candidate not in taken
+            )
+        new_ids[old_id] = new_id
+        kinds[old_id] = kind
+        if kind == "user_supplied":
+            identifier = str(source.get("identifier") or "")
+            if identifier not in _PLATFORM_USER_SOURCE_IDENTIFIERS:
+                identifier = _PLATFORM_USER_SOURCE_IDENTIFIERS[0]
+            locator = "current prompt"
+            if expected_locator and _canonical_source_locator(
+                source.get("locator")
+            ) == _canonical_source_locator(expected_locator):
+                locator = expected_locator
+        else:
+            identifier = prompt_identifiers[(kind, canonical_identifier)]
+            locator = expected_locator
+        sources.append(
+            {"id": new_id, "kind": kind, "identifier": identifier, "locator": locator}
+        )
+
+    quantities: list[dict[str, Any]] = []
+    for quantity in call_input.get("quantities") or []:
+        key = _canonical_scalar_label(quantity.get("label") or quantity.get("id"))
+        target = parsed_by_key[key]
+        source_ref = str(quantity.get("source_ref") or "").strip()
+        if kinds[source_ref] != "user_supplied":
+            locator = expected_locator
+        elif _is_fixed_comparator(str(target.get("label") or "")) or (
+            prompt_identifiers and key in user_labels
+        ):
+            locator = "current prompt"
+        else:
+            locator = expected_locator or "current prompt"
+        quantities.append(
+            {
+                "id": target["id"],
+                "label": target["label"],
+                "value": target["value"],
+                "standard_uncertainty": target["standard_uncertainty"],
+                "unit": target["unit"],
+                "source_ref": new_ids[source_ref],
+                "source_locator": locator,
+            }
+        )
+
+    model = call_input.get("uncertainty_model") or {}
+    uncertainty_model: dict[str, Any] = {"kind": str(model.get("kind") or "")}
+    if uncertainty_model["kind"] != "independent" and model.get("matrix") is not None:
+        uncertainty_model["matrix"] = [
+            [float(cell) for cell in row] for row in model["matrix"]
+        ]
+    model_source_ref = str(model.get("source_ref") or "").strip()
+    if model_source_ref:
+        uncertainty_model["source_ref"] = new_ids[model_source_ref]
+    return {
+        "operation": str(call_input.get("operation") or "").strip().lower(),
+        "quantities": quantities,
+        "uncertainty_model": uncertainty_model,
+        "sources": sources,
+    }
 
 
 def model_scalar_call_violation(
@@ -972,6 +1247,31 @@ def model_scalar_call_violation(
         return scalar_call_echo_violation(call_input, prompt_text)
     except Exception:
         return "tool input could not be echo-validated"
+
+
+def checked_model_scalar_call(
+    call_input: Any,
+    prompt_text: str,
+    *,
+    platform_input: Any = None,
+) -> tuple[Any, str | None]:
+    """Return ``(input to execute, violation)`` for a scalar call.
+
+    An accepted model-written call is executed in the platform's own text
+    (see ``scalar_call_in_platform_text``); input that cannot be rebuilt is
+    rejected, never executed as written.
+    """
+    violation = model_scalar_call_violation(
+        call_input, prompt_text, platform_input=platform_input
+    )
+    if violation is not None:
+        return call_input, violation
+    if platform_input is not None and call_input == platform_input:
+        return call_input, None
+    try:
+        return scalar_call_in_platform_text(call_input, prompt_text), None
+    except Exception:
+        return call_input, "tool input could not be rebuilt from the user prompt"
 
 
 def _source_locator_from_prompt(text: str) -> str:

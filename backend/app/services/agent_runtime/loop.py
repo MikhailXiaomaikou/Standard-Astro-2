@@ -86,7 +86,7 @@ from app.services.agent_runtime.prompt_routing import (
     _is_research_program_workflow,
     _research_evidence_graph_from_tool_results,
     _research_plan_from_tool_results,
-    model_scalar_call_violation,
+    checked_model_scalar_call,
 )
 from app.services.agent_runtime.runtime_config import (
     _is_tool_inventory_request,
@@ -1588,6 +1588,18 @@ async def _run_agent_loop(
         extract_calls_seen_this_turn = 0
         for tool_call in tool_calls_in_turn:
             tool_name = str(tool_call.get("name") or "")
+            scalar_echo_violation: str | None = None
+            if tool_name == "verify_scalar_derivation":
+                scalar_input, scalar_echo_violation = checked_model_scalar_call(
+                    tool_call.get("input"),
+                    latest_user_text,
+                    platform_input=(scalar_verification_call or {}).get("input"),
+                )
+                if scalar_echo_violation is None:
+                    # Executed, and shown on the receipt card, in the
+                    # platform's own reading of the prompt: labels, ids and
+                    # source text the model wrote do not travel with it.
+                    tool_call = {**tool_call, "input": scalar_input}
             if (
                 line_relation_workflow
                 and not has_fit_ready_line_measurements
@@ -1626,13 +1638,7 @@ async def _run_agent_loop(
                     "input": tool_call["input"],
                     "result": _suppressed_line_measurement_python_result(fit_ready_literature_cache_keys),
                 }
-            elif tool_name == "verify_scalar_derivation" and (
-                scalar_echo_violation := model_scalar_call_violation(
-                    tool_call.get("input"),
-                    latest_user_text,
-                    platform_input=(scalar_verification_call or {}).get("input"),
-                )
-            ):
+            elif tool_name == "verify_scalar_derivation" and scalar_echo_violation:
                 # Fabrication guard for every model-written scalar call (not
                 # only the incomplete-packet fallback): the model may complete
                 # the parse, never invent inputs. Reject with a corrective
