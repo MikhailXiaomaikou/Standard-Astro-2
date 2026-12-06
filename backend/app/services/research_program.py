@@ -4059,6 +4059,7 @@ def _fact_claims_from_reply(
                     [f"dataset:{dataset_key}"],
                     "",
                 ))
+    payload_arxiv_ids = _arxiv_ids_in_payload(payload_text)
     for pattern, kind in (
         (ARXIV_ID_RE, "source"),
         (DOI_RE, "source"),
@@ -4066,13 +4067,20 @@ def _fact_claims_from_reply(
     ):
         for match in pattern.finditer(text):
             value = match.group(0)
-            supported = value.lower() in payload_text
+            if pattern is ARXIV_ID_RE:
+                # Bind by identifier, not by spelling: "arXiv 2404.03002", an
+                # arxiv.org link and "arXiv:2404.03002v2" name the same paper,
+                # while "arXiv:2404.0300" is a different (truncated) id even
+                # though it is a substring of the payload text.
+                supported = _normalised_arxiv_id(match.group(1)) in payload_arxiv_ids
+            else:
+                supported = value.lower() in payload_text
             claims.append(_fact_claim(
                 value,
                 kind,
                 "verified" if supported else "unsupported",
                 "paper_metadata" if supported else "not_applicable",
-                _source_evidence_ids(value, payload_text),
+                [f"source:{value}"] if supported else [],
                 "" if supported else f"Remove citation/source {value}, or run a source lookup/table extraction that returns it this turn.",
             ))
     return _dedupe_fact_claims(claims)
@@ -4492,14 +4500,27 @@ def _publication_ready_tool_ids(tool_results: list[dict[str, Any]]) -> set[str]:
 def _checked_sources_from_payload(payload_text: str, dataset_index: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return {
         "dataset_count": len(dataset_index),
-        "arxiv_ids": sorted({m.group(0) for m in ARXIV_ID_RE.finditer(payload_text)})[:20],
+        "arxiv_ids": sorted(f"arxiv:{arxiv_id}" for arxiv_id in _arxiv_ids_in_payload(payload_text))[:20],
         "dois": sorted({m.group(0) for m in DOI_RE.finditer(payload_text)})[:20],
         "bibcodes": sorted({m.group(0) for m in BIBCODE_RE.finditer(payload_text)})[:20],
     }
 
 
-def _source_evidence_ids(value: str, payload_text: str) -> list[str]:
-    return [f"source:{value}"] if value.lower() in payload_text else []
+def _normalised_arxiv_id(raw: str) -> str:
+    """Identifier without the citation prefix or the version suffix."""
+
+    return re.sub(r"v\d+$", "", str(raw or "").strip().lower())
+
+
+def _arxiv_ids_in_payload(payload_text: str) -> set[str]:
+    """arXiv identifiers that claim-safe tool results returned this turn.
+
+    ``payload_text`` comes from ``_tool_payload_text``, which leaves out tool
+    inputs and failed or do-not-claim results, so an identifier the model only
+    passed as an argument is never in this set.
+    """
+
+    return {_normalised_arxiv_id(match.group(1)) for match in ARXIV_ID_RE.finditer(payload_text)}
 
 
 def _dedupe_fact_claims(claims: list[dict[str, Any]]) -> list[dict[str, Any]]:
