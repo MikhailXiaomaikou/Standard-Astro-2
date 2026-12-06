@@ -156,6 +156,37 @@ async def recover_control_leases(db):
         await db.commit()
 
 
+async def _refuse_admission(db, task_id, phase, attempt_id, exc):
+    """End control execution for a plan whose stored integrity no longer verifies.
+
+    A changed runtime, plan or Audit binding cannot be repaired by another
+    delivery. Raising the bare integrity error on every delivery used to end
+    the task scanner for every other owner; the refusal is recorded once here
+    and reported as a deferral the existing callers already handle.
+    """
+    from app.services.research_tasks.coordinator import TaskError, _lock_active_owner, _transition
+    await db.rollback()
+    if exc.message.startswith("Task changed;"):
+        raise ControlDeferred("task_control_conflict", "The task changed during control admission; a later delivery retries") from exc
+    if phase == "verification" and attempt_id is not None:
+        # The original Audit becomes terminal too (WITHHELD, never SUPPORTED):
+        # an unverifiable attempt left RUNNING would block a new plan and
+        # keep one of the owner's active-audit slots forever.
+        from app.services.union3_research_loop import mark_union3_verification_withheld
+        await mark_union3_verification_withheld(db, attempt_id=attempt_id, code="task_control_integrity_failed")
+    try:
+        task = await db.get(ResearchTask, task_id)
+        if task is not None and await _lock_active_owner(db, task.user_id):
+            await db.refresh(task)
+            if task.status in {"queued", "running", "waiting_for_input"} and not task.lease_token:
+                await _transition(db, task, task.version, "task.integrity_failed", status="failed",
+                    pending_reason="control_integrity_failed", error=exc.message, payload={"phase": phase})
+                await db.commit()
+    except TaskError:
+        await db.rollback()
+    raise ControlDeferred("task_control_integrity_failed", exc.message) from exc
+
+
 async def _admit(db, task_id, phase, audit_id, attempt_id=None):
     from app.services.research_tasks.coordinator import _lock_active_owner, _transition, now
     task = await db.get(ResearchTask, task_id)
@@ -257,13 +288,17 @@ async def run(db, *, audit_id, phase, operation, attempt_id=None, cached_operati
     if task is None:
         return await operation()
     from app.models.claim_audit_records import EvidencePack
-    from app.services.research_tasks.coordinator import _lock_active_owner
+    from app.services.research_tasks.coordinator import TaskError, _lock_active_owner
     if not await _lock_active_owner(db, task.user_id):
         raise ControlDeferred("task_control_owner_inactive", "The task owner is not active")
     await db.refresh(task)
     if task.execution_protocol not in SUPPORTED_EXECUTION_PROTOCOLS:
         raise ControlDeferred("task_control_protocol_unavailable", "This control stage requires its matching task coordinator")
-    audit = await _bound_audit(db, task, audit_id)
+    task_id = task.id
+    try:
+        audit = await _bound_audit(db, task, audit_id)
+    except TaskError as exc:
+        await _refuse_admission(db, task_id, phase, attempt_id, exc)
     if phase == "finalization" and (not audit.machine_support_eligible or audit.review_status != "APPROVED"):
         # Preserve the existing readiness error without allocating a control
         # execution while waiting for an independent human review.
@@ -279,7 +314,10 @@ async def run(db, *, audit_id, phase, operation, attempt_id=None, cached_operati
         if inflight and inflight.get("phase") == phase and inflight.get("audit_id") == str(audit_id):
             await _recover_committed(db, task, inflight)
         return result
-    claim = await _admit(db, task.id, phase, audit_id, attempt_id)
+    try:
+        claim = await _admit(db, task_id, phase, audit_id, attempt_id)
+    except TaskError as exc:
+        await _refuse_admission(db, task_id, phase, attempt_id, exc)
     db.info["research_task_control_claim"] = claim
     db.info["research_task_control_attempt_id"] = attempt_id
     try:

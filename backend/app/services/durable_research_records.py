@@ -597,6 +597,52 @@ def load_job(
         return None
 
 
+def job_is_task_governed(job_id: str) -> bool:
+    """Whether an executable research task governs this job's result.
+
+    Synchronous counterpart of the lookup in
+    ``research_tasks.projection.managed_job_release``: an explicit record
+    link, else an Alpha-1 execution reference. Chat job tools use it so that
+    the decision does not depend on the job's ``background_backend`` label.
+    A failed read reports ``False``; the label check in the caller still
+    covers inline task jobs.
+    """
+    from app.models.task_records import (
+        ResearchTask,
+        ResearchTaskExecutionRef,
+        ResearchTaskRecordLink,
+        ResearchTaskStep,
+    )
+
+    try:
+        with Session(_engine()) as db:
+            task_id = db.execute(
+                select(ResearchTaskRecordLink.task_id)
+                .where(
+                    ResearchTaskRecordLink.record_kind == "job",
+                    ResearchTaskRecordLink.record_id == str(job_id),
+                )
+                .limit(1)
+            ).scalar_one_or_none()
+            if task_id is None:
+                task_id = db.execute(
+                    select(ResearchTaskStep.task_id)
+                    .join(
+                        ResearchTaskExecutionRef,
+                        ResearchTaskExecutionRef.step_id == ResearchTaskStep.id,
+                    )
+                    .where(ResearchTaskExecutionRef.job_id == str(job_id))
+                    .limit(1)
+                ).scalar_one_or_none()
+            if task_id is None:
+                return False
+            task = db.get(ResearchTask, task_id)
+            return task is not None and task.mode == "execute"
+    except Exception as exc:
+        logger.debug("research-task link read failed: %s", exc)
+        return False
+
+
 def _datetime_from_value(value: Any, *, allow_none: bool = False) -> datetime | None:
     if value in (None, ""):
         return None if allow_none else datetime.now(timezone.utc)

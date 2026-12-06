@@ -12,7 +12,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -553,6 +553,37 @@ async def delete_claim_audit(
     )
     if audit is None:
         raise HTTPException(status_code=404, detail="Claim Audit not found")
+    # A research task keeps owner-validated links to this Audit, its child
+    # jobs and attempts. Removing them underneath the task left dangling
+    # links that failed every task view; like retry and cancel, the record
+    # is governed through its task.
+    from app.models.task_records import ResearchTaskRecordLink
+
+    linked_job_ids = [str(job_id) for job_id in (audit.child_job_ids or [])]
+    task_link_id = await db.scalar(
+        select(ResearchTaskRecordLink.id)
+        .where(
+            or_(
+                and_(
+                    ResearchTaskRecordLink.record_kind == "audit",
+                    ResearchTaskRecordLink.record_id == str(audit.id),
+                ),
+                and_(
+                    ResearchTaskRecordLink.record_kind == "job",
+                    ResearchTaskRecordLink.record_id.in_(linked_job_ids),
+                ),
+            )
+        )
+        .limit(1)
+    )
+    if task_link_id is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This Claim Audit is an original record of a research task and "
+                "cannot be deleted separately"
+            ),
+        )
     if audit.lifecycle_status in {"QUEUED", "RUNNING"}:
         raise HTTPException(
             status_code=409,

@@ -5,6 +5,7 @@ Evidence Pack signing is implemented here. Those remain in their existing lane.
 """
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import timezone
 from sqlalchemy import select
@@ -16,6 +17,8 @@ from app.models.worker_records import ScienceExecutionAttempt
 from app.models.workspace_records import SourceDocument, SourceExtraction
 from app.services.research_tasks.budgets import SUPPORTED_EXECUTION_PROTOCOLS, worker_elapsed_usage
 from app.services.research_tasks.projection import link_record
+
+logger = logging.getLogger(__name__)
 
 
 def registry_binding(inputs):
@@ -264,3 +267,6 @@ async def run_existing_control_once(session_factory):
                     await mark_union3_verification_withheld(db, attempt_id=attempt_id, code=exc.code)
             # Infrastructure unavailability does not become a scientific verdict.
             # The task retains the original pending state for subsequent scans.
+        except Exception as exc:
+            # One Audit's control stage must not end recovery for the others.
+            logger.warning("Union3 control recovery skipped audit %s (%s)", audit_id, type(exc).__name__)

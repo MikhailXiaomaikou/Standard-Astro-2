@@ -34,7 +34,13 @@ from app.services.research_tasks.budgets import PROTOCOL, SUPPORTED_EXECUTION_PR
 
 logger = logging.getLogger(__name__)
 ACTIVE = {"queued", "running", "cancel_requested"}
+TERMINAL = {"completed", "failed", "cancelled"}
 LEASE_SECONDS = 300
+# One account may not occupy the whole shared queue (the scan window is 10).
+MAX_ACTIVE_TASKS_PER_OWNER = 5
+# One scan looks past tasks that stay queued without being claimable, up to
+# this many windows, so they cannot hold the head of the queue.
+SCAN_LOOKAHEAD_WINDOWS = 20
 
 
 class TaskError(Exception):
@@ -84,11 +90,14 @@ def _date(value: datetime | None) -> str | None:
     return value.isoformat()
 
 
-async def owned_task(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid.UUID) -> ResearchTask:
+async def owned_task(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid.UUID, *, validate_context: bool = True) -> ResearchTask:
     row = await db.scalar(select(ResearchTask).where(ResearchTask.id == task_id, ResearchTask.user_id == owner_id))
     if row is None:
         raise TaskError(404, "Research task not found")
-    await _validate_context(db, row)
+    if validate_context:
+        # Read-only views pass False: serialize_task reports a broken binding
+        # as a withheld terminal view instead of hiding the owner's own task.
+        await _validate_context(db, row)
     return row
 
 
@@ -99,10 +108,39 @@ async def _validate_context(db, task):
             raise TaskError(409, "Task workspace ownership is invalid")
     if task.chat_session_id:
         session = await db.get(ChatSession, task.chat_session_id)
-        if session is None or session.user_id != task.user_id:
+        if session is None:
+            raise TaskError(409, "Linked chat session was deleted; this task can no longer run. Create a new task to continue")
+        if session.user_id != task.user_id:
             raise TaskError(409, "Task chat session ownership is invalid")
         if session.workspace_id and session.workspace_id != task.workspace_id:
             raise TaskError(409, "Task chat and workspace binding changed")
+
+
+async def release_chat_session(db: AsyncSession, owner_id: uuid.UUID, session_id: uuid.UUID) -> None:
+    """Run inside the transaction that deletes a chat, before its row is removed.
+
+    An unfinished task is never silently detached: the deletion is refused, as
+    for a running Claim Audit. A finished task keeps its accepted records and
+    only loses the chat reference, with one event recording why.
+    """
+    # The same owner lock as create_task: no task can bind this chat concurrently.
+    if not await _lock_active_owner(db, owner_id):
+        raise TaskError(403, "Account is not active")
+    rows = list(await db.scalars(select(ResearchTask).where(ResearchTask.chat_session_id == session_id)))
+    if any(row.mode == "execute" and row.status not in TERMINAL for row in rows):
+        raise TaskError(409, "Cancel or finish the research tasks linked to this chat before deleting it")
+    for row in rows:
+        await _transition(db, row, row.version, "task.chat_session_deleted", chat_session_id=None,
+                          payload={"chat_session_id": str(session_id)})
+
+
+async def _require_queue_capacity(db: AsyncSession, task: ResearchTask) -> None:
+    """Caller holds the owner lock, so concurrent starts cannot exceed the cap."""
+    active = await db.scalar(select(func.count()).select_from(ResearchTask).where(
+        ResearchTask.user_id == task.user_id, ResearchTask.mode == "execute",
+        ResearchTask.status.in_(ACTIVE), ResearchTask.id != task.id))
+    if int(active or 0) >= MAX_ACTIVE_TASKS_PER_OWNER:
+        raise TaskError(429, "Research task active-work limit reached; wait for a queued task to finish or cancel it")
 
 
 async def has_unconfirmed_execution(db, task):
@@ -142,11 +180,28 @@ async def _lock_active_owner(db: AsyncSession, owner_id: uuid.UUID) -> bool:
     return not await asyncio.to_thread(external_deletion_tombstone_exists, owner_id)
 
 
+def _input_error_message(exc: ValueError) -> str:
+    """Refusal text for rejected plan inputs, with the validator's own reason.
+
+    A scientific refusal (for example two anchors fitted from one publication)
+    is only actionable when the reason reaches the user.
+    """
+    generic = "Inputs do not match this task's scientific workflow"
+    errors = getattr(exc, "errors", None)
+    if not callable(errors):
+        return generic
+    try:
+        reason = str(errors()[0].get("msg") or "").removeprefix("Value error, ").strip()
+    except Exception:
+        return generic
+    return f"{generic}: {reason[:400]}" if reason else generic
+
+
 async def _add_plan(db: AsyncSession, task: ResearchTask, inputs: dict, version: int) -> None:
     try:
         inputs = normalize_inputs(task.workflow, inputs)
     except ValueError as exc:
-        raise TaskError(422, "Inputs do not match this task's scientific workflow") from exc
+        raise TaskError(422, _input_error_message(exc)) from exc
     definitions = step_definitions(task.workflow, inputs, title=task.title)
     try:
         manifest = runtime_manifest(task.workflow)
@@ -281,6 +336,7 @@ async def start_task(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid.UUID, 
     _require_executable(task)
     if task.status != "draft":
         raise TaskError(409, "Only a draft plan can be started")
+    await _require_queue_capacity(db, task)
     step = await _current_step(db, task)
     await _validate_plan(db, task, step)
     await _transition(db, task, expected_version, "task.queued", status="queued", error=None)
@@ -328,6 +384,7 @@ async def retry_task(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid.UUID, 
         _require_executable(task)
     if task.status not in {"failed", "cancelled"} and not (task.status == "completed" and control_retry_available(task)):
         raise TaskError(409, "Only failed or cancelled tasks can be retried")
+    await _require_queue_capacity(db, task)
     step = await _current_step(db, task)
     await _validate_plan(db, task, step)
     if task.workflow == "union3_registered":
@@ -341,10 +398,18 @@ async def retry_task(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid.UUID, 
 
 
 async def serialize_task(db: AsyncSession, task: ResearchTask, *, detailed: bool = True) -> dict:
-    await _validate_context(db, task)
-    from app.services.research_tasks.projection import project_task
-    projection, records = await project_task(db, task, task.current_plan_version)
-    executable = (task.mode == "execute" and task.execution_protocol in SUPPORTED_EXECUTION_PROTOCOLS
+    from app.services.research_tasks.projection import project_task, withheld_projection
+    integrity_error = None
+    try:
+        await _validate_context(db, task)
+        projection, records = await project_task(db, task, task.current_plan_version)
+    except TaskError as exc:
+        # One broken binding (deleted chat, missing original record) must not
+        # hide the owner's task or fail their whole list. Lifecycle stays
+        # visible as terminal; every scientific field is withheld.
+        integrity_error = exc.message
+        projection, records = withheld_projection(task, integrity_error, TERMINAL)
+    executable = (integrity_error is None and task.mode == "execute" and task.execution_protocol in SUPPORTED_EXECUTION_PROTOCOLS
                   and settings.research_tasks_execution_enabled and settings.research_tasks_intake_enabled
                   and (not exhausted(task) or control_retry_available(task)) and (task.workflow != "union3_registered" or settings.research_tasks_union3_enabled))
     can_retry = task.status in {"failed", "cancelled"}
@@ -355,10 +420,12 @@ async def serialize_task(db: AsyncSession, task: ResearchTask, *, detailed: bool
         pending = "union3_execution_disabled"
     if task.mode == "execute" and task.execution_protocol not in SUPPORTED_EXECUTION_PROTOCOLS and task.status not in {"completed", "cancelled", "failed"}:
         pending = "execution_protocol_unavailable"
+    if integrity_error is not None:
+        pending = "task_context_invalid"
     result = {"id": str(task.id), "title": task.title, "goal": task.goal, "workflow": task.workflow,
               "status": projection.pop("projected_status"), "version": task.version, "current_plan_version": task.current_plan_version,
               **projection, "can_start": executable and task.status == "draft",
-              "can_cancel": task.mode == "execute" and task.execution_protocol in SUPPORTED_EXECUTION_PROTOCOLS and task.status in {"draft", "queued", "running", "waiting_for_input"},
+              "can_cancel": integrity_error is None and task.mode == "execute" and task.execution_protocol in SUPPORTED_EXECUTION_PROTOCOLS and task.status in {"draft", "queued", "running", "waiting_for_input"},
               "can_retry": executable and can_retry, "stop_confirmed": task.stop_confirmed,
               "workspace_id": str(task.workspace_id) if task.workspace_id else None,
               "chat_session_id": str(task.chat_session_id) if task.chat_session_id else None,
@@ -366,7 +433,7 @@ async def serialize_task(db: AsyncSession, task: ResearchTask, *, detailed: bool
               "budget": {"limits": task.budget_limits or {}, "usage": {key: value for key, value in (task.budget_usage or {}).items()
                   if key in {"attempts", "elapsed_seconds", "model_calls", "tokens", "primary_elapsed_seconds", "control_elapsed_seconds",
                              "verification_attempts", "finalization_attempts", "control_time_unconfirmed"}}}, "pending_reason": pending,
-              "error": task.error, "created_at": _date(task.created_at), "updated_at": _date(task.updated_at),
+              "error": integrity_error or task.error, "created_at": _date(task.created_at), "updated_at": _date(task.updated_at),
               "plans": [], "steps": [], "executions": []}
     if not detailed:
         return result
@@ -491,19 +558,37 @@ async def historical_result(db: AsyncSession, owner_id: uuid.UUID, task_id: uuid
             "result": results[-1]["result"], "step_results": results}
 
 
+async def _withhold_unrecoverable(db: AsyncSession, task: ResearchTask, message: str, step: ResearchTaskStep | None = None) -> None:
+    """Terminal, visible and retryable once repaired; never a silent queue resident."""
+    await _transition(db, task, task.version, "task.integrity_failed", status="failed", error=message)
+    if step is None:
+        step = await db.scalar(select(ResearchTaskStep).where(ResearchTaskStep.task_id == task.id,
+            ResearchTaskStep.plan_version == task.current_plan_version, ResearchTaskStep.status != "completed")
+            .order_by(ResearchTaskStep.position).limit(1))
+    if step is not None:
+        step.status, step.error = "failed", message
+    await db.commit()
+
+
 async def _claim(db: AsyncSession, task_id: uuid.UUID) -> dict | None:
     task = await db.get(ResearchTask, task_id)
     if task is None or task.status != "queued":
         return None
     if not await _lock_active_owner(db, task.user_id):
         return None
-    await _validate_context(db, task)
     if task.mode != "execute":
         return None
     if task.execution_protocol not in SUPPORTED_EXECUTION_PROTOCOLS:
         if task.pending_reason != "execution_protocol_unavailable":
             await _transition(db, task, task.version, "task.pending", pending_reason="execution_protocol_unavailable")
             await db.commit()
+        return None
+    try:
+        await _validate_context(db, task)
+    except TaskError as exc:
+        # Waiting cannot repair a deleted chat or a foreign binding. Leaving the
+        # task queued would hold a slot of the shared scan window forever.
+        await _withhold_unrecoverable(db, task, exc.message)
         return None
     if exhausted(task):
         await _transition(db, task, task.version, "task.budget_exhausted", status="failed", pending_reason="task_budget_exhausted",
@@ -515,8 +600,9 @@ async def _claim(db: AsyncSession, task_id: uuid.UUID) -> dict | None:
         await reconcile(db, task)
         await db.commit()
         return None
-    step = await _current_step(db, task)
+    step = None
     try:
+        step = await _current_step(db, task)
         await _validate_plan(db, task, step)
         predecessors = await _predecessors(db, task, step)
         if task.workflow == "desi_dr2_bao_lcdm" and predecessors:
@@ -526,9 +612,7 @@ async def _claim(db: AsyncSession, task_id: uuid.UUID) -> dict | None:
                 raise TaskError(409, "Research planner scope does not match the fixed DESI DR2 BAO-only LCDM task")
         args = await _bound_input(db, task, step, predecessors)
     except TaskError as exc:
-        await _transition(db, task, task.version, "task.integrity_failed", status="failed", error=exc.message)
-        step.status, step.error = "failed", exc.message
-        await db.commit()
+        await _withhold_unrecoverable(db, task, exc.message, step)
         return None
     token = str(uuid.uuid4())
     stamp = now()
@@ -649,6 +733,10 @@ async def recover_expired(db: AsyncSession) -> int:
             recovered += 1
         except TaskError:
             await db.rollback()
+        except Exception as exc:
+            # One unreadable row must not stop lease recovery for the others.
+            await db.rollback()
+            logger.warning("Lease recovery skipped research task %s (%s)", task_id, type(exc).__name__)
     return recovered
 
 
@@ -658,65 +746,121 @@ async def _execute(claim: dict) -> dict:
                               python_session_id="research-task-" + str(claim["task_id"]))
 
 
+_FORMAL_SCAN_MAX_ACTIVE = 1000
+_FORMAL_SCAN_CURSOR = 0
+
+
+def _rotating_window(ids: list, limit: int, cursor: int) -> tuple[list, int]:
+    """A bounded slice of ``ids`` that advances every scan.
+
+    Union3 tasks can wait for input indefinitely; a fixed "first N" window
+    would let N long-lived tasks starve every newer one.
+    """
+    if limit <= 0 or len(ids) <= limit:
+        return list(ids), 0
+    start = cursor % len(ids)
+    return (ids + ids)[start:start + limit], (start + limit) % len(ids)
+
+
 async def run_pending_once(session_factory, *, executor: Callable[[dict], Awaitable[dict]] | None = None, limit: int = 10) -> int:
-    """Run bounded workflow steps; safe to call from multiple processes."""
+    """Run bounded workflow steps; safe to call from multiple processes.
+
+    Every task is handled in isolation: one task that cannot be reconciled,
+    claimed or finished never ends the scan for the tasks of other owners.
+    """
+    global _FORMAL_SCAN_CURSOR
     async with session_factory() as db:
         await recover_expired(db)
-        formal_ids = list(await db.scalars(select(ResearchTask.id).where(ResearchTask.mode == "execute",
+        active_formal_ids = list(await db.scalars(select(ResearchTask.id).where(ResearchTask.mode == "execute",
             ResearchTask.execution_protocol.in_(SUPPORTED_EXECUTION_PROTOCOLS), ResearchTask.workflow == "union3_registered",
-            ResearchTask.status.in_({"queued", "running", "cancel_requested", "waiting_for_input"})).limit(limit)))
+            ResearchTask.status.in_({"queued", "running", "cancel_requested", "waiting_for_input"}))
+            .order_by(ResearchTask.created_at, ResearchTask.id).limit(_FORMAL_SCAN_MAX_ACTIVE)))
+    formal_ids, _FORMAL_SCAN_CURSOR = _rotating_window(active_formal_ids, limit, _FORMAL_SCAN_CURSOR)
     if formal_ids:
         from app.services.research_tasks.formal import reconcile, run_existing_control_once
         for task_id in formal_ids:
             try:
-                async with session_factory() as db:
-                    task = await db.get(ResearchTask, task_id)
-                    if task and await _lock_active_owner(db, task.user_id):
-                        await db.refresh(task)
-                        await reconcile(db, task)
-                        await db.commit()
-            except TaskError as exc:
-                if exc.message.startswith("Task changed;"):
-                    continue
-                async with session_factory() as db:
-                    task = await db.get(ResearchTask, task_id)
-                    if task and await _lock_active_owner(db, task.user_id):
-                        await _transition(db, task, task.version, "task.integrity_failed", status="failed", error=exc.message)
-                        await db.commit()
-        await run_existing_control_once(session_factory)
-    async with session_factory() as db:
-        ids = list(await db.scalars(select(ResearchTask.id).where(ResearchTask.status == "queued",
-            ResearchTask.workflow != "union3_registered", ResearchTask.mode == "execute").order_by(ResearchTask.created_at).limit(limit)))
-    completed = 0
-    for task_id in ids:
-        try:
-            async with session_factory() as db:
-                claim = await _claim(db, task_id)
-            if claim is None:
-                continue
-            try:
-                result = await asyncio.wait_for((executor or _execute)(claim), timeout=claim.get("timeout_seconds", 240))
-                error, physical_stop_confirmed = None, True
-            except asyncio.CancelledError:
-                # Preserve running state for lease recovery; no false stop confirmation.
-                raise
-            except Exception as exc:
-                logger.warning("Research task execution failed (%s)", type(exc).__name__)
-                result, error = None, "Tool execution failed: " + type(exc).__name__
-                physical_stop_confirmed = not isinstance(exc, TimeoutError)
-            # A cancel request may race with completion. Retry only the database
-            # acceptance; never execute the scientific tool a second time here.
-            for attempt in range(3):
                 try:
                     async with session_factory() as db:
-                        completed += int(await _finish(db, claim, result, error, physical_stop_confirmed=physical_stop_confirmed))
-                    break
+                        task = await db.get(ResearchTask, task_id)
+                        if task and await _lock_active_owner(db, task.user_id):
+                            await db.refresh(task)
+                            await reconcile(db, task)
+                            await db.commit()
                 except TaskError as exc:
-                    if exc.status_code != 409 or attempt == 2:
-                        raise
-        except TaskError as exc:
-            if exc.status_code != 409:
+                    if exc.message.startswith("Task changed;"):
+                        continue
+                    async with session_factory() as db:
+                        task = await db.get(ResearchTask, task_id)
+                        if task and await _lock_active_owner(db, task.user_id):
+                            await _transition(db, task, task.version, "task.integrity_failed", status="failed", error=exc.message)
+                            await db.commit()
+            except asyncio.CancelledError:
                 raise
+            except Exception as exc:
+                logger.warning("Union3 task %s was skipped by this scan (%s)", task_id, type(exc).__name__)
+        try:
+            await run_existing_control_once(session_factory)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Control recovery belongs to the Union3 lane; inline tasks of
+            # every other owner must still be claimed below.
+            logger.exception("Union3 control recovery failed; inline tasks continue")
+    queued = (ResearchTask.status == "queued", ResearchTask.workflow != "union3_registered", ResearchTask.mode == "execute")
+    completed = claimed = 0
+    seen: set[uuid.UUID] = set()
+    for _window in range(SCAN_LOOKAHEAD_WINDOWS):
+        async with session_factory() as db:
+            # Tasks this scan already examined that are still queued (inactive
+            # owner, other protocol, a transient error) are stepped over, so
+            # they cannot keep later tasks out of the window.
+            lingering = int(await db.scalar(select(func.count()).select_from(ResearchTask)
+                                            .where(ResearchTask.id.in_(seen), *queued)) or 0) if seen else 0
+            page = list(await db.scalars(select(ResearchTask.id).where(*queued)
+                .order_by(ResearchTask.created_at, ResearchTask.id).offset(lingering).limit(limit)))
+        fresh = [task_id for task_id in page if task_id not in seen]
+        for task_id in fresh:
+            if claimed >= limit:
+                break
+            seen.add(task_id)
+            try:
+                async with session_factory() as db:
+                    claim = await _claim(db, task_id)
+                if claim is None:
+                    continue
+                claimed += 1
+                try:
+                    result = await asyncio.wait_for((executor or _execute)(claim), timeout=claim.get("timeout_seconds", 240))
+                    error, physical_stop_confirmed = None, True
+                except asyncio.CancelledError:
+                    # Preserve running state for lease recovery; no false stop confirmation.
+                    raise
+                except Exception as exc:
+                    logger.warning("Research task execution failed (%s)", type(exc).__name__)
+                    result, error = None, "Tool execution failed: " + type(exc).__name__
+                    physical_stop_confirmed = not isinstance(exc, TimeoutError)
+                # A cancel request may race with completion. Retry only the database
+                # acceptance; never execute the scientific tool a second time here.
+                for attempt in range(3):
+                    try:
+                        async with session_factory() as db:
+                            completed += int(await _finish(db, claim, result, error, physical_stop_confirmed=physical_stop_confirmed))
+                        break
+                    except TaskError as exc:
+                        if exc.status_code != 409 or attempt == 2:
+                            raise
+            except asyncio.CancelledError:
+                raise
+            except TaskError as exc:
+                if exc.status_code != 409:
+                    logger.warning("Research task %s was skipped by this scan (%s)", task_id, exc.message)
+            except Exception as exc:
+                # Infrastructure trouble is not a verdict on the task: it stays
+                # queued for the next scan while the other tasks proceed.
+                logger.warning("Research task %s could not be processed in this scan (%s)", task_id, type(exc).__name__)
+        if claimed >= limit or not fresh or len(page) < limit:
+            break
     return completed
 
 

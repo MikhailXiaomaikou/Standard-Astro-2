@@ -54,7 +54,8 @@ async def create_task(command: TaskCreate, db: AsyncSession = Depends(get_db), u
 
 @router.get("/{task_id}", response_model=TaskView)
 async def get_task(task_id: uuid.UUID, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    return await _command(db, tasks.serialize_task, await _command(db, tasks.owned_task, user.id, task_id))
+    # A broken chat/record binding is reported inside the view, not as an error.
+    return await _command(db, tasks.serialize_task, await _command(db, tasks.owned_task, user.id, task_id, validate_context=False))
 
 
 @router.post("/{task_id}/plans", response_model=TaskView)
@@ -80,7 +81,7 @@ async def retry_task(task_id: uuid.UUID, command: VersionCommand, db: AsyncSessi
 @router.get("/{task_id}/events", response_model=TaskEventList)
 async def task_events(task_id: uuid.UUID, after_seq: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500),
                       db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    await _command(db, tasks.owned_task, user.id, task_id)
+    await _command(db, tasks.owned_task, user.id, task_id, validate_context=False)
     rows = (await db.scalars(select(ResearchTaskEvent).where(ResearchTaskEvent.task_id == task_id, ResearchTaskEvent.seq > after_seq)
                             .order_by(ResearchTaskEvent.seq).limit(limit))).all()
     return {"items": [{"seq": row.seq, "kind": row.kind, "state_version": row.state_version,

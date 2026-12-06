@@ -2,11 +2,13 @@
 
 import asyncio
 import contextlib
+import hashlib
 import inspect
 import json
 import logging
 import os
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -50,6 +52,7 @@ from app.services.agent_runtime.runtime_config import _is_tool_inventory_request
 
 from app.services.agent_runtime.sse import _SSE_FIELD_BIBCODES_PER_COLUMN  # noqa: F401
 from app.services.agent_runtime.sse import _bounded_provenance_for_sse  # noqa: F401
+from app.services.agent_runtime.sse import _event_with_displayable_tool_name
 from app.services.agent_runtime.sse import _slim_tool_result_for_sse  # noqa: F401
 from app.services.agent_runtime.sse import _trim_large_tool_results  # noqa: F401
 
@@ -1010,7 +1013,12 @@ async def chat_message_stream(
         # Render closes the SSE stream on idle timeout, seen as "response stream
         # closed before any content was received". Guard with an 8 s poll + status events.
         _prime_task = _aio.create_task(
-            _prime_python_session_from_history(req.messages, python_session_id)
+            _prime_python_session_from_history(
+                req.messages,
+                python_session_id,
+                user_id=owner_id,
+                chat_session_id=chat_session_id,
+            )
         )
         _prime_start = _time_mod.monotonic()
         while not _prime_task.done():
@@ -1069,6 +1077,7 @@ async def chat_message_stream(
             audit_trail: list[dict] = []
 
             async def _emit(evt: dict) -> None:
+                evt = _event_with_displayable_tool_name(evt)
                 # R7 — persist a capped copy of the event for post-hoc audit.
                 try:
                     audit_entry = dict(evt)
@@ -1326,7 +1335,11 @@ async def simulate_stream_failure(request: Request):
     """Dev-only SSE failure fixture for frontend regression tests."""
     from starlette.responses import StreamingResponse
 
-    if os.getenv("ENV") == "production" and not os.getenv("ALLOW_STREAM_DEBUG_ENDPOINT"):
+    # Compare the normalised environment: the raw variable also spells
+    # production as "prod" or with different case/whitespace.
+    from app.config import is_production
+
+    if is_production() and not os.getenv("ALLOW_STREAM_DEBUG_ENDPOINT"):
         raise HTTPException(status_code=404, detail="Not found")
 
     async def generate():
@@ -1450,8 +1463,28 @@ def _prime_adql_context_cache(context: dict | None, python_session_id: str) -> N
     store_adql_result_set(python_session_id, _mark_client_restored(result_set))
 
 
-def _extract_successful_python_history(messages: list[ChatMessage]) -> list[str]:
-    code_blocks: list[str] = []
+_PYTHON_REPLAY_MODES = frozenset({"fast", "normal", "slow"})
+_PYTHON_REPLAY_DATA_SOURCE_MAX_LEN = 512
+# History each live session was last rebuilt from, so an unchanged history is
+# not executed again on every request. Oldest entries are dropped first.
+_PYTHON_REPLAY_SIGNATURES: dict[str, str] = {}
+_PYTHON_REPLAY_SIGNATURES_MAX = 512
+# One rebuild per session at a time; entries vanish when no request holds them.
+_PYTHON_REPLAY_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
+
+
+def _extract_successful_python_history(messages: list[ChatMessage]) -> list[dict[str, str]]:
+    """Return the run_python inputs of earlier successful calls, newest window only.
+
+    The history is request data, so it is bounded to what a live session keeps
+    for replay (block count and total code size); the oldest blocks go first.
+    """
+    from app.services.code_executor import (
+        MAX_SESSION_CODE_BLOCKS,
+        MAX_SESSION_CODE_PREFIX_BYTES,
+    )
+
+    tool_inputs: list[dict[str, str]] = []
     for message in messages:
         if message.role != "assistant" or not message.actions:
             continue
@@ -1467,23 +1500,114 @@ def _extract_successful_python_history(messages: list[ChatMessage]) -> list[str]
             if not isinstance(tool_input, dict):
                 continue
             code = tool_input.get("code")
-            if isinstance(code, str) and code.strip():
-                code_blocks.append(code)
-    return code_blocks
+            if not isinstance(code, str) or not code.strip():
+                continue
+            replay_input = {"code": code}
+            data_source = tool_input.get("data_source")
+            if (
+                isinstance(data_source, str)
+                and data_source.strip()
+                and len(data_source) <= _PYTHON_REPLAY_DATA_SOURCE_MAX_LEN
+            ):
+                replay_input["data_source"] = data_source
+            mode = tool_input.get("mode")
+            if isinstance(mode, str) and mode in _PYTHON_REPLAY_MODES:
+                replay_input["mode"] = mode
+            tool_inputs.append(replay_input)
+
+    bounded: list[dict[str, str]] = []
+    total_bytes = 0
+    for replay_input in reversed(tool_inputs):
+        total_bytes += len(replay_input["code"].encode("utf-8"))
+        if len(bounded) >= MAX_SESSION_CODE_BLOCKS or total_bytes > MAX_SESSION_CODE_PREFIX_BYTES:
+            break
+        bounded.append(replay_input)
+    bounded.reverse()
+    return bounded
 
 
-async def _prime_python_session_from_history(messages: list[ChatMessage], python_session_id: str) -> None:
+def _run_python_offered() -> bool:
+    """Whether this deployment exposes run_python at all.
+
+    Deliberately not the per-turn routed toolset: a turn routed to an agent
+    without run_python must still restore the session, because a later turn of
+    the same chat can use it.
+    """
+    from app.services.ai_tools import exposed_tool_names
+
+    return "run_python" in exposed_tool_names()
+
+
+async def _prime_python_session_from_history(
+    messages: list[ChatMessage],
+    python_session_id: str,
+    *,
+    user_id: str | None = None,
+    chat_session_id: str | None = None,
+) -> None:
+    """Rebuild a Python session from the run_python calls recorded in the chat.
+
+    The history arrives in the request body, i.e. it is untrusted code. It is
+    replayed only for an authenticated caller on a deployment that exposes run_python,
+    and each block goes through the live tool entry point, so it meets the same
+    data-source contract and account checks as a model-issued call and runs off
+    the event loop. Anonymous namespaces are per request and are never rebuilt.
+    """
     if not python_session_id or python_session_id == "default":
         return
-    code_blocks = _extract_successful_python_history(messages)
-    if not code_blocks:
+    if not user_id or not _run_python_offered():
+        return
+    tool_inputs = _extract_successful_python_history(messages)
+    if not tool_inputs:
         return
 
-    from app.services.code_executor import replay_session_history
+    from app.services.ai_tools import execute_tool
+    from app.services.code_executor import clear_session_vars, has_session_state
 
-    maybe = replay_session_history(python_session_id, code_blocks)
-    if inspect.isawaitable(maybe):
-        await maybe
+    signature = hashlib.sha256(
+        json.dumps(tool_inputs, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    lock = _PYTHON_REPLAY_LOCKS.get(python_session_id)
+    if lock is None:
+        lock = _PYTHON_REPLAY_LOCKS[python_session_id] = asyncio.Lock()
+    async with lock:
+        if (
+            has_session_state(python_session_id)
+            and _PYTHON_REPLAY_SIGNATURES.get(python_session_id) == signature
+        ):
+            return
+        _PYTHON_REPLAY_SIGNATURES.pop(python_session_id, None)
+        clear_session_vars(python_session_id)
+        rebuilt = False
+        try:
+            for tool_input in tool_inputs:
+                result = await execute_tool(
+                    "run_python",
+                    tool_input,
+                    python_session_id=python_session_id,
+                    user_id=user_id,
+                    chat_session_id=chat_session_id,
+                    _python_session_scope_is_trusted=True,
+                )
+                if not (isinstance(result, dict) and result.get("success") is True):
+                    logger.warning(
+                        "Stopped session-history replay for %s at a refused or failed block: %s",
+                        python_session_id,
+                        result.get("error_class") if isinstance(result, dict) else type(result).__name__,
+                    )
+                    return
+            rebuilt = True
+        except Exception:
+            # As before, a history that cannot be replayed must not fail the chat turn.
+            logger.warning("Session-history replay failed for %s", python_session_id, exc_info=True)
+            return
+        finally:
+            if not rebuilt:
+                # Never leave a partially rebuilt session behind.
+                clear_session_vars(python_session_id)
+        while len(_PYTHON_REPLAY_SIGNATURES) >= _PYTHON_REPLAY_SIGNATURES_MAX:
+            _PYTHON_REPLAY_SIGNATURES.pop(next(iter(_PYTHON_REPLAY_SIGNATURES)))
+        _PYTHON_REPLAY_SIGNATURES[python_session_id] = signature
 
 
 def _build_agent_handoff_message(handoff) -> str:
@@ -2398,7 +2522,12 @@ async def chat_message(
     )
     await _register_active_python_session(str(user.id), python_session_id, db)
     _prime_adql_context_cache(req.context, python_session_id)
-    await _prime_python_session_from_history(req.messages, python_session_id)
+    await _prime_python_session_from_history(
+        req.messages,
+        python_session_id,
+        user_id=str(user.id),
+        chat_session_id=chat_session_id,
+    )
 
     try:
         response = await _run_orchestrated_chat(
@@ -2979,8 +3108,28 @@ async def delete_chat_session(
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
 
+    # Research tasks validate their chat binding on every view and claim. A
+    # chat removed underneath them used to leave orphans that failed the
+    # owner's task list and held the shared queue.
+    from sqlalchemy.exc import IntegrityError
+    from app.services.research_tasks import coordinator as research_tasks
+
+    try:
+        await research_tasks.release_chat_session(db, user.id, sid)
+    except research_tasks.TaskError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
     await db.delete(session)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        # Databases that enforce foreign keys refuse while durable research
+        # records still reference this chat; report that instead of a 500.
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="This chat is still referenced by durable research records and cannot be deleted",
+        ) from exc
     return {"deleted": True}
 
 

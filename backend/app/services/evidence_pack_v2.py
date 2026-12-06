@@ -16,7 +16,7 @@ import stat
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -52,6 +52,8 @@ EVIDENCE_PACK_V2_ARCHIVE_FILES = (
 )
 EVIDENCE_PACK_V2_MAX_ARCHIVE_BYTES = 25 * 1024 * 1024
 EVIDENCE_PACK_V2_MAX_EXPANDED_BYTES = 50 * 1024 * 1024
+# Tolerated difference between the signer's clock and the verifier's clock.
+EVIDENCE_PACK_V2_CLOCK_SKEW_SECONDS = 300
 _MAX_SAFE_JSON_INTEGER = 2**53 - 1
 
 
@@ -416,8 +418,14 @@ def verify_evidence_pack_v2(
     pack: bytes,
     *,
     trusted_keyring: Any,
+    now: datetime | None = None,
 ) -> EvidencePackV2Verification:
-    """Verify hashes, canonical manifest, detached signature, and key trust."""
+    """Verify hashes, canonical manifest, detached signature, and key trust.
+
+    ``now`` is the verification time (default: the current UTC time). It is
+    used only to refuse a signing time in the future for a key that has a
+    validity window.
+    """
 
     try:
         keyring = parse_evidence_keyring(trusted_keyring)
@@ -524,6 +532,21 @@ def verify_evidence_pack_v2(
                     )
                 ):
                     raise EvidencePackV2Error("evidence_v2_key_expired_for_pack")
+                # ``finalized_at`` is asserted by whoever holds the signing
+                # key, and an offline pack carries no independent timestamp.
+                # The verifier's clock is the only trusted bound: a signing
+                # time that has not happened yet cannot be genuine, so a key
+                # is never accepted ahead of its window. Backdating into the
+                # window of a retired key is NOT detectable here; a key that
+                # may have leaked must be marked "revoked", which rejects
+                # every pack it signed whatever time the pack claims.
+                verified_at = now if now is not None else datetime.now(timezone.utc)
+                if verified_at.tzinfo is None:
+                    verified_at = verified_at.replace(tzinfo=timezone.utc)
+                if signed_at > verified_at + timedelta(
+                    seconds=EVIDENCE_PACK_V2_CLOCK_SKEW_SECONDS
+                ):
+                    raise EvidencePackV2Error("evidence_v2_signing_time_in_future")
             return EvidencePackV2Verification(
                 valid=True,
                 code="ok",

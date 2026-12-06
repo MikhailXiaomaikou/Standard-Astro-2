@@ -1188,12 +1188,31 @@ class TestTeamEndpoints:
         token = create_access_token(user.id)
         return user, token
 
+    async def _befriend(self, app_client, requester_headers, accepter_token, accepter_email):
+        """Helper: an accepted friend request is the consent an invite needs.
+
+        2026-12 security audit: /api/team/invite no longer adds an account
+        that has not agreed, so the invite tests establish that consent first.
+        """
+        sent = await app_client.post(
+            "/api/team/friends/request",
+            json={"email": accepter_email},
+            headers=requester_headers,
+        )
+        assert sent.status_code == 200, sent.text
+        accepted = await app_client.post(
+            f"/api/team/friends/{sent.json()['id']}/accept",
+            headers={"Authorization": f"Bearer {accepter_token}"},
+        )
+        assert accepted.status_code == 200, accepted.text
+
     async def test_invite_works_during_beta(self, app_client, db_session):
         """During beta, all users can invite (tier check disabled)."""
         # Create users
         _user1_id, user1_token, _ = await self._register_user(app_client, "solo_owner")
-        _, _, invitee_email = await self._register_user(app_client, "invitee")
+        _, invitee_token, invitee_email = await self._register_user(app_client, "invitee")
         headers1 = {"Authorization": f"Bearer {user1_token}"}
+        await self._befriend(app_client, headers1, invitee_token, invitee_email)
 
         # Invite should succeed for any tier during beta
         resp = await app_client.post(
@@ -1212,7 +1231,8 @@ class TestTeamEndpoints:
         headers = {"Authorization": f"Bearer {owner_token}"}
 
         # Register a second user via the API
-        _, _, member_email = await self._register_user(app_client, "member")
+        _, member_token, member_email = await self._register_user(app_client, "member")
+        await self._befriend(app_client, headers, member_token, member_email)
 
         # Invite
         resp = await app_client.post(
@@ -1235,7 +1255,8 @@ class TestTeamEndpoints:
         owner, owner_token = await self._create_lab_user(db_session, "rmowner@astro.io")
         headers = {"Authorization": f"Bearer {owner_token}"}
 
-        _, _, remove_email = await self._register_user(app_client, "toremove")
+        _, remove_token, remove_email = await self._register_user(app_client, "toremove")
+        await self._befriend(app_client, headers, remove_token, remove_email)
 
         # Invite
         resp = await app_client.post(
@@ -1264,7 +1285,8 @@ class TestTeamEndpoints:
         owner, owner_token = await self._create_lab_user(db_session, "roleowner@astro.io")
         headers = {"Authorization": f"Bearer {owner_token}"}
 
-        _, _, role_email = await self._register_user(app_client, "roleuser")
+        _, role_token, role_email = await self._register_user(app_client, "roleuser")
+        await self._befriend(app_client, headers, role_token, role_email)
 
         # Invite as member
         resp = await app_client.post(
@@ -1673,7 +1695,12 @@ class TestChatMultiAgentRouting:
             runtime_session_ids.append(kwargs["python_session_id"])
             return {"reply": "ok", "actions": []}
 
-        with patch("app.api.chat._run_orchestrated_chat", new=fake_run_orchestrated_chat):
+        # History is replayed through the live run_python entry point, whose
+        # account check reads the durable engine; that engine does not see the
+        # per-test database (same reason as tests/test_e2e_full.py).
+        with patch("app.api.chat._run_orchestrated_chat", new=fake_run_orchestrated_chat), patch(
+            "app.services.account_deletion.account_runtime_is_active", return_value=True,
+        ):
             resp = await app_client.post(
                 "/api/chat/message",
                 headers={"Authorization": f"Bearer {test_user[1]}"},

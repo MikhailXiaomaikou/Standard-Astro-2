@@ -45,6 +45,13 @@ The script prints to stdout only and never writes files.
    a pack signed by a key that is not yet in the committed keyring cannot
    be verified offline.
 
+A key's validity window is checked against the pack's own `finalized_at`.
+The verifier additionally rejects a pack whose `finalized_at` is more than
+300 seconds ahead of the verifier's clock (`evidence_v2_signing_time_in_future`),
+so a key is never accepted before its window opens. The reverse is not
+detectable: a holder of a retired key can backdate a pack into that key's
+window. A key that may have leaked must therefore be revoked, not retired.
+
 ## Revoke a compromised key
 
 1. Set the record's `status` to `"revoked"` in both the committed keyring

@@ -81,6 +81,19 @@ async def original_records(db, task, plan_version=None):
     return items, records, steps
 
 
+def withheld_projection(task, reason, terminal_statuses):
+    """Lifecycle-only view of a task whose binding to its records is broken.
+
+    No original record is read and nothing scientific is released. A task that
+    was still open is shown as failed: it can never run in this state.
+    """
+    summary = ScientificSummary(status="integrity_failed", reasons=[str(reason)]).model_dump()
+    return ({"scientific_summary": summary, "scientific_status": summary["status"], "publication_ready": False,
+             "text_release": "withheld", "linked_records": [],
+             "projected_status": task.status if task.status in terminal_statuses else "failed"},
+            {"job": [], "audit": [], "attempt": [], "evidence_pack": []})
+
+
 def audit_summary(audit):
     return ScientificSummary(status=(audit.scientific_verdict or "unverified").lower(), source_kind="audit",
         source_id=str(audit.id), scientific_verdict=audit.scientific_verdict, review_status=audit.review_status,
@@ -176,3 +189,38 @@ async def project_task(db, task, plan_version=None):
     return {"scientific_summary": summary, "scientific_status": summary["status"],
             "publication_ready": summary["publication_ready"], "text_release": release,
             "linked_records": links, "projected_status": lifecycle}, records
+
+
+async def managed_job_release(db, job):
+    """Release state of the executable task that governs this job, else None.
+
+    The jobs API uses this so that a task-managed job's stored payload is not
+    readable while the task result gate (the same checks as GET /result)
+    withholds it. Record-only history and ordinary chat jobs are not governed.
+    """
+    from app.models.task_records import ResearchTask
+    from app.services.research_tasks.coordinator import TaskError, _validate_context
+    link = await db.scalar(select(ResearchTaskRecordLink).where(
+        ResearchTaskRecordLink.record_kind == "job", ResearchTaskRecordLink.record_id == job.job_id))
+    if link is not None:
+        task_id, plan_version = link.task_id, link.plan_version
+    else:
+        # Alpha-1 executions predate explicit record links.
+        ref = (await db.execute(select(ResearchTaskStep.task_id, ResearchTaskStep.plan_version)
+                                .join(ResearchTaskExecutionRef, ResearchTaskExecutionRef.step_id == ResearchTaskStep.id)
+                                .where(ResearchTaskExecutionRef.job_id == job.job_id).limit(1))).first()
+        if ref is None:
+            return None
+        task_id, plan_version = ref
+    task = await db.get(ResearchTask, task_id)
+    if task is None or task.mode != "execute":
+        return None
+    try:
+        if task.user_id != job.user_id:
+            raise TaskError(409, "Historical execution ownership is invalid")
+        await _validate_context(db, task)
+        projection, _records = await project_task(
+            db, task, plan_version if plan_version is not None else task.current_plan_version)
+    except TaskError:
+        return "withheld"
+    return projection["text_release"]

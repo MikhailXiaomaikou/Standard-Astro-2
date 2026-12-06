@@ -16,7 +16,25 @@ from app.models.schemas import User
 router = APIRouter(prefix="/api/jobs", tags=["research-jobs"])
 
 
-def _serialize(row: ResearchJob, *, include_payload: bool = False) -> dict[str, Any]:
+_WITHHELD_BY_TASK = (
+    "This job belongs to a research task whose result is not released; "
+    "read it through the task result once the task releases it"
+)
+
+
+async def _task_release(db: AsyncSession, row: ResearchJob) -> str | None:
+    """Release state when a research task governs this job, else ``None``."""
+    from app.services.research_tasks.projection import managed_job_release
+
+    return await managed_job_release(db, row)
+
+
+def _serialize(
+    row: ResearchJob,
+    *,
+    include_payload: bool = False,
+    task_release: str | None = None,
+) -> dict[str, Any]:
     result: dict[str, Any] = {
         "job_id": row.job_id,
         "tool_name": row.tool_name,
@@ -35,12 +53,22 @@ def _serialize(row: ResearchJob, *, include_payload: bool = False) -> dict[str, 
         "can_cancel": row.background_backend != "task_inline" and row.status in {"queued", "running"},
         "can_retry": row.background_backend != "task_inline" and row.status in {"failed", "cancelled"} and bool(row.args_replayable),
     }
-    if include_payload:
+    if include_payload and task_release not in (None, "released"):
+        # Lifecycle metadata stays inspectable. The stored payload (and the
+        # arguments, which embed predecessor results) follows the task gate.
+        result["args"] = None
+        result["args_replayable"] = bool(row.args_replayable)
+        result["result"] = None
+        result["result_release"] = task_release
+        result["result_withheld_reason"] = _WITHHELD_BY_TASK
+    elif include_payload:
         result["args"] = row.args if row.args_replayable else None
         result["args_replayable"] = bool(row.args_replayable)
         result["result"] = row.result
         if isinstance(row.result, dict) and row.result.get("_artifact_ref"):
             result["result_url"] = f"/api/jobs/{row.job_id}/result"
+        if task_release is not None:
+            result["result_release"] = task_release
     return result
 
 
@@ -89,7 +117,8 @@ async def get_research_job(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    return _serialize(await _owned_job(db, user, job_id), include_payload=True)
+    row = await _owned_job(db, user, job_id)
+    return _serialize(row, include_payload=True, task_release=await _task_release(db, row))
 
 
 @router.get("/{job_id}/result")
@@ -99,6 +128,8 @@ async def get_research_job_result(
     user: User = Depends(get_current_user),
 ):
     row = await _owned_job(db, user, job_id)
+    if await _task_release(db, row) not in (None, "released"):
+        raise HTTPException(status_code=409, detail=_WITHHELD_BY_TASK)
     try:
         from app.services.durable_research_records import hydrate_result
 

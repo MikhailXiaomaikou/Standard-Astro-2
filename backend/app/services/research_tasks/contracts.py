@@ -12,6 +12,23 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+def shared_anchor_source(first: str, second: str) -> str | None:
+    """Publication that both curated presets are fitted from, if it is the same.
+
+    The citation-pinned registry is the authority: presets that cite one
+    publication are data combinations of one analysis (``planck18`` and
+    ``planck18_bao`` are two columns of the same Planck 2018 table), so their
+    H0 values are correlated. Different publications are not thereby proven
+    independent; the comparison output keeps its "naive" label for that reason.
+    """
+    from app.services.cosmology import PRESETS
+    one, other = PRESETS.get(first) or {}, PRESETS.get(second) or {}
+    for key in ("bibcode", "doi"):
+        if one.get(key) and one.get(key) == other.get(key):
+            return str(one[key])
+    return None
+
+
 class AnchorInputs(StrictModel):
     baseline_cosmology: Preset = "planck18"
     target_cosmology: Preset = "riess22_shoes"
@@ -20,6 +37,21 @@ class AnchorInputs(StrictModel):
     def distinct_presets(self):
         if self.baseline_cosmology == self.target_cosmology:
             raise ValueError("Choose two different published cosmology anchors")
+        shared = shared_anchor_source(self.baseline_cosmology, self.target_cosmology)
+        if shared:
+            # The anchor comparison reports |dH0| / hypot(err, err), which is
+            # only meaningful for independent measurements.
+            raise ValueError(
+                f"{self.baseline_cosmology} and {self.target_cosmology} are fitted from the same publication "
+                f"({shared}) and share data, so an independent-Gaussian H0 tension between them is not defined. "
+                "Choose anchors from independent measurements")
+        from app.services.cosmology import preset_non_independence
+        dependence = preset_non_independence(self.baseline_cosmology, self.target_cosmology)
+        if dependence:
+            raise ValueError(
+                f"{self.baseline_cosmology} and {self.target_cosmology} are not independent: {dependence}, "
+                "so an independent-Gaussian H0 tension between them is not defined. "
+                "Choose anchors from independent measurements")
         return self
 
 

@@ -597,6 +597,18 @@ def _failed_banner(job: dict) -> dict[str, Any]:
     }
 
 
+def _job_is_task_governed(job: dict[str, Any]) -> bool:
+    job_id = str(job.get("job_id") or "").strip()
+    if not job_id:
+        return False
+    try:
+        from app.services.durable_research_records import job_is_task_governed
+
+        return bool(job_is_task_governed(job_id))
+    except Exception:
+        return False
+
+
 # Status-poll formatter for the get_async_job_status tool.
 def format_status_for_tool(job: dict[str, Any] | None, *, requested_job_id: str) -> dict[str, Any]:
     """Render a job record into a tool-result-shaped envelope.
@@ -612,6 +624,25 @@ def format_status_for_tool(job: dict[str, Any] | None, *, requested_job_id: str)
             "analysis_status": "FAILED",
             "error": f"Unknown job_id: {requested_job_id}",
             "error_class": "not_found",
+        }
+    if job.get("background_backend") == "task_inline" or _job_is_task_governed(job):
+        # A research task releases this result through its own gate
+        # (GET /api/research/tasks/{id}/result); chat tools must not be a
+        # second, ungated reader of the stored payload. The task link, not
+        # only the backend label, decides: formal-task jobs run on other
+        # backends.
+        return {
+            "success": False,
+            "__tool_status__": "FAILED",
+            "analysis_status": "FAILED",
+            "__do_not_claim__": True,
+            "job_id": job.get("job_id"),
+            "tool_name": job.get("tool_name"),
+            "error": (
+                "This job belongs to a research task. Its status and result are "
+                "available from the research task, not from chat job tools."
+            ),
+            "error_class": "task_managed_job",
         }
     status = job.get("status")
     if status == "completed":
