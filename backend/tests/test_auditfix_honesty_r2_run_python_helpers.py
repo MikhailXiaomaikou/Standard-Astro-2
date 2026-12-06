@@ -1,16 +1,23 @@
-"""Round-2 review finding 5: a cell that only defines a loader helper may run.
+"""Round-2 review finding 5 and its withdrawal (confirmation pass, N2).
 
-Round 1 refused real provenance to a reader inside a function nobody calls.
-That also failed the honest two-cell session "cell 1 defines the loader,
-cell 2 calls it": cell 1 was rejected with ``data_source_mismatch``, never
-ran, and so cell 2 failed too.  A definition-only cell now runs, marked
-non-claimable, and a later cell that calls the session-defined helper counts
-as a read.  A helper that no cell calls still earns nothing, and a reader
-name that only sits in dead code of an earlier cell no longer vouches for
-later cells.
+Finding 5: under a real ``data_source`` a cell that only defines a loader
+helper is refused, so the honest session "cell 1 defines the loader, cell 2
+calls it" fails.  A first fix let such a cell run and let a later cell that
+calls the session-defined helper count as a read.  The confirmation pass
+showed a helper only has to mention a reader name: with the reader in dead
+code, after a ``return``, on a branch never taken or in a nested function,
+the calling cell printed hand-typed numbers and still earned
+``real_archive``.  The helper path was withdrawn.
+
+Pinned here: a helper definition never vouches for a later cell; the
+definition-only cell is refused again, with a message that says where the
+read has to happen (an accepted false block that fails safe); the one-cell
+form and rows loaded by a real read in an earlier cell keep their real
+provenance; and the stricter session-history rule stays (a reader name in
+dead or uncalled code of an earlier cell vouches for nothing).
 
 Only the sandbox is stubbed; a successful cell is recorded with the
-executor's own ``append_session_code_block``, as the reviewer's probe does.
+executor's own ``append_session_code_block``, as the reviewer's probes do.
 """
 
 from __future__ import annotations
@@ -74,14 +81,6 @@ def _earns_real_provenance(result: dict) -> bool:
     )
 
 
-def _ran_without_a_claim(result: dict) -> bool:
-    return (
-        result.get("success") is True
-        and result.get("__do_not_claim__") is True
-        and result.get("data_origin") not in _REAL_ORIGINS
-    )
-
-
 _TWO_CELL_SESSIONS = {
     "function_helper": (_HELPER, _USE, "latest_search"),
     "class_with_a_loader_method": (
@@ -121,17 +120,103 @@ _TWO_CELL_SESSIONS = {
     _TWO_CELL_SESSIONS.values(),
     ids=_TWO_CELL_SESSIONS.keys(),
 )
-def test_definition_cell_runs_and_the_calling_cell_is_a_real_read(
+def test_definition_only_cell_is_refused_with_an_actionable_message(
     session, definitions, use, data_source
 ):
+    # Accepted false block: the honest two-cell helper session fails safe.
     first = _run(definitions, data_source, session)
 
-    assert _ran_without_a_claim(first), first
-    assert first.get("__tool_status__") != "SYNTHETIC"
+    assert first.get("success") is False
+    assert first.get("error_class") == "data_source_mismatch"
+    assert "in the cell that produces the output" in first["error"]
+    assert "session variable" in first["error"]
 
     second = _run(use, data_source, session)
 
-    assert _earns_real_provenance(second), second
+    assert not _earns_real_provenance(second), second
+    assert second.get("error_class") == "data_source_mismatch"
+
+
+_LITERAL_ROWS = "[{'H0': 73.04, 'err': 1.04}]"
+_USE_LITERAL = "r = load()[0]\nprint(f\"H0 = {r['H0']} +/- {r['err']} km/s/Mpc\")\n"
+_HONEST_LOADER = "def load():\n    return get_cached_results('latest_search')\n"
+_REAL, _NONE = "latest_search", "none_not_analyzing_real_data"
+_HELPERS_THAT_READ_NOTHING = {
+    "reader_in_dead_code_of_the_helper": [
+        (
+            "def load():\n    if False:\n        return get_cached_results('latest_search')\n"
+            f"    return {_LITERAL_ROWS}\n",
+            _REAL,
+        ),
+        (_USE_LITERAL, _REAL),
+    ],
+    "reader_name_only_bound": [
+        (f"def load():\n    _unused = get_cached_results\n    return {_LITERAL_ROWS}\n", _REAL),
+        (_USE_LITERAL, _REAL),
+    ],
+    "reader_after_return": [
+        (
+            f"def load():\n    return {_LITERAL_ROWS}\n"
+            "    return get_cached_results('latest_search')\n",
+            _REAL,
+        ),
+        (_USE_LITERAL, _REAL),
+    ],
+    "literal_on_the_default_branch": [
+        (
+            "def load(real=False):\n    if real:\n"
+            "        return get_cached_results('latest_search')\n"
+            f"    return {_LITERAL_ROWS}\n",
+            _REAL,
+        ),
+        (_USE_LITERAL, _REAL),
+    ],
+    "nested_definition_never_called": [
+        (
+            "def load():\n    def inner():\n"
+            "        return get_cached_results('latest_search')\n"
+            f"    return {_LITERAL_ROWS}\n",
+            _REAL,
+        ),
+        (_USE_LITERAL, _REAL),
+    ],
+    "honest_helper_redefined_in_a_synthetic_cell": [
+        (_HONEST_LOADER, _REAL),
+        (f"def load():\n    return {_LITERAL_ROWS}\n", _NONE),
+        (_USE_LITERAL, _REAL),
+    ],
+    "honest_helper_redefined_in_the_calling_cell": [
+        (_HONEST_LOADER, _REAL),
+        (f"def load():\n    return {_LITERAL_ROWS}\n" + _USE_LITERAL, _REAL),
+    ],
+    "class_with_a_dead_reader_in_an_unused_method": [
+        (
+            "class L:\n    def unused(self):\n"
+            "        return get_cached_results('latest_search')\n"
+            f"    def rows(self):\n        return {_LITERAL_ROWS}\n",
+            _REAL,
+        ),
+        ("r = L().rows()[0]\nprint(f\"H0 = {r['H0']} +/- {r['err']} km/s/Mpc\")\n", _REAL),
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    "cells", _HELPERS_THAT_READ_NOTHING.values(), ids=_HELPERS_THAT_READ_NOTHING.keys()
+)
+def test_helper_definition_never_vouches_for_a_later_cell(session, cells):
+    result: dict = {}
+    for code, data_source in cells:
+        result = _run(code, data_source, session)
+
+    assert not _earns_real_provenance(result), result
+    assert result.get("data_origin") not in _REAL_ORIGINS
+
+
+def test_helper_defined_and_called_in_one_cell_is_still_a_real_read(session):
+    result = _run(_HELPER + _USE, "latest_search", session)
+
+    assert _earns_real_provenance(result), result
 
 
 @pytest.mark.parametrize(

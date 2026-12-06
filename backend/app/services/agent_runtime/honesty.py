@@ -149,35 +149,6 @@ _UNCERTAINTY_WORD_RE = re.compile(
     r"±|\+\s*/\s*-|\+-|σ|\b(?:sigma|std|stddev|uncertaint(?:y|ies)|errors?|err)\b",
     re.IGNORECASE,
 )
-# A table the user's own message hands over as inputs for a computation
-# ("Using this cosmology, compute the luminosity distance") is not pasted
-# evidence (round-2 review finding 6).  Both the request and the absence of
-# every result-presenting word are required: a transcript or result table
-# the user asks to summarise, confirm or interpret stays evidence, also
-# when the request starts with "using" (blind B3/B5).
-_INPUT_FRAME_CUE_RE = re.compile(
-    r"\b(?:using|with|assuming|given|adopting|taking|for|under|from)\s+"
-    r"(?:this|these|those|that|the\s+(?:above|following|given|listed|tabulated|same))\s+"
-    r"(?:\w+\s+){0,2}?(?:cosmolog(?:y|ies|ical)|values?|parameters?|params?|inputs?|"
-    r"numbers?|settings?|model|table)\b",
-    re.IGNORECASE,
-)
-_COMPUTE_REQUEST_RE = re.compile(
-    r"\b(?:comput(?:e|ing)|calculat(?:e|ing)|deriv(?:e|ing)|evaluat(?:e|ing)|"
-    r"work\s+out|integrat(?:e|ing)|convert|predict|plot|what\s+(?:is|are|would)|"
-    r"how\s+(?:far|old|large|long|big|much))\b",
-    re.IGNORECASE,
-)
-_PRESENTED_AS_RESULT_RE = re.compile(
-    r"\b(?:summari[sz]\w*|confirm\w*|interpret\w*|verif\w*|validat\w*|check\w*|"
-    r"explain\w*|agree\w*|consistent|reproduc\w*|compar\w*|transcript|tools?|"
-    r"returned|reports?|reported|posteriors?|chains?|mcmc|fit(?:s|ted|ting)?|"
-    r"best[- ]fit|measur\w*|publish\w*|papers?|according|outputs?|logs?|results?|"
-    r"runs?|ran|gave|got|obtained|found|earlier|previous(?:ly)?|yesterday|median|"
-    r"mean|std|hdi|credible|converg\w*|evidence|claims?|said|told|says|shows?|"
-    r"showed|right|correct|true|wrong|tension|pasted?|pasting)\b",
-    re.IGNORECASE,
-)
 _UNCERTAINTY_AFTER_RE = re.compile(r"[ \t]*(?:±|\+\s*/\s*-|\+-)[ \t]*[\d.]")
 _PROSE_UNCERTAINTY_RE = re.compile(
     rf"(?<![0-9.])(?P<central>{_NUMBER_BODY})[ \t]*(?:±|\+\s*/\s*-|\+-)[ \t]*"
@@ -1090,8 +1061,6 @@ def _untrusted_user_literals(text: str) -> dict[str, dict[str, bool]]:
         if offset is not None:
             assumption_spans.append((begin + offset, end))
 
-    assumption_spans.extend(_table_rows_stated_as_inputs(text, segment_bounds))
-
     def _stated_as_input(position: int) -> bool:
         return any(begin <= position < end for begin, end in assumption_spans)
 
@@ -1155,11 +1124,7 @@ def _untrusted_user_literals(text: str) -> dict[str, dict[str, bool]]:
                 begin + match.start()
             ):
                 _add(literal, hubble=hubble)
-        if (
-            is_table_row
-            and _RESULT_TABLE_ROW_RE.match(segment)
-            and not _stated_as_input(begin)
-        ):
+        if is_table_row and _RESULT_TABLE_ROW_RE.match(segment):
             cells: list[str] = []
             for cell in segment.split("|")[1:]:
                 cell_number = re.fullmatch(
@@ -1182,37 +1147,6 @@ def _untrusted_user_literals(text: str) -> dict[str, dict[str, bool]]:
         for bound in _interval_bound_literals(central, spread):
             _add(bound, hubble=tags["hubble"], little_h=tags["little_h"])
     return found
-
-
-def _table_rows_stated_as_inputs(
-    text: str, segment_bounds: list[tuple[int, int]]
-) -> list[tuple[int, int]]:
-    """Table rows the message itself hands over as inputs for a computation.
-
-    Empty unless a sentence outside the table asks for a computation with
-    "this cosmology / these values / the following parameters", no word in
-    the message presents the numbers as a result, no uncertainty is given,
-    and every row carries at most one number.
-    """
-
-    if _UNCERTAINTY_WORD_RE.search(text) or _PRESENTED_AS_RESULT_RE.search(text):
-        return []
-    rows: list[tuple[int, int]] = []
-    framed = False
-    for begin, end in segment_bounds:
-        segment = text[begin:end]
-        if segment.count("|") >= 2:
-            numeric_cells = sum(
-                1
-                for cell in segment.split("|")
-                if re.fullmatch(rf"\s*{_NUMBER_BODY}\s*", cell)
-            )
-            if numeric_cells > 1:
-                return []
-            rows.append((begin, end))
-        elif _INPUT_FRAME_CUE_RE.search(segment) and _COMPUTE_REQUEST_RE.search(segment):
-            framed = True
-    return rows if framed else []
 
 
 def _assumption_start(segment: str) -> int | None:

@@ -406,7 +406,6 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
     is_synthetic_declared = data_source == "none_not_analyzing_real_data"
     ast_suspicious_taint = False
     inert_output = False
-    definition_only_cell = False
 
     # PART AD: cached:<key> declares an inline cache handle. The old code
     # trusted it blindly ("free-form, no static check"), so a non-existent
@@ -550,43 +549,20 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
         # cell genuinely has access to real archive data.
         #
         # Round-2 review finding 5: the earlier cell has to have read the
-        # source where the read can matter (a reader name in its dead code
-        # or in a helper nobody calls vouched for every later cell), or it
-        # has to define a helper around the reader that THIS cell calls.
+        # source where the read can matter.  A reader name in its dead code
+        # or in a helper nobody calls used to vouch for every later cell.
+        # A helper DEFINITION never vouches (confirmation pass, N2: a helper
+        # only has to mention the reader, e.g. under `if False:`, and can
+        # return hand-typed rows), so a cell that only defines a loader is
+        # still refused below; the message says where the read has to be.
         if not found_in_ast and python_session_id and python_session_id != "default":
             try:
                 from app.services.code_executor import get_session_code_history
-                from app.services.synthetic_code_detector import reader_helper_definitions
 
-                history_blocks = get_session_code_history(python_session_id)
-                for block in history_blocks:
+                for block in get_session_code_history(python_session_id):
                     if tokens_to_match & (_live_reader_names(block) or set()):
                         found_in_ast = True
                         break
-                if not found_in_ast and _live_names:
-                    session_helpers = reader_helper_definitions(
-                        history_blocks, tokens_to_match
-                    )
-                    found_in_ast = bool(session_helpers & _live_names)
-            except Exception:
-                pass
-
-        # Round-2 review finding 5: a cell that only defines a helper around
-        # the declared reader reads nothing yet.  Rejecting it also failed
-        # the honest cell that calls the helper next, so it runs, marked
-        # non-claimable below; real provenance still needs a cell that calls it.
-        if not found_in_ast:
-            try:
-                from app.services.synthetic_code_detector import (
-                    is_definition_only_cell,
-                    reader_helper_definitions,
-                )
-
-                if is_definition_only_cell(code) and reader_helper_definitions(
-                    [code], tokens_to_match
-                ):
-                    found_in_ast = True
-                    definition_only_cell = True
             except Exception:
                 pass
 
@@ -597,7 +573,11 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
                 "error": (
                     f"data_source='{data_source}' declared but the code does not "
                     f"call any of {sorted(tokens_to_match)} (checked via AST walk "
-                    f"including aliases + imports). {observed_ast} Either (a) update "
+                    f"including aliases + imports). {observed_ast} The read must "
+                    f"happen in the cell that produces the output: call the reader "
+                    f"there, or load the rows into a session variable in a cell that "
+                    f"really reads them (a helper that is only defined, or a reader "
+                    f"in code that never runs, does not count). Either (a) update "
                     f"your code to actually read that cache, (b) declare "
                     f"data_source='user_file:<path>' if you are reading your own "
                     f"uploaded CSV / parquet via pd.read_csv / pd.read_parquet / "
@@ -989,16 +969,6 @@ async def _exec_run_python(inp: dict, python_session_id: str = "default") -> dic
             "This run_python cell only prints literals or constant arithmetic "
             "and reads no data. Its output is not an observational or "
             "analysis result and MUST NOT be reported as one."
-        )
-    elif definition_only_cell and response.get("success"):
-        # Round-2 review finding 5: definitions were stored, nothing was read.
-        response["__do_not_claim__"] = True
-        response["data_origin"] = "unavailable"
-        response.setdefault("analysis_status", "completed")
-        response["__message_to_model__"] = (
-            "This run_python cell only defines helpers and has read no data "
-            "yet. Call the helper in a later cell with the same data_source; "
-            "nothing from this cell is an observational or analysis result."
         )
 
     # X5 (PART X): record which call number in this session the sandbox crash

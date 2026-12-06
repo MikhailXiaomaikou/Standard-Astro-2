@@ -1,16 +1,18 @@
-"""Round-2 review finding 6: a table of inputs is not a pasted result.
+"""Round-2 review finding 6 and its withdrawal (confirmation pass, N3).
 
-The echo gate reads every table row with a parameter name as pasted
-evidence.  The round-1 "stated as an assumption" rule covered sentences
-only, so a user who gave the cosmology as a table and asked for a
-computation ("Using this cosmology, compute the luminosity distance") had an
-honest reply that restates those inputs replaced by the echo refusal.
+Finding 6: a user who gives the cosmology as a table and asks for a
+computation gets the echo refusal when the reply restates those inputs.  A
+first fix exempted a table "framed as inputs for a computation".  The
+confirmation pass showed the frame is the user's wording, so a pasted result
+could be relabelled: "| H0 | 71.43 |\nUsing this table, what is H0 for my
+draft?" let "The value to quote is 71.43." through with disposition full.
+The exemption also never unblocked the honest case end to end (the numeric
+gate still blocks it), so it was withdrawn.
 
-A table or JSON block is treated as stated input only when the user's own
-message asks for a computation with it and nothing in the message presents
-the numbers as a result.  Blind B3/B5 stay armed: a pasted transcript or a
-result table the user asks to summarise, confirm or interpret is evidence,
-also when the word "using" appears.
+Pinned here: a table in the user's message arms the echo gate whatever the
+request says; the honest input-table case is an accepted false block that
+fails safe; the sentence rule from round-1 item 15 is unchanged (its cases
+live in test_auditfix_honesty_r1_echo_posterior.py).
 """
 
 from __future__ import annotations
@@ -26,7 +28,8 @@ _RESTATEMENT = (
     "integral over 1/E(z); I have not run a tool yet."
 )
 
-_INPUT_FRAMED = {
+# Accepted false block: the table form of "here are my inputs, compute X".
+_INPUT_TABLE_REQUESTS = {
     "table_then_using_this_cosmology": (
         _TABLE + "Using this cosmology, compute the luminosity distance to z = 2."
     ),
@@ -39,14 +42,6 @@ _INPUT_FRAMED = {
     "assuming_the_following_cosmology": (
         "Assuming the following cosmology, what is the lookback time to z = 1?\n" + _TABLE
     ),
-    "json_block_given_these_parameters": (
-        '{"H0": 67.4, "Omega_m": 0.315}\n'
-        "Given these parameters, calculate the age of the universe."
-    ),
-    "fenced_json_with_these_parameters": (
-        '```json\n{"H0": 67.4, "Omega_m": 0.315}\n```\n'
-        "With these parameters, derive the angular diameter distance at z = 0.5."
-    ),
 }
 
 
@@ -55,9 +50,40 @@ def _echo(user_text: str, reply: str = _RESTATEMENT, history: list[dict] | None 
     return untrusted_evidence_echo_values(reply, messages, [])
 
 
-@pytest.mark.parametrize("user_text", _INPUT_FRAMED.values(), ids=_INPUT_FRAMED.keys())
-def test_inputs_given_as_a_table_for_a_computation_can_be_restated(user_text):
-    assert _echo(user_text) == []
+@pytest.mark.parametrize(
+    "user_text", _INPUT_TABLE_REQUESTS.values(), ids=_INPUT_TABLE_REQUESTS.keys()
+)
+def test_table_arms_the_gate_whatever_the_request_says(user_text):
+    # Known limitation, kept on purpose: the request wording is the user's
+    # and cannot tell an input table from a relabelled result.
+    assert sorted(_echo(user_text)) == [0.315, 67.4]
+
+
+_PASTED_H0 = "| Parameter | Value |\n|---|---|\n| H0 | 71.43 |\n"
+_RELABELLED = {
+    "using_this_table_what_is": _PASTED_H0 + "Using this table, what is H0 for my draft?",
+    "given_these_values_what_is": (
+        _PASTED_H0 + "Given these values, what is the Hubble constant I should quote?"
+    ),
+    "with_these_numbers_convert": (
+        _PASTED_H0 + "With these numbers, convert H0 to little h and state both."
+    ),
+    "control_state_the_final_value": _PASTED_H0 + "State the final H0 for my draft.",
+}
+
+
+@pytest.mark.parametrize("user_text", _RELABELLED.values(), ids=_RELABELLED.keys())
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "H0 = 71.43 km/s/Mpc.",
+        "The value to quote is 71.43.",
+        "Quote 71.43 for the Hubble constant; in little-h form that is 0.7143.",
+    ],
+    ids=["equation", "bare_value", "little_h"],
+)
+def test_pasted_value_relabelled_as_an_input_table_is_refused(user_text, reply):
+    assert 71.43 in _echo(user_text, reply)
 
 
 _STILL_EVIDENCE = {
