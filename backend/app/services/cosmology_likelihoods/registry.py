@@ -1177,6 +1177,7 @@ _REGISTRY: dict[str, CosmologyDatasetEntry] = {
         cobaya_likelihood="external:sn.union3",
         cosmosis_module="external:Union3/UNITY1.5",
         nuisance_parameters=("M_B",),
+        do_not_combine_with=("pantheon_plus", "des_sn5yr", "pantheon18"),
         execution_mode="compressed_gaussian",
         compressed_likelihood=CompressedLikelihoodSpec(
             parameters=("omegam",),
@@ -2316,6 +2317,7 @@ _REGISTRY: dict[str, CosmologyDatasetEntry] = {
             DatasetCitation(label="Riess et al. SH0ES", year=2022, arxiv="2112.04510", doi="10.3847/2041-8213/ac5c5b"),
         ),
         notes="Use only when the analysis explicitly includes a local-distance-ladder H0 prior.",
+        do_not_combine_with=("pantheon_plus", "trgb_h0_freedman19", "cchp_h0_freedman24"),
         cobaya_likelihood="gaussian:H0=73.04,sigma=1.04",
         cosmosis_module="prior H0 = gaussian 73.04 1.04",
         execution_mode="compressed_gaussian",
@@ -2392,7 +2394,7 @@ _REGISTRY: dict[str, CosmologyDatasetEntry] = {
             approximation="Scalar Gaussian H0 prior; mid-rung distance ladder anchor.",
             statistical_role="external_prior",
         ),
-        do_not_combine_with=("shoes_h0_riess22",),
+        do_not_combine_with=("shoes_h0_riess22", "cchp_h0_freedman24"),
     ),
     "cchp_h0_freedman24": CosmologyDatasetEntry(
         key="cchp_h0_freedman24",

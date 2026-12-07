@@ -1,31 +1,42 @@
-"""Public-facing status prose must not drift from the repository state.
+"""Workflow and evaluation-instrument configuration invariants.
 
-Phase 0 (2026-09-02): the project handbook points at the direction review and
-the execution plan, and carries the instrument-first rule. Phase 0.3 extends
-this file with README / HONESTY_EVIDENCE assertions once the scheduled-suite
-status wording is rewritten.
+Verifies the scheduled daily and weekly scientific validation workflows and
+pre-registered evaluation task artifacts directly rather than checking handbook prose.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_claude_md_points_at_direction_review_and_execution_plan() -> None:
-    handbook = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    for pointer in (
-        "docs/research/STANDARD_ASTRO_REVIEW_2026-09-02.zh-CN.md",
-        "plan/2026-09-02-execution-plan.md",
-    ):
-        assert pointer in handbook, pointer
-        assert (REPO_ROOT / pointer).is_file(), pointer
+def test_scheduled_workflows_keep_cosmology_and_instrument_contracts() -> None:
+    daily = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "daily.yml").read_text(encoding="utf-8"))
+    # YAML 1.1 parses bare `on:` as boolean True
+    daily_on = daily.get("on") or daily.get(True)
+    assert "schedule" in daily_on
+    module_inputs = daily_on["workflow_dispatch"]["inputs"]["module"]
+    assert module_inputs["default"] == "cosmology"
+    assert module_inputs["options"] == ["cosmology"]
+
+    weekly_text = (REPO_ROOT / ".github" / "workflows" / "scientific-validation.yml").read_text(encoding="utf-8")
+    weekly = yaml.safe_load(weekly_text)
+    assert weekly["name"] == "Weekly Scientific Validation"
+    assert "audit_registry.py" in weekly_text
+    assert "run_cosmology_benchmarks.py" in weekly_text
 
 
-def test_claude_md_carries_instrument_first_and_measure_first_rules() -> None:
-    handbook = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    assert "Instrument-first" in handbook
-    assert "Measure before engineering behaviour" in handbook
-    assert "gh run list --workflow=daily.yml" in handbook
-    assert "Weekly Scientific Validation" in handbook
+def test_preregistered_evaluation_artifacts_remain_valid_json() -> None:
+    v02 = json.loads(
+        (REPO_ROOT / "docs" / "research" / "standard_astro_v02_preregistered_tasks.json").read_text(encoding="utf-8")
+    )
+    v03 = json.loads(
+        (REPO_ROOT / "docs" / "research" / "standard_astro_v03_exploration_tasks.json").read_text(encoding="utf-8")
+    )
+    assert v02.get("tasks")
+    assert v03.get("tasks")
+    assert v03.get("conditions")
