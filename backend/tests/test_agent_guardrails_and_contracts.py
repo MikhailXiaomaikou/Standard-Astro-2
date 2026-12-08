@@ -324,3 +324,46 @@ def test_named_regressions_and_anti_fabrication_probes_intact() -> None:
     )
     assert res["success"] is False
     assert res["error_class"] == "cached_key_not_found"
+
+
+# ── 6. Mechanized safeguards against recurring ablation omissions ────────────
+
+
+def test_probe_family_mapping_covers_registered_datasets() -> None:
+    """Every registered dataset with a standard cosmology probe must map out of 'other'."""
+    from app.services.agent_runtime.prompt_routing import (
+        _PROBE_TO_FAMILY,
+        _cosmology_probe_family_for_dataset,
+    )
+    from app.services.cosmology_likelihoods import _REGISTRY
+
+    for key, entry in _REGISTRY.items():
+        if entry.probe in _PROBE_TO_FAMILY:
+            assert _cosmology_probe_family_for_dataset(key) == _PROBE_TO_FAMILY[entry.probe], (
+                f"{key!r} (probe={entry.probe!r}) should map dynamically without manual key listing"
+            )
+    assert _cosmology_probe_family_for_dataset("cchp_h0_freedman24") == "h0"
+    assert _cosmology_probe_family_for_dataset("pantheon18") == "sn"
+
+
+def test_audit_registry_rejects_lcdm_only_note_with_wcdm_applicable_models() -> None:
+    """Any dataset declaring 'lcdm only' in notes/approximation cannot expose wcdm/w0wa_cdm."""
+    scripts_dir = str(BACKEND_ROOT / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    audit_registry = importlib.import_module("audit_registry")
+
+    from app.services.cosmology_likelihoods import _REGISTRY
+
+    sample = _REGISTRY["h0licow_h0"]
+    bad_entry = type(
+        "FakeLcdmOnlyEntry",
+        (),
+        {
+            **{f: getattr(sample, f) for f in sample.__dataclass_fields__},
+            "applicable_models": ("lcdm", "wcdm"),
+            "notes": "Registered for lcdm only due to flat-LCDM posterior.",
+        },
+    )()
+    issues = audit_registry._audit_entry(bad_entry)
+    assert any("lcdm only" in msg for msg in issues)

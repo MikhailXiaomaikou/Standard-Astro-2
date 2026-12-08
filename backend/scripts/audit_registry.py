@@ -145,6 +145,12 @@ def _audit_entry(entry: Any) -> list[str]:
             if missing_spec_units:
                 issues.append(f"compressed_likelihood params missing units: {missing_spec_units}")
 
+    scope_text = f"{entry.notes or ''} {getattr(spec, 'approximation', '') or ''}".lower()
+    if "lcdm only" in scope_text and tuple(entry.applicable_models or ()) != ("lcdm",):
+        issues.append(
+            "notes/approximation declare 'lcdm only' so applicable_models must be ('lcdm',)"
+        )
+
     return issues
 
 

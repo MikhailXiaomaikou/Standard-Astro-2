@@ -7,7 +7,7 @@ Developer Certificate of Origin described in `docs/DCO.md`.
 
 ## Before starting
 
-- Read `CLAUDE.md`, `README.md`, and the relevant architecture/science document.
+- Read `CLAUDE.md` and `README.md`.
 - Search existing issues and pull requests before beginning a large change.
 - For security vulnerabilities, follow `SECURITY.md` instead of opening a
   detailed public issue.

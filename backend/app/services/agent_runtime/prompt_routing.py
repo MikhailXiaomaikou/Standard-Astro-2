@@ -2406,7 +2406,29 @@ def _cosmology_forbidden_probe_families(text: str) -> set[str]:
     }
 
 
+_PROBE_TO_FAMILY: dict[str, str] = {
+    "bao": "bao",
+    "bao_rsd": "bao",
+    "rsd": "bao",
+    "sn": "sn",
+    "cmb": "cmb",
+    "cmb_lensing": "cmb",
+    "cmb_compressed": "cmb",
+    "weak_lensing": "wl",
+    "h0_prior": "h0",
+    "hz": "hz",
+}
+
+
 def _cosmology_probe_family_for_dataset(key: str) -> str:
+    from app.services.cosmology_likelihoods import _REGISTRY
+
+    entry = _REGISTRY.get(key)
+    if entry is not None:
+        family = _PROBE_TO_FAMILY.get(str(getattr(entry, "probe", "") or ""))
+        if family is not None:
+            return family
+
     if key in {"desi_dr1_bao", "desi_dr2_bao", "sdss_6df_bao"}:
         return "bao"
     if key in {"pantheon_plus", "des_sn5yr", "union3"}:
@@ -2420,6 +2442,7 @@ def _cosmology_probe_family_for_dataset(key: str) -> str:
         "trgb_h0_freedman19",
         "h0licow_h0",
         "megamaser_h0_pesce20",
+        "cchp_h0_freedman24",
     }:
         return "h0"
     if key == "cosmic_chronometers":

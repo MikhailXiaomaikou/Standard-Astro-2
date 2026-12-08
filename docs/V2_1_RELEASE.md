@@ -44,6 +44,6 @@ publication readiness retain separate statuses.
 ## Validation and remote delivery
 
 Current-turn checks and GitHub delivery status are recorded in
-[the 2.1 delivery record](V2_1_DELIVERY_RECORD.md). Previous 2.0/October 5 test
+the 2.1 delivery record. Previous 2.0/October 5 test
 totals are historical evidence, not the current revision's acceptance.
 GitHub source delivery does not deploy a hosted website or enable model services.

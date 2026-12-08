@@ -6,9 +6,9 @@
 
 2.1 系列在 2.0 的持久研究任务架构上加入 **Astrophysics：NewtonNet → SDSS 恒星形成率固定模型重算**。它真实重算学习引力、潮汐指标、预测与误差区间，并提供中文报告和预测表导出；不重新训练，也不把旧样本结果当作新的观测。升级沿用本项目已有账户和任务。原始功能与研究范围见 [2.1 说明](docs/V2_1_RELEASE.md)。
 
-正式 Union3 的可信镜像成功路径仍受环境条件限制，实际验证到如实保留拒绝结果。2.0 的历史通过项与限制见[最终验收报告](docs/V2_COMPLETION_ACCEPTANCE_2026-09-10.md)和[实际界面测试](docs/V2_COMPLETION_COMPUTER_USE_2026-09-10.md)；历史记录不代表 2.1 已重新通过相同检查。
+正式 Union3 的可信镜像成功路径仍受环境条件限制，实际验证到如实保留拒绝结果。2.0 的历史通过项与限制见最终验收报告和实际界面测试；历史记录不代表 2.1 已重新通过相同检查。
 
-独立 GitHub 仓库：[MikhailXiaomaikou/Standard-Astro-2](https://github.com/MikhailXiaomaikou/Standard-Astro-2)。当前为私有仓库，保存源码和版本历史；本地与远程的分支关系及同步步骤见 [GitHub 同步说明](docs/V2_GITHUB_SYNC.md)。
+独立 GitHub 仓库：[MikhailXiaomaikou/Standard-Astro-2](https://github.com/MikhailXiaomaikou/Standard-Astro-2)。当前为私有仓库，保存源码和版本历史；本地与远程的分支关系及同步步骤见 GitHub 同步说明。
 
 ## 打开应用
 
@@ -100,7 +100,7 @@ python3 scripts/setup-redis-v2.py
 
 此脚本需要网络及 `curl`、`make`、C 编译器；下载固定版本、验证 SHA-256，再编译到本目录。已有匹配安装时只做校验，不修改系统服务。之后按原 Start.command 步骤启动即可。安装队列不会自动开启正式科研功能。
 
-升级、历史记录关联和应用回退请按[迁移说明](docs/V2_TASK_MIGRATION_NOTES.md)操作。保留新旧记录与匹配执行器，不以旧备份覆盖新增研究数据。
+升级、历史记录关联和应用回退请按迁移说明操作。保留新旧记录与匹配执行器，不以旧备份覆盖新增研究数据。
 
 开发构建：在 `frontend/` 运行 `VITE_API_URL=http://127.0.0.1:8020 npm run build`。启动入口绑定本机；本次交付没有部署到公网。
 
@@ -108,16 +108,5 @@ python3 scripts/setup-redis-v2.py
 
 源码基线固定为 `f1479346a1baf7a10ed7b69e68c95b8c7980681e`。2.0 使用单独的 Git 仓库、环境、端口和运行数据，原项目保持不变。原 [Apache 2.0 LICENSE](LICENSE) 原样保留，依赖与数据继续遵循各自许可。
 
-- [当前架构及适配范围](docs/V2_ARCHITECTURE.md)
 - [2.1 版本变化与验收记录](docs/V2_1_RELEASE.md)
 - [Newton–SFR 使用说明与科学限制](docs/NEWTON_SFR.md)
-- [本轮完整设计的最终验收与能力边界](docs/V2_COMPLETION_ACCEPTANCE_2026-09-10.md)
-- [本轮实际 Computer Use 测试](docs/V2_COMPLETION_COMPUTER_USE_2026-09-10.md)
-- [实现过程与恢复记录](docs/V2_COMPLETION_RECORD.md)
-- [历史 Alpha 1 验收](docs/V2_ACCEPTANCE.md)
-- [依赖安全记录](docs/V2_DEPENDENCY_NOTES.md)
-- [完整原始设计提案存档](docs/DESIGN_SOURCE_2026-09-10.md)
-- [运行时与聊天边界记录](docs/V2_RUNTIME_PORT_NOTES.md)
-- [任务协调器实现记录](docs/V2_TASK_CORE_NOTES.md)
-- [科学数据与验证边界](docs/V2_SCIENCE_ASSET_NOTES.md)
-- [基线版本的原 README](docs/SOURCE_README.md)：仅供了解继承模块，其部署说明和历史能力陈述不代表 2.1 当前验收状态。

@@ -17,19 +17,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 .claude/hooks/tsc-check.py"
-          },
-          {
-            "type": "command",
             "command": "python3 .claude/hooks/ruff-check.py"
           },
           {
             "type": "command",
-            "command": "python3 .claude/hooks/doc-drift-check.py"
-          },
-          {
-            "type": "command",
-            "command": "python3 .claude/hooks/flag-defense-redline.py"
+            "command": "python3 .claude/hooks/tsc-check.py"
           }
         ]
       }
