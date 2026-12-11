@@ -145,6 +145,45 @@ def _audit_entry(entry: Any) -> list[str]:
             if missing_spec_units:
                 issues.append(f"compressed_likelihood params missing units: {missing_spec_units}")
 
+    scope_text = f"{entry.notes or ''} {getattr(spec, 'approximation', '') or ''}".lower()
+    if "lcdm only" in scope_text and tuple(entry.applicable_models or ()) != ("lcdm",):
+        issues.append(
+            "notes/approximation declare 'lcdm only' so applicable_models must be ('lcdm',)"
+        )
+
+    return issues
+
+
+def _audit_entry_cross_references(
+    entry: Any,
+    registry: dict[str, Any],
+    adapter_map: dict[str, str | None],
+) -> list[str]:
+    """Cross-entry and adapter-registry invariants for one dataset."""
+    issues: list[str] = []
+    dnc = tuple(getattr(entry, "do_not_combine_with", ()) or ())
+    if len(dnc) != len(set(dnc)):
+        issues.append("do_not_combine_with contains duplicate keys")
+    for other in dnc:
+        if other == entry.key:
+            issues.append("do_not_combine_with cannot reference self")
+        elif other not in registry:
+            issues.append(f"do_not_combine_with references unknown dataset {other!r}")
+        else:
+            reverse = tuple(getattr(registry[other], "do_not_combine_with", ()) or ())
+            if entry.key not in reverse:
+                issues.append(
+                    f"do_not_combine_with {other!r} is not reciprocal "
+                    f"({other!r} omits {entry.key!r})"
+                )
+
+    cobaya_like = getattr(entry, "cobaya_likelihood", None)
+    if isinstance(cobaya_like, str) and cobaya_like.startswith("external:"):
+        if cobaya_like not in adapter_map:
+            issues.append(
+                f"external cobaya_likelihood {cobaya_like!r} missing from "
+                "cobaya_adapter_registry.ADAPTER_TO_COBAYA"
+            )
     return issues
 
 
@@ -153,6 +192,7 @@ def main() -> int:
     ap.add_argument("--json", type=str, default=None)
     args = ap.parse_args()
 
+    from app.services.cobaya_adapter_registry import ADAPTER_TO_COBAYA
     from app.services.cosmology_likelihoods import _REGISTRY as REGISTRY
     from app.services.cosmology_likelihoods import (
         audit_cosmology_analysis_registry,
@@ -162,6 +202,7 @@ def main() -> int:
     per_entry: dict[str, list[str]] = {}
     for key, entry in sorted(REGISTRY.items()):
         issues = _audit_entry(entry)
+        issues.extend(_audit_entry_cross_references(entry, REGISTRY, ADAPTER_TO_COBAYA))
         if issues:
             per_entry[key] = issues
 

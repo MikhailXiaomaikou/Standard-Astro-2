@@ -385,7 +385,7 @@ Supported values:
 | `all` | All modules loaded, no L1 tool filtering (exposes the full 77-tool catalog incl. retained dormant tools) | All active v2 connectors |
 | anything else (empty / typo / stale `solar_system` pin) | **Fails closed** to the `cosmology` allowlist | The cosmology connector set |
 
-Authoritative source-of-truth: `backend/app/connectors/availability.py` `V2_AVAILABLE_CONNECTORS` (and the mirror in `backend/app/services/source_mapping.py`, enforced by `backend/tests/test_source_mapping.py`). Human-facing status: [docs/SOURCE_MAPPING.md](./docs/SOURCE_MAPPING.md).
+Authoritative source-of-truth: `backend/app/connectors/availability.py` `V2_AVAILABLE_CONNECTORS` (and the mirror in `backend/app/services/source_mapping.py`, enforced by `backend/tests/test_source_mapping.py`).
 
 Deployment patterns:
 

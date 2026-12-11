@@ -444,6 +444,7 @@ def _exec_export_research_report(inp: dict) -> dict:
             evidence_graph=graph,
             tool_results=tool_results,
             title=str(inp.get("title") or "") or None,
+            tool_results_verified=(source != "caller_supplied_unverified"),
         )
         return _stamp_evidence_source(out, source_warnings, source)
     except Exception as exc:

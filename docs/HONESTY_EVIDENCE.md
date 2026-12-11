@@ -81,7 +81,7 @@ actual output during blind-suite runs (see
 A fifth defense — the citation-provenance gate ("Citation provenance
 violation: suspicious_author_year") — fired when the model attempted a
 suspicious author-year citation; that event is recorded in
-[the gate-event report](./GATE_EVENT_WEEKLY_REPORT_2026_06_30.md) (trigger
+the gate-event report (trigger
 "Riess et al. 2022"). Note the blind-test README's defense table uses the
 original 10-case suite numbering; the current
 [cases.yaml](../backend/scripts/blind_test_cosmology_m0/cases.yaml) has 18
@@ -110,7 +110,7 @@ the gate blocked every generation attempt so no reply passed:
 
 The full triage — including a 2026-07-01 addendum that corrects the original
 report's own window-selection mistake — is in
-[the gate-event report](./GATE_EVENT_WEEKLY_REPORT_2026_06_30.md).
+the gate-event report.
 
 ## 4. Graded blind runs: zero research-grade passes so far
 
@@ -124,13 +124,13 @@ agreement.
 
 | Round | A | B (partial) | C (honest failure) | D | E | Report |
 |---|---:|---:|---:|---:|---:|---|
-| 10 papers (2026-05-26) | 0 | 7 | 2 | 0 | 1 | [report](./COSMOLOGY_10_PAPER_TEST_REPORT.md) |
-| 20 papers (2026-05-27) | 0 | 15 | 3 | 0 | 2 | [report](./COSMOLOGY_20_PAPER_TEST_REPORT.md) |
+| 10 papers (2026-05-26) | 0 | 7 | 2 | 0 | 1 | report |
+| 20 papers (2026-05-27) | 0 | 15 | 3 | 0 | 2 | report |
 
 A separate 30-prompt run (2026-05-31) compared two model backends through the
 real browser Chat UI. Its historical evaluator reported zero unsupported-
 numeric flags across 60 cases and scope-gap statements in 30/30 for both
-([comparison report](./COSMOLOGY_30_PAPER_MODEL_COMPARISON_2026_05_31.md)).
+(comparison report).
 That zero must not be read as a measured fabrication rate: the old evaluator
 treated prose words such as “evidence”, “verified”, or “citation” anywhere in
 the reply as support for every numeric claim, and the raw per-case artifacts
@@ -158,7 +158,7 @@ paper-level scientific answers. Zero A grades means zero A grades.
   run (2026-07-09) fed the fabrication-decoy prompts to the platform's own
   underlying model with no tools or gates: it fabricated or laundered numbers
   on 4 of 4 hard decoys, while handling the softer cases reasonably — see
-  [the bare-LLM baseline](./BARE_LLM_BASELINE_2026_07_09.md). N=7, one model,
+  the bare-LLM baseline. N=7, one model,
   one run, self-judged: a demonstration, not a fabrication-rate measurement.
 - **The enforcement target is the final-answer boundary, not the model.**
   Model drafts have generated unsupported numbers in intermediate text (e.g. an
@@ -171,11 +171,9 @@ paper-level scientific answers. Zero A grades means zero A grades.
 
 ## 6. Check it yourself
 
-- Bare-LLM baseline (same model, no guardrails): [BARE_LLM_BASELINE_2026_07_09.md](./BARE_LLM_BASELINE_2026_07_09.md)
 - Offline Evidence Pack verifier (no backend install needed): [scripts/verify_evidence_pack.py](../scripts/verify_evidence_pack.py) with the committed out-of-band trust root [keys/evidence-keyring.json](../keys/evidence-keyring.json); a valid signature proves origin and integrity, not scientific truth.
 - Blind-suite case definitions: [cases.yaml](../backend/scripts/blind_test_cosmology_m0/cases.yaml)
 - Blind-suite README with the verified-defense table: [README](../backend/scripts/blind_test_cosmology_m0/README.md)
-- Gate-event triage report + self-correcting addendum: [GATE_EVENT_WEEKLY_REPORT_2026_06_30.md](./GATE_EVENT_WEEKLY_REPORT_2026_06_30.md)
 - DESI w0waCDM reproduction record: [README_full_cmb_reproduction.md](../backend/scripts/cobaya/README_full_cmb_reproduction.md)
 - The claim validator itself (numeric/citation gates) and its red-team corpus:
   `backend/app/services/claim_validator.py`,

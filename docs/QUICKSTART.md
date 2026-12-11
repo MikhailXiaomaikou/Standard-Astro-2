@@ -101,5 +101,4 @@ For full functionality, configure these in **Account** settings:
 ## Need More?
 
 - **API Documentation**: Visit `{your-backend-url}/docs` for the interactive Swagger UI
-- **Architecture**: See [ARCHITECTURE.md](../ARCHITECTURE.md) for system design details
 - **Deployment**: See [DEPLOYMENT.md](../DEPLOYMENT.md) for self-hosting instructions

@@ -1171,6 +1171,7 @@ def export_research_report(
     evidence_graph: dict[str, Any] | None = None,
     tool_results: list[dict[str, Any]] | None = None,
     title: str | None = None,
+    tool_results_verified: bool = True,
 ) -> dict[str, Any]:
     """Generate an auditable research report package and paper draft.
 
@@ -1180,6 +1181,11 @@ def export_research_report(
     nothing" apart from "the platform never looked".  Every section is built
     deterministically from the supplied plan and tool results; no model text is
     involved anywhere in this function.
+
+    ``tool_results_verified`` controls whether a ``plan_research_program``
+    record in ``tool_results`` earns platform provenance labels (``True`` for
+    server-recorded turn results and direct Python callers; ``False`` when the
+    chat dispatcher fell back to ``caller_supplied_unverified``).
 
     EVERY interpolated string that can originate outside this module goes
     through ``_report_safe_text`` (table cells through ``_md_table_cell``, which
@@ -1213,17 +1219,16 @@ def export_research_report(
     """
     graph = evidence_graph or {}
     tool_results = tool_results or []
-    trusted_plan = _trusted_research_plan(tool_results)
+    record_plan = _trusted_research_plan(tool_results)
+    trusted_plan = record_plan if tool_results_verified else {}
     # ONE effective plan for every plan read below -- in this function and in
     # the helpers it hands `plan` to.  `_trusted_tool_results` authenticates
     # the tool-result LIST, not the `research_plan` argument, so whenever a
-    # successful plan_research_program record exists it IS the plan, whole:
-    # the argument contributes nothing, not even a field the record lacks.
-    # Choosing between the two per field let the argument's research question
-    # and capability gaps into a report that already had a server record
-    # (Codex review 2026-09-03, PRRT_kwDORoeoE86etMHh).  Without a record the
-    # argument is the only plan there is (direct library callers).
-    plan = trusted_plan if trusted_plan else (research_plan or {})
+    # successful plan_research_program record exists it remains the rendering
+    # plan (the argument never shadows a plan record even on unverified drafts;
+    # Codex review 2026-09-03, PRRT_kwDORoeoE86etMHh).  Platform provenance is
+    # earned ONLY by `trusted_plan` (verified `plan_research_program` record).
+    plan = record_plan if record_plan else (research_plan or {})
     # Both the title and the plan text are caller-supplied; `_report_safe_text`
     # keeps them from opening report sections of their own.
     report_title = _report_safe_text(
@@ -1279,15 +1284,9 @@ def export_research_report(
         plan_lines.append("- No experiment matrix was proposed.")
     # The JSON key stays `hypotheses` for contract stability (stored plans and
     # external consumers read it).  Only the human-facing LABEL changes: when
-    # the platform produced the field it is a keyword template from
-    # `_hypotheses_from_question`, i.e. a rule-derived checklist, and calling it
-    # model hypotheses overstates what the platform did.
-    #
-    # But `research_plan` is an ARGUMENT: an LLM can hand in a checklist it
-    # wrote itself, and stamping that with "rule-derived" would launder authored
-    # text as platform provenance.  `plan` is the trusted record whenever one
-    # exists (top of this function), so the platform label is earned exactly
-    # when the checklist came from that record.
+    # verified platform provenance exists, the field is a rule-derived keyword
+    # template from `_hypotheses_from_question`; caller-supplied unverified or
+    # `research_plan` argument payloads must never be stamped "rule-derived".
     checklist = plan.get("hypotheses")
     checklist_items = [
         _report_safe_text(entry) for entry in checklist if entry
@@ -1305,7 +1304,7 @@ def export_research_report(
         plan_lines.append("- No rule-derived checklist item was produced for this question.")
     else:
         plan_lines.append(
-            "- No checklist was supplied, and no plan_research_program record backs this report."
+            "- No checklist was supplied, and no verified plan_research_program record backs this report."
         )
     plan_lines.extend(["", "### Required probes"])
     probes = plan.get("required_probes")
@@ -1898,16 +1897,20 @@ def _report_failed_cell_line(cell: dict[str, Any]) -> str:
 def _report_capability_gap_rows(
     tool_results: list[dict[str, Any]], plan: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """Every capability-gap row that is not ``available``, plan and results alike."""
+    """Every non-``available`` capability-gap row from ``plan`` and top-level tool results.
+
+    Reads ``plan.get("capability_gap_matrix")`` and top-level
+    ``result.get("capability_gap_matrix")`` only; nested
+    ``result["research_plan"]`` dicts echoed by tools such as
+    ``run_research_matrix`` are ignored so caller-supplied plan text cannot
+    re-enter via tool records.
+    """
 
     rows: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
     sources: list[Any] = [plan.get("capability_gap_matrix")]
     for _, result in _iter_report_result_items(tool_results):
         sources.append(result.get("capability_gap_matrix"))
-        nested_plan = result.get("research_plan")
-        if isinstance(nested_plan, dict):
-            sources.append(nested_plan.get("capability_gap_matrix"))
     for source in sources:
         if not isinstance(source, list):
             continue

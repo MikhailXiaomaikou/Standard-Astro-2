@@ -350,6 +350,14 @@ jobs:
         run: |
           cd backend
           python scripts/audit_registry.py --json /tmp/registry_audit.json
+      - name: Cosmology citation pool audit
+        run: |
+          cd backend
+          python scripts/audit_citation_pool.py --json /tmp/citation_pool_audit.json
+      - name: Agent guardrails and cross-file contracts
+        run: |
+          cd backend
+          python -m pytest tests/test_agent_guardrails_and_contracts.py -q --no-cov
       - name: Upload benchmark JSON artifacts
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -358,4 +366,5 @@ jobs:
           path: |
             /tmp/cosmology_benchmarks.json
             /tmp/registry_audit.json
+            /tmp/citation_pool_audit.json
           if-no-files-found: ignore
