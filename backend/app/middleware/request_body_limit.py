@@ -49,6 +49,8 @@ _LARGE_BODY_PREFIXES = (
 def request_body_limit_for_path(path: str) -> int | None:
     """Return the exact byte limit, or ``None`` for endpoint-owned limits."""
 
+    if re.fullmatch(r"/api/galaxy/projects/[a-fA-F0-9-]{36}/experiments", path):
+        return 16 * 1_048_576 + 65536  # 16 MiB CSV plus multipart framing
     if _FOUNDRY_DEMO_REPORT_PATH_RE.fullmatch(path):
         return FOUNDRY_DEMO_REPORT_MAX_REQUEST_BODY
     if path == _FOUNDRY_REGISTRY_IMPORT_PATH:

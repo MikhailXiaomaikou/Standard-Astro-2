@@ -97,6 +97,7 @@ const translations: Record<string, Record<Lang, string>> = {
   "nav.ai_assistant":  { en: "AI Assistant",    zh: "AI 助手",       fr: "Assistant IA",    es: "Asistente IA" },
   "nav.claim_audit":   { en: "Claim Audit",     zh: "结论核查",      fr: "Audit d’affirmation", es: "Auditoría de afirmaciones" },
   "nav.research":      { en: "Research",        zh: "科研工作区",    fr: "Research",          es: "Research" },
+  "nav.galaxy": { en: "Galaxy research", zh: "星系研究", fr: "Étude des galaxies", es: "Estudio de galaxias" },
   "nav.tasks": { en: "Research tasks", zh: "研究任务", fr: "Tâches de recherche", es: "Tareas de investigación" },
   "tasks.title": { en: "Research, with a record.", zh: "让每一步研究都有记录。", fr: "La recherche, documentée.", es: "Investigación con registro." },
   "tasks.subtitle": { en: "Keep the plan, progress and evidence together. Return to the same research after closing this page.", zh: "集中保存计划、进度和证据。关闭页面后，仍可继续同一项研究。", fr: "Gardez le plan, le suivi et les preuves ensemble. Retrouvez votre recherche après avoir fermé cette page.", es: "Conserve el plan, el progreso y la evidencia. Retome la misma investigación al volver." },

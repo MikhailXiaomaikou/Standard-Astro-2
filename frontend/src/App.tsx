@@ -31,6 +31,7 @@ const BotPage = lazy(() => import("./pages/Bot/BotPage"));
 const ClaimAuditPage = lazy(() => import("./pages/ClaimAudit/ClaimAuditPage"));
 const PrivacyPage = lazy(() => import("./pages/Privacy/PrivacyPage"));
 const ResearchPage = lazy(() => import("./pages/Research/ResearchPage"));
+const GalaxyPage = lazy(() => import("./pages/Galaxy/GalaxyPage"));
 const ResearchTasksPage = lazy(() => import("./pages/ResearchTasks/ResearchTasksPage"));
 const ResearchWorkspacePage = lazy(() => import("./pages/Research/ResearchWorkspacePage"));
 const FoundryPage = lazy(() => import("./pages/Foundry/FoundryPage"));
@@ -103,6 +104,7 @@ function App() {
                 <Route path="/papers" element={<PapersPage />} />
                 <Route path="/papers/public/:token" element={<PapersPage />} />
                 <Route path="/research" element={<ResearchPage />} />
+                <Route path="/galaxy" element={<GalaxyPage />} />
                 <Route path="/tasks" element={<ResearchTasksPage />} />
                 <Route path="/tasks/:taskId" element={<ResearchTasksPage />} />
                 <Route path="/research/workspaces/:workspaceId" element={<ResearchWorkspacePage />} />

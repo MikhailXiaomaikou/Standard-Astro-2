@@ -1,6 +1,7 @@
 .research-tasks-page { max-width: 1280px; margin: 0 auto; padding: 4px 0 64px; }
 .tasks-heading { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 32px; }
 .tasks-eyebrow, .tasks-section-number { font: 500 11px/1.2 var(--font-mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+.tasks-heading .tasks-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
 .tasks-heading h1 { font-family: var(--font-sans); font-weight: 600; font-size: clamp(32px, 3.6vw, 44px); line-height: 1.06; margin: 10px 0 12px; letter-spacing: -.045em; }
 .tasks-heading p:not(.tasks-eyebrow) { max-width: 680px; color: var(--text-2); line-height: 1.7; }
 .tasks-layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); border: 1px solid var(--line); border-radius: var(--radius-xl); min-height: 620px; overflow: hidden; background: var(--surface); box-shadow: var(--shadow-sm); }

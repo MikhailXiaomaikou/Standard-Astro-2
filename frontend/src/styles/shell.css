@@ -89,10 +89,12 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 38px;
-  border: 1px solid var(--accent-line);
+  min-height: 40px;
+  border: 1px solid var(--line-strong);
   border-radius: 11px;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 16%, var(--surface)), var(--accent-soft));
+  background: var(--surface);
+  box-shadow: var(--shadow-xs);
+  transition: var(--transition);
   color: var(--text);
   font: 600 13px/1 var(--font-sans);
   cursor: pointer;
@@ -100,7 +102,8 @@
   overflow: hidden;
 }
 .shell-cta .ui-icon { color: var(--accent); }
-.shell-cta:hover { border-color: var(--accent); box-shadow: 0 6px 20px -10px var(--accent); transform: translateY(-1px); }
+.shell-cta:hover { border-color: var(--accent-line); background: var(--accent-soft); box-shadow: var(--shadow-sm); }
+.shell-cta:active, .shell-icon-btn:active { transform: scale(.97); }
 
 .shell-nav { flex: 1; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; overflow-x: hidden; margin: 0 -4px; padding: 0 4px; }
 .shell-nav-group { display: flex; flex-direction: column; gap: 2px; }
@@ -130,18 +133,18 @@
 .shell-nav-link.active {
   color: var(--text);
   background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
+  font-weight: 600;
 }
 .shell-nav-link.active .ui-icon { color: var(--accent); }
 .shell-nav-link.active::before {
   content: "";
   position: absolute;
-  left: -12px;
+  left: 0;
   top: 9px;
   bottom: 9px;
   width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--spectrum);
+  border-radius: 3px;
+  background: var(--accent);
 }
 .shell-nav-label { overflow: hidden; text-overflow: ellipsis; }
 
@@ -185,7 +188,6 @@
 .shell.is-collapsed .shell-rail { padding-left: 10px; padding-right: 10px; }
 .shell.is-collapsed .shell-brand { margin: 0 auto; }
 .shell.is-collapsed .shell-nav-link { justify-content: center; padding: 0; }
-.shell.is-collapsed .shell-nav-link.active::before { left: -10px; }
 .shell.is-collapsed .shell-cta { width: 40px; margin: 0 auto; padding: 0; }
 .shell.is-collapsed .shell-rail-foot { flex-direction: column; }
 .shell.is-collapsed .shell-status { flex: none; width: 36px; padding: 0; justify-content: center; }

@@ -64,6 +64,12 @@ export const NAV_ROUTES: readonly NavRoute[] = [
     keywords: "research tasks plans results 研究 任务 计划 结果",
   },
   {
+    id: "nav-galaxy", path: "/galaxy", labelKey: "nav.galaxy",
+    categoryKey: "cmd.cat_nav", category: "secondary", group: "workbench",
+    icon: "chart", requires: "research_tasks_enabled",
+    keywords: "galaxy SDSS SFR r-band magnitude 星系 恒星形成率 绝对星等",
+  },
+  {
     id: "nav-chat",
     path: "/chat",
     labelKey: "cmd.ai_assistant",

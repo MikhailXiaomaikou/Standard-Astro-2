@@ -112,6 +112,13 @@ export default function ChatPage() {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  // Keep the private experiment summary out of the URL and unscoped draft storage.
+  const [study] = useState(() => {
+    const { galaxyOwner, galaxyPrompt } = location.state ?? {};
+    return user && galaxyOwner === user.id && typeof galaxyPrompt === "string"
+      ? { owner: user.id, prompt: galaxyPrompt } : null;
+  });
+  const galaxyDraft = study && study.owner === user?.id ? study.prompt : "";
   const requestedTaskSessionId = new URLSearchParams(location.search).get("session");
   const taskSessionOwnerId = user?.id;
   // PART Y Q3: depend on user?.id, not the user object — chatStorageScope
@@ -133,7 +140,7 @@ export default function ChatPage() {
     aiBackendReady,
   } = useAiBackendStatus();
   const [messages, setMessages] = useState<DisplayMessage[]>(() => (
-    freshChatRequestedAtBoot ? [] : loadChatHistory(storageScope)
+    freshChatRequestedAtBoot || galaxyDraft ? [] : loadChatHistory(storageScope)
   ));
   const [messageScope, setMessageScope] = useState(storageScope);
   const conversationProvenance = useConversationProvenance(messages);
@@ -325,6 +332,19 @@ export default function ChatPage() {
     const draftKey = scopedChatStorageKey(CHAT_DRAFT_STORAGE_KEY, storageScope);
     const autosaveDraftKey = scopedChatStorageKey(CHAT_AUTOSAVE_DRAFT_STORAGE_KEY, storageScope);
     const currentSessionKey = scopedChatStorageKey(CURRENT_CHAT_SESSION_STORAGE_KEY, storageScope);
+    if (currentSessionScopeRef.current !== storageScope) setInput("");
+    // A study opens a fresh, unsent draft. Leave prior drafts and saved sessions alone.
+    if (galaxyDraft) {
+      setCurrentSessionId(null);
+      setCurrentSessionTitle("");
+      currentSessionIdRef.current = null;
+      freshChatRequestRef.current = true;
+      messagesRef.current = [];
+      setMessages([]);
+      setMessageScope(storageScope);
+      setInput(galaxyDraft);
+      return;
+    }
     const scopedSessionId = localStorage.getItem(currentSessionKey);
     setCurrentSessionId(scopedSessionId);
     if (!scopedSessionId) setCurrentSessionTitle("");
@@ -390,7 +410,7 @@ export default function ChatPage() {
     setMessageScope(storageScope);
 
     // ── Phase 2 (async): single server fetch for refresh-resume + figure-rehydrate ──
-    if (newSession || !user) return;
+    if (newSession || !taskSessionOwnerId) return;
     const sid = localStorage.getItem(currentSessionKey);
     if (!sid) return;
 
@@ -466,7 +486,13 @@ export default function ChatPage() {
         });
       })
       .catch(() => { /* keep locally-pruned state if server unreachable */ });
-  }, [storageScope, user, showToast]);
+  }, [storageScope, taskSessionOwnerId, galaxyDraft]);
+
+  useEffect(() => {
+    if (!authLoading && location.state?.galaxyOwner) {
+      navigate(location.pathname + location.search, { replace: true, state: null });
+    }
+  }, [authLoading, location, navigate]);
 
   useEffect(() => {
     localStorage.setItem("astro_chat_sidebar_collapsed", sidebarCollapsed ? "1" : "0");
