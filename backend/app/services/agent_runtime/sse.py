@@ -174,8 +174,7 @@ def _slim_tool_result_for_sse(result: Any, *, max_bytes: int = 8000) -> Any:
 
 
 def _trim_large_tool_results(messages: list[dict]) -> list[dict]:
-    """G6.2: shrink oversized tool_result / assistant content so the full
-    message array stays under Anthropic's ~200 KB prompt cap.
+    """Limit the size of tool results and assistant content in follow-up requests.
 
     Rule: any single content block whose JSON serialization exceeds 30 KB
     is replaced with a summary stub {shape, preview, note}.  Preserves the

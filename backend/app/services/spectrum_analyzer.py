@@ -202,7 +202,7 @@ def analyze_spectrum(wavelength: list[float], flux: list[float]) -> SpectrumSumm
     )
 
 
-def build_claude_prompt(summary: SpectrumSummary, redshift_result: dict | None) -> str:
+def build_spectrum_prompt(summary: SpectrumSummary, redshift_result: dict | None) -> str:
     """Build a compact prompt for the model from the spectrum summary."""
     lines = [
         f"Spectrum: {summary.n_points} points, "
@@ -239,6 +239,10 @@ def build_claude_prompt(summary: SpectrumSummary, redshift_result: dict | None) 
     return "\n".join(lines)
 
 
+# Keep the original public import for callers that render saved spectrum summaries.
+build_claude_prompt = build_spectrum_prompt
+
+
 SPECTRUM_SYSTEM_PROMPT = """You are an expert astronomical spectroscopist analyzing a spectrum.
 Based on the provided spectrum summary (peak wavelengths, continuum shape, automated redshift estimate), provide your analysis.
 
@@ -269,7 +273,7 @@ async def ai_interpret(
     """Send spectrum summary to the routed LLM backend and get AI interpretation."""
     from app.ai.inference_router import inference_router
 
-    prompt_text = build_claude_prompt(summary, redshift_result)
+    prompt_text = build_spectrum_prompt(summary, redshift_result)
     response = await inference_router.route(
         "spectrum_agent",
         [{"role": "user", "content": prompt_text}],

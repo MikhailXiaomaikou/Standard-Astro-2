@@ -1,104 +1,61 @@
-# Standard Astro Quick Start Guide
+# Standard Astro quick start
 
-Welcome to Standard Astro, an AI-native observational-cosmology research platform. The primary surface is the **AI Assistant** (Chat). This guide walks you through common tasks in under 20 minutes.
+Start with a saved galaxy experiment or compare two published H₀ values. Both work with a local account and no AI key.
 
-## 1. Use the AI Assistant (5 min)
+## Open the workbench
 
-1. Open **AI Assistant** from the navigation bar (or press `Cmd+K` then select "AI Assistant")
-2. Try these example prompts:
+If someone hosts the app for you, open their address and sign in at `/auth`. Registration may require an invitation.
 
-| What you type | What the AI does |
-|---------------|-----------------|
-| "List the cosmology datasets available for likelihood building" | Runs `list_cosmology_datasets` over the dataset registry |
-| "Build a DESI DR2 BAO + BBN likelihood and report the constraints" | Runs `build_cosmology_likelihood` then `fit_cosmology_mcmc` |
-| "Compute the Planck 2018 theory CMB TT power spectrum" | Runs `compute_theory_cmb_spectrum` (in-process CAMB) |
-| "Search for the 10 brightest quasars with z > 2" | Queries SIMBAD with appropriate ADQL filters |
-| "Plot an HR diagram of stars within 50 pc" | Searches Gaia, plots color-magnitude diagram |
-| "Find recent papers about Type Ia supernovae" | Searches NASA ADS — **requires `ADS_API_KEY`**, see note below |
-| "Fit the [CII] luminosity vs FWHM relation from these cited tables" | Runs `extract_literature_tables` then `fit_line_lfr` |
-| "From DESI DR2 Table 4, compute `(17.351±0.177)/(19.455±0.330)` with `ρ=-0.404`" | When the v0.2 flag is enabled, routes to the controlled scalar verifier and returns a source/uncertainty receipt |
+For local use, install Node.js with npm (20.19+ on 20.x, 22.12+ on 22.x, or 24+) and Python 3 with `uv`. Without `uv`, install both Python 3.11 and 3.12. Run these commands from the repository root on first use. Setup downloads dependencies.
 
-The cosmology examples come first because that is the platform's focus, and they run on a fresh deployment with no extra setup beyond a model-provider key: the datasets are vendored and pinned in the repo, and CAMB runs in-process.
+```sh
+python3 scripts/setup-v2.py
+backend/venv/bin/python scripts/dev-v2.py start
+```
 
-> **ADS dependency note:** the literature-search example needs the `ADS_API_KEY` environment variable on the backend. It is **not** declared in `render.yaml`, so a stock Render deploy does not have it — set it in the Render dashboard (or your backend environment). Without it the tool fails closed: you get an explicit "ADS_API_KEY is not configured" error, not fabricated results.
+Open `http://127.0.0.1:5220` and create a local account. On subsequent visits, run just the start command. On macOS, you can also use **Setup.command**, **Start.command** and **Stop.command**. See the [installation guide](../README.md) for optional Redis and background jobs.
 
-> Spectrum-analysis tools (`analyze_spectrum`) also exist, but they take a FITS file path on the backend filesystem — a fresh deployment has no FITS files, so that is not a first-run example.
+## Plot a galaxy sample
 
-*(Example verification status, as of 2026-08-07: every tool named above was checked to be registered and visible under cosmology focus via `build_allowed_tools("cosmology")`. The exact prompts still need to be re-run end-to-end after the latest source-matching hardening; actual routing also depends on the model provider you configure.)*
+1. Open **Galaxy research** (`/galaxy`) and select **Start with sample**. You can leave the project name blank. The app saves your first experiment.
+2. In **Relation**, check that the default selection contains 1,416 galaxies. The plot shows how the logarithm of the star formation rate varies with r-band absolute magnitude. Brighter galaxies appear farther right, at smaller magnitudes. The fitted slope should be about −0.421 dex per magnitude.
+3. Switch to **Residuals** to see which galaxies lie far from the fitted line. Choose **Compare** to split the sample at redshift 0.04 and inspect the two fits.
+4. Select **Analysis ZIP** to keep the normalized table, results, report and replay script. See [Galaxy research](GALAXY_RESEARCH.md) for CSV input, offline replay and sample limitations.
 
-The AI has access to a global tool catalog of **81 tools** (live import,
-2026-08-07) covering search, literature, statistics, observational-cosmology
-likelihoods, and scalar verification. The active research module
-(`ASTRO_RESEARCH_FOCUS`, which fails closed to `cosmology`) has **61 tools** in
-its manifest allowlist. Because v0.2 is off by default, the wire-visible surface
-is normally **60 tools**; enabling the flag exposes
-`verify_scalar_derivation` as the 61st. The AI selects from that filtered set
-based on your request.
+These fits describe the selected sample. They cannot establish how the relationship evolves over time.
 
-When a tool result includes provenance, the chat card shows a **Data Sources** panel with `archive_version`, bibcodes, and source authority. The **Copy Acknowledgement** button assembles acknowledgement text from the conversation's provenance. If the AI tries a gated source such as SDSS or Chandra, the card appears as **Maintenance** rather than a generic error and suggests the active alternatives.
+## Save and run a research plan
 
-### Optional: v0.2 scalar verification
+1. Open **Research tasks** (`/tasks`). Enter a task name and a research question, such as “How do the Planck and SH0ES H₀ values compare?”
+2. Change **Research workflow** from **DESI DR2 BAO · ΛCDM study** to **Registered H₀ anchor comparison**. Keep **Planck 2018 · CMB** and **Riess 2022 · SH0ES** as the sources.
+3. Choose **Save research plan**, review the inputs, then select **Run this plan**. Check the source records and **Scientific status**. The comparison uses published values and makes no new H₀ measurement.
+4. Reopen the saved task from **Your research** to inspect its plan, progress and evidence.
 
-This path is off by default. For a local evaluation session, set
-`LIGHTWEIGHT_VERIFICATION_ENABLED=1` before starting the backend. A qualifying
-paper-table question can then produce a Scalar Verification Receipt that keeps
-two claims separate:
+You can also type a question in **AI Assistant** (`/chat`) and choose **Create a task here** before sending it to a model. Saving links the conversation to the same task you can reopen in **Research tasks**.
 
-- `calculation_status` says whether the controlled arithmetic succeeded;
-- `source_status` says whether the cited values matched the requested source
-  and locator exactly.
+For a longer experiment, the DESI workflow runs an exploratory BAO-only calculation. BAO alone cannot determine H₀ independently. [Newton–SFR](NEWTON_SFR.md) recomputes predictions from frozen weights in a separate CPU environment. The formal Union3 workflow is disabled by default.
 
-The receipt also records the formula, covariance assumption, source evidence,
-boundary statement, response disposition, and a canonical SHA-256 hash. A
-correct calculation does not by itself prove that the paper reported the
-inputs. Missing cross-covariance normally yields a useful `limited` answer,
-not a fabricated full verification. This path does not run arbitrary formulas,
-likelihoods, samplers, or posterior reconstructions.
+## Optional AI chat and exports
 
-Literature-only searches support context and citations, not measurement claims. For relation fits such as `[CII]` luminosity versus FWHM, the assistant must extract cited literature tables and run the dedicated line-relation fit before it can report slope, intercept, scatter, or correlation values. If the current tools do not return usable measurement rows, the assistant should say that directly instead of filling gaps from memory.
+Sending a chat message requires a working model service. In **Account → Settings & API Keys** (`/account`), select a configured provider or add your own OpenAI or DeepSeek key. When you open the app on localhost or 127.0.0.1, you can also choose a configured local CLI or server.
 
-**After each analysis**, the AI suggests 2-3 next steps. You can also use the **Next Steps panel** below the chat for quick actions: generate a paper draft, export a notebook, or run sensitivity analysis.
+Try “Which cosmology datasets are available for likelihood building?” Tool availability depends on the backend configuration. NASA ADS literature search requires a backend `ADS_API_KEY`. A literature citation alone cannot verify a numerical measurement.
 
-## 2. Export and Publish (2 min)
+- When a result includes provenance, inspect **Data Sources** and use **Copy Acknowledgement** where available.
+- Scalar verification is optional and off by default. To try it locally, set `LIGHTWEIGHT_VERIFICATION_ENABLED=true` in `.local/runtime/settings.env` and restart. Check the receipt for both calculation and source status. Correct arithmetic alone cannot confirm the cited inputs.
+- Use the chat header to export Markdown, HTML, a Jupyter notebook, LaTeX or BibTeX. Some result cards offer separate data downloads. Check the scientific limits before citing or sharing an export.
 
-After completing an analysis in the AI Assistant, you have several export options:
+## Help and local shutdown
 
-**From the AI Assistant:**
-- Ask: "Export this session as a Jupyter notebook"
-- Ask: "Generate a paper draft in AASTeX format"
-- Use the **Next Steps panel** buttons
+Press **Cmd/Ctrl + K** to open the command palette. The **?** button and `/help` provide tutorials, a glossary and FAQs.
 
-A research-report export bundles, where applicable:
-- Jupyter Notebook (reproducible code)
-- CSV data tables
-- VOTable (VO-standard format)
-- Provenance record (data lineage)
-- Pinned requirements.txt (for reproducibility)
+If **Galaxy research** or **Research tasks** is missing locally, check `RESEARCH_TASKS_ENABLED` in `.local/runtime/settings.env`. Setup enables it unless already configured. This file accepts only boolean feature flags. Keep credentials out of it. Restart after changes.
 
-> **Note:** The standalone Data Browser, Pipeline Studio, and Workspace pages were removed in the M3 trim (2026-05-18). The pipeline DAG engine still runs backend-side, but the current product surface is the AI Assistant (Chat). Data search, FITS handling, pipeline runs, and exports are all driven from the chat by asking the AI.
+From the repository root, check status or stop the app before rerunning setup after dependency changes. Closing the browser leaves the services running.
 
----
+```sh
+backend/venv/bin/python scripts/dev-v2.py status
+backend/venv/bin/python scripts/dev-v2.py stop
+```
 
-## Keyboard Shortcuts
-
-| Shortcut | Action |
-|----------|--------|
-| `Cmd/Ctrl + K` | Open Command Palette |
-| `Escape` | Close dialogs |
-
-## Getting Help
-
-- Click the **(?)** icon in the navigation bar for the built-in Help system
-- The Help panel includes tutorials, a glossary of astronomy terms, and FAQ
-- First-time users see an interactive onboarding tour
-
-## Setting Up API Keys
-
-For full functionality, configure these in **Account** settings:
-- **Anthropic/OpenAI/DeepSeek API key** -- powers the AI assistant
-- Keys are encrypted and stored securely (Fernet encryption)
-
-## Need More?
-
-- **API Documentation**: Visit `{your-backend-url}/docs` for the interactive Swagger UI
-- **Deployment**: See [DEPLOYMENT.md](../DEPLOYMENT.md) for self-hosting instructions
+For hosted installations, see the [deployment guide](../DEPLOYMENT.md). The backend serves interactive API documentation at `/docs` when enabled.

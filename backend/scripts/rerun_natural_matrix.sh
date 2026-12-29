@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # One-command natural-phrasing matrix rerun for the current HEAD.
 #
-#
 # Select models explicitly. kimi-k3 is excluded until issue #53
 # (166 KB prompt > 120 KiB argv cap) is resolved. The gpt-5.6 trio needs
 # the codex CLI on PATH; pass them explicitly once codex is available:
@@ -22,18 +21,17 @@ SAMPLES="$OUT_DIR/rerun_${REV}_samples.jsonl"
 mkdir -p "$OUT_DIR"
 
 PY="$PWD/venv/bin/python"
-[ -x "$PY" ] || PY="$HOME/Projects/astro-platform/backend/venv/bin/python"
+if [ ! -x "$PY" ]; then
+  echo "Run python3 scripts/setup-v2.py from the repository root first." >&2
+  exit 1
+fi
 
-# A clean terminal may have no CLAUDE*/ANTHROPIC* vars at all; grep then
-# exits 1 and set -e would kill the script (Codex review P2, PR #54).
-SCRUB=$(env | grep -oE '^(CLAUDE|ANTHROPIC)[A-Za-z_]*' | sort -u | sed 's/^/-u /' | tr '\n' ' ' || true)
+# Keep excluded provider settings out of every command, including scoring.
+for key in "${!CLAUDE@}" "${!ANTHROPIC@}"; do
+  unset "$key"
+done
 
-# shellcheck disable=SC2086
-env $SCRUB \
-  LIGHTWEIGHT_VERIFICATION_ENABLED=1 \
-  ${OPENAI_CLI_ENABLED:+OPENAI_CLI_ENABLED=$OPENAI_CLI_ENABLED} \
-  ${OPENAI_CLI_COMMAND:+OPENAI_CLI_COMMAND=$OPENAI_CLI_COMMAND} \
-  "$PY" -m scripts.evaluate_standard_astro_v02 \
+LIGHTWEIGHT_VERIFICATION_ENABLED=1 "$PY" -m scripts.evaluate_standard_astro_v02 \
   --tasks-path "$PWD/../docs/research/standard_astro_v02_natural_preregistered_tasks.json" \
   --conditions standard_astro \
   --models "${MODELS[@]}" \

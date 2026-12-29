@@ -1109,7 +1109,7 @@ export default function ChatPage() {
         }}>{toast.message}</div>
       )}
 
-      {/* Persistent session sidebar (like Claude desktop) */}
+      {/* Persistent session sidebar */}
       <ChatSidebar
         sidebarCollapsed={sidebarCollapsed}
         setSidebarCollapsed={setSidebarCollapsed}

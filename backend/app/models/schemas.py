@@ -128,7 +128,7 @@ class User(Base):
     subscription_tier: Mapped[str] = mapped_column(String(50), default="solo")
     stripe_customer_id: Mapped[str | None] = mapped_column(String(255))
     anthropic_api_key: Mapped[str | None] = mapped_column(Text)  # legacy, kept for migration compat
-    api_keys: Mapped[dict | None] = mapped_column(EncryptedJSONType())  # {"anthropic": "sk-...", "openai": "sk-...", ...}
+    api_keys: Mapped[dict | None] = mapped_column(EncryptedJSONType())  # Provider name to encrypted key mapping
     google_id: Mapped[str | None] = mapped_column(String(255), unique=True)
     avatar_url: Mapped[str | None] = mapped_column(Text)
     display_name: Mapped[str | None] = mapped_column(String(255))

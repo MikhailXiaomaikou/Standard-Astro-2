@@ -1,6 +1,6 @@
 #!/bin/bash
 # 项目实时统计 — 用 grep / wc / Python import 动态计算, 防文档数字漂移.
-# 每次 CLAUDE.md / ARCHITECTURE.md 改了项目体量描述, 跑一遍这个对一下.
+# 更新文档中的项目规模描述前，先运行这个脚本核对。
 #
 # 用法: ./scripts/stats.sh
 #
@@ -56,5 +56,5 @@ echo "TS/TSX LOC: $(find frontend/src -name '*.ts' -o -name '*.tsx' 2>/dev/null 
 echo
 
 echo "=== Tests ==="
-echo "Backend tests: $(ls backend/tests/test_*.py 2>/dev/null | wc -l | tr -d ' ')"
-echo "Frontend tests: $(find frontend/src/__tests__ -name '*.test.*' 2>/dev/null | wc -l | tr -d ' ')"
+echo "Backend test files: $(find backend/tests -name 'test_*.py' | wc -l | tr -d ' ')"
+echo "Frontend test files: $(find frontend/src -name '*.test.*' | wc -l | tr -d ' ')"

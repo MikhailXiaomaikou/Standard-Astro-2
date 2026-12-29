@@ -23,7 +23,7 @@ from app.pipeline.storage_auth import (
 logger = logging.getLogger(__name__)
 
 
-# ── Tool Definitions (Anthropic tool_use format) ──
+# Shared tool definitions in the internal tool_use format.
 
 # In-memory cache for search/query results per runtime session (keyed by a simple token).
 # Stores tuples of (value, timestamp) for TTL-based expiry.

@@ -1404,7 +1404,7 @@
   padding: 0;
 }
 
-/* ── Sidebar layout (Claude-style) ── */
+/* ── Session sidebar layout ── */
 .chat-page-with-sidebar {
   display: flex;
   flex-direction: row;

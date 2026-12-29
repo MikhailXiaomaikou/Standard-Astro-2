@@ -1,5 +1,4 @@
-// Persistent session sidebar (like Claude desktop) with the user-tools
-// panel. JSX moved verbatim from ChatPage.tsx; all state stays in ChatPage.
+// ChatPage owns the state for the session sidebar and user tools.
 import type { MouseEvent } from "react";
 import { Icon } from "../../components/shell/Icon";
 import type { ChatSessionSummary, UserProfile } from "../../api/client";

@@ -34,6 +34,29 @@ def _run_in_fresh_interpreter(
     )
 
 
+def test_no_writable_home_keeps_astropy_paths_link_free(tmp_path: Path) -> None:
+    result = _run_in_fresh_interpreter(
+        tmp_path,
+        """
+import os
+from pathlib import Path
+from app import config
+
+config._LOCAL_RUNTIME_DIR = Path.cwd()
+os.environ["HOME"] = str(Path.cwd() / "missing")
+config._ensure_writable_home()
+from astropy.config.paths import get_cache_dir_path, get_config_dir_path
+
+home = Path.cwd() / "library-home"
+assert get_config_dir_path() == home / ".config/astropy"
+assert get_cache_dir_path() == home / ".cache/astropy"
+assert not any(path.is_symlink() for path in home.rglob("*"))
+""",
+        extra_env={"HOME": str(tmp_path)},
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_full_env_example_copy_does_not_crash_settings(tmp_path: Path) -> None:
     """Runtime-only keys in the documented example are accepted."""
 

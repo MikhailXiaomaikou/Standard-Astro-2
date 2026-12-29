@@ -1,11 +1,13 @@
 """Isolation and process-ownership tests for the standalone local launcher."""
 
+from contextlib import contextmanager
 import importlib.util
 import os
 from pathlib import Path
 import socket
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -171,6 +173,65 @@ class LauncherIsolationTests(unittest.TestCase):
                 launcher.start()
         spawn.assert_not_called()
         kill.assert_not_called()
+
+    @contextmanager
+    def simulated_start(self, *, redis=True):
+        launcher.PYTHON.parent.mkdir(parents=True)
+        launcher.PYTHON.touch()
+        vite = launcher.ROOT / "frontend/node_modules/vite/bin/vite.js"
+        vite.parent.mkdir(parents=True)
+        vite.touch()
+        with (
+            patch.object(launcher, "port_free", return_value=True),
+            patch.object(launcher, "redis_executable", return_value="/bin/redis-server" if redis else None),
+            patch.object(launcher.shutil, "which", return_value="/bin/node"),
+            patch.object(launcher.subprocess, "Popen", side_effect=[SimpleNamespace(pid=n) for n in range(100, 105)]),
+            patch.object(launcher, "process_info", return_value="started"),
+            patch.object(launcher, "owned_process", return_value=True),
+            patch.object(launcher, "urlopen") as probe,
+            patch.object(launcher.time, "sleep"),
+            patch.object(launcher, "stop") as stop,
+        ):
+            yield probe, stop
+
+    def test_celery_waits_for_api_and_frontend_before_reading_sqlite(self):
+        with self.simulated_start() as (probe, stop):
+            # First the API is still initializing, then Vite isn't ready.
+            def responses():
+                for code in (503, 200, 200, 503, 200, 200):
+                    self.assertEqual(list(launcher.read_state()["services"]), ["redis", "api", "frontend"])
+                    yield SimpleNamespace(status=code)
+
+            probe.return_value.__enter__.side_effect = responses()
+            launcher.start()
+            self.assertEqual(probe.call_count, 6)
+            self.assertEqual(list(launcher.read_state()["services"]), ["redis", "api", "frontend", "worker", "beat"])
+            stop.assert_not_called()
+
+    def test_readiness_timeout_cleans_up_only_started_services(self):
+        with self.simulated_start() as (probe, stop), patch.object(launcher.time, "monotonic", side_effect=[0, 1, 56]):
+            probe.side_effect = launcher.URLError("not ready")
+            with self.assertRaisesRegex(launcher.IsolationError, "readiness timed out"):
+                launcher.start()
+            stop.assert_called_once()
+            self.assertEqual(list(stop.call_args.args[0]["services"]), ["redis", "api", "frontend"])
+
+    def test_lost_worker_ownership_fails_start_and_rolls_back(self):
+        with self.simulated_start() as (probe, stop), patch.object(
+            launcher, "owned_process", side_effect=lambda name, record: name != "worker"
+        ):
+            probe.return_value.__enter__.return_value.status = 200
+            with self.assertRaisesRegex(launcher.IsolationError, "worker exited"):
+                launcher.start()
+            stop.assert_called_once_with(launcher.read_state())
+
+    def test_start_without_redis_only_runs_web_services(self):
+        with self.simulated_start(redis=False) as (probe, stop):
+            probe.return_value.__enter__.return_value.status = 200
+            launcher.start()
+            self.assertEqual(list(launcher.read_state()["services"]), ["api", "frontend"])
+            self.assertFalse(launcher.read_state()["background_jobs"])
+            stop.assert_not_called()
 
     def test_recently_closed_service_port_is_reusable(self):
         with socket.socket() as server:

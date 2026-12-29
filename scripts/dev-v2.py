@@ -326,6 +326,22 @@ def stop(state: dict) -> None:
     print("Standard Astro 2.1 stopped; unrelated processes were not signalled")
 
 
+def _launch_service(service: str, state: dict, env: dict[str, str]) -> None:
+    token = secrets.token_hex(16)
+    command = [str(PYTHON), str(SCRIPT), "_serve", service, token]
+    log_path = inside_runtime(RUNTIME / "logs" / f"{service}.log")
+    with log_path.open("a") as log:
+        child = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    state["services"][service] = {"pid": child.pid, "token": token, "started": process_info(child.pid, "lstart")}
+    write_json(STATE, state)
+
+
+def _check_supervisors(state: dict) -> None:
+    for service, record in state["services"].items():
+        if not owned_process(service, record):
+            raise IsolationError(f"{service} exited; inspect .local/runtime/logs/{service}.log")
+
+
 def start() -> None:
     state = read_state()
     if any(owned_process(name, value) for name, value in state["services"].items()):
@@ -337,21 +353,17 @@ def start() -> None:
     services = commands(redis_path)
     env = build_environment(bool(redis_path))
     state = {"services": {}, "background_jobs": bool(redis_path)}
+    # FastAPI's lifespan initializes the local SQLite schema. Celery reconciles
+    # research_jobs at startup, so wait for the API before starting either job service.
+    background = ("worker", "beat")
     try:
         for service in services:
-            token = secrets.token_hex(16)
-            command = [str(PYTHON), str(SCRIPT), "_serve", service, token]
-            log_path = inside_runtime(RUNTIME / "logs" / f"{service}.log")
-            with log_path.open("a") as log:
-                child = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-            state["services"][service] = {"pid": child.pid, "token": token, "started": process_info(child.pid, "lstart")}
-            write_json(STATE, state)
+            if service not in background:
+                _launch_service(service, state, env)
         deadline = time.monotonic() + 55
-        ready = set()
         while time.monotonic() < deadline:
-            for service, record in state["services"].items():
-                if not owned_process(service, record):
-                    raise IsolationError(f"{service} exited; inspect .local/runtime/logs/{service}.log")
+            _check_supervisors(state)
+            ready = set()
             for service, endpoint in {"api": "/health", "frontend": "/"}.items():
                 try:
                     with urlopen(f"http://127.0.0.1:{PORTS[service]}{endpoint}", timeout=1) as response:
@@ -364,6 +376,10 @@ def start() -> None:
             time.sleep(0.25)
         else:
             raise IsolationError("Startup readiness timed out; inspect .local/runtime/logs")
+        for service in background:
+            if service in services:
+                _launch_service(service, state, env)
+        _check_supervisors(state)
     except BaseException:
         stop(state)
         raise

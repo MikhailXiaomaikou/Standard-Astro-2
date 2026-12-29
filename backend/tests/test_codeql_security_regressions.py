@@ -76,7 +76,10 @@ async def test_spectrum_ai_failure_does_not_expose_exception_text(
     async def _owned(_db, _user, path):
         return path
 
-    async def _failed_ai(*_args, **_kwargs):
+    attempts = []
+
+    async def _failed_ai(_summary, _redshift, _key, provider_api_keys):
+        attempts.append(list(provider_api_keys))
         raise RuntimeError(sentinel)
 
     summary = SimpleNamespace(
@@ -96,13 +99,21 @@ async def test_spectrum_ai_failure_does_not_expose_exception_text(
     monkeypatch.setattr(spectrum_analyzer, "ai_interpret", _failed_ai)
 
     _user, token = test_user
+    payload = {"fits_path": "uploads/test/spectrum.fits", "api_key": "test-key"}
+    headers = {"Authorization": f"Bearer {token}"}
+    unselected = await app_client.post("/api/data/fits/analyze", json=payload, headers=headers)
+    assert unselected.status_code == 200
+    assert unselected.json()["ai_error"] == "Select OpenAI or DeepSeek for optional interpretation."
+    assert attempts == []
+
     response = await app_client.post(
         "/api/data/fits/analyze",
-        json={"fits_path": "uploads/test/spectrum.fits", "api_key": "test-key"},
-        headers={"Authorization": f"Bearer {token}"},
+        json={**payload, "api_provider": "openai"},
+        headers=headers,
     )
 
     assert response.status_code == 200, response.text
+    assert attempts == [["openai"]]
     assert response.json()["ai_error"] == "AI interpretation is temporarily unavailable."
     assert sentinel not in response.text
 

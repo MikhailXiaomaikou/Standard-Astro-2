@@ -261,18 +261,18 @@ function QuickStartTab({ lang }: { lang: Lang }) {
   const steps: { icon: string; en: string; zh: string }[] = [
     {
       icon: "1",
-      en: "Ask the AI Assistant to look up any astronomical object by name or coordinates. Try \"M31\" or \"10.68 41.27\" — results come back as tool cards with provenance.",
-      zh: "让 AI 助手按名称或坐标查询任何天体。试试 \"M31\" 或 \"10.68 41.27\"——结果会以带溯源信息的工具卡片返回。",
+      en: "Sign in and open Galaxy research. Choose Start with sample to plot 1,416 galaxies without an AI key. Use Residuals to see how far each point lies from the fitted line.",
+      zh: "登录后打开「星系研究」，选择「用内置样本开始」，无需 AI 密钥就能绘制 1,416 个星系的散点图。切换到「残差图」，查看各点偏离拟合直线的程度。",
     },
     {
       icon: "2",
-      en: "Use the AI Assistant to ask questions in natural language — it can query archives, run ADQL queries, and run registered cosmology likelihoods for you.",
-      zh: "用自然语言向 AI 助手提问，它可以为您检索数据档案、运行 ADQL 查询，并计算已注册的宇宙学似然。",
+      en: "In Research tasks, enter a name and question. Choose Registered H₀ anchor comparison, save the plan and run it. This compares published values. If either page is missing, check whether research tasks are enabled.",
+      zh: "在「研究任务」中填写任务名称和研究问题，选择「已登记的 H₀ 参考值比较」，保存并运行计划，查看两个已发表的数值。若看不到这两个页面，请检查是否已启用研究任务。",
     },
     {
       icon: "3",
-      en: "Try a Research Template: click one of the preset research projects and watch the AI walk you through a complete analysis.",
-      zh: "试用研究模板：选择一个预设研究项目，跟随 AI 的引导完成分析。",
+      en: "For AI chat, configure a model service in Account. Try asking about M31, then check the sources on the returned tool cards.",
+      zh: "如需使用 AI 聊天，请先在「账户」中配置模型服务。可以试着查询 M31，再查看工具卡片列出的数据来源。",
     },
     {
       icon: "4",

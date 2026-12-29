@@ -1,4 +1,4 @@
-"""Configuration boundaries for local subscription-backed chat providers."""
+"""Local chat configuration, excluded providers and production quota boundaries."""
 
 from types import SimpleNamespace
 import uuid
@@ -33,7 +33,7 @@ def test_claude_cli_is_not_a_configured_local_backend_in_development(
 
 
 @pytest.mark.parametrize("disabled_value", ["", "0", "false", "no", "off"])
-def test_claude_cli_flag_uses_strict_truthy_semantics(
+def test_disabled_legacy_cli_flag_cannot_configure_a_backend(
     monkeypatch: pytest.MonkeyPatch,
     disabled_value: str,
 ) -> None:

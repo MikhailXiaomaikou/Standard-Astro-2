@@ -2,11 +2,12 @@
 
 **Standard Astro** is looking for feedback from people actively working in observational cosmology.
 
-Repository: https://github.com/MikhailXiaomaikou/Standard-Astro
+Repository: https://github.com/MikhailXiaomaikou/Standard-Astro-2
 
-To try it, clone the repository and run it locally — see the "Run it" section
-of the README (you will need your own model-provider API key — DeepSeek,
-Anthropic, or OpenAI — for the chat itself).
+If you have access, follow the [quick start](QUICKSTART.md) to run the
+workbench locally. The galaxy sample and registered H₀ comparison work
+without an AI key. For chat, configure a supported model service such as
+DeepSeek or OpenAI.
 
 If you read only one document, read
 [docs/HONESTY_EVIDENCE.md](./HONESTY_EVIDENCE.md) (~5 minutes) — the verified
@@ -88,9 +89,9 @@ Hi everyone,
 
 I’m looking for feedback from observational cosmology researchers on **Standard Astro**, an AI-native astronomy research platform.
 
-Repo: https://github.com/MikhailXiaomaikou/Standard-Astro
-(Clone and run locally — setup is in the README's "Run it" section; the chat
-needs your own model-provider API key.)
+Repo: https://github.com/MikhailXiaomaikou/Standard-Astro-2
+See docs/QUICKSTART.md for local setup and two examples that work without
+a model key. AI chat requires a configured model service.
 
 The project focuses on archive discovery, provenance tracking, research planning, evidence graphs, statistical inference helpers, cosmology likelihood configs, compressed posterior experiments, and reproducible paper/report export.
 

@@ -10,7 +10,7 @@ if [ ! -x "$PROJECT_DIR/backend/venv/bin/python" ]; then
 fi
 "$PROJECT_DIR/backend/venv/bin/python" "$PROJECT_DIR/scripts/dev-v2.py" start
 echo "关闭此窗口不会停止服务；使用 Stop.command 停止。"
-if [ -x /usr/bin/open ]; then
+if [ "$(uname -s)" = Darwin ] && [ -x /usr/bin/open ]; then
   /usr/bin/open "http://127.0.0.1:5220"
 else
   echo "请在浏览器打开 http://127.0.0.1:5220"

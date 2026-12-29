@@ -1373,11 +1373,8 @@ async def _run_agent_loop(
                     "role-approved priors/approximations."
                 ),
             })
-        # 2026-05-28: cosmology direct-route early gate. Fires only on the
-        # first iteration with no tool history. Bypasses both DeepSeek's and
-        # Anthropic's first-call planner bias for explicit "Hubble tension"
-        # / "Alcock-Paczynski" prompts. Mirrors _inline_statistics_tool_call
-        # injection pattern (line 3029).
+        # Route explicit cosmology queries before a planner can replace the
+        # requested tool with a generic plan. Only apply this on the first turn.
         if (
             _iteration == 0
             and not tool_calls_in_turn
@@ -1508,11 +1505,7 @@ async def _run_agent_loop(
             break
 
         assistant_content = []
-        # PART Z C6 — DeepSeek thinking-mode contract: stash the
-        # reasoning_content the model produced this turn so the next
-        # OpenAI-compatible request can echo it back. Anthropic/OpenAI
-        # paths don't return reasoning_content; the block is dropped
-        # silently on those providers via _normalize_openai_messages.
+        # DeepSeek thinking mode requires this field on the next tool round.
         reasoning_content = response.get("reasoning_content")
         if isinstance(reasoning_content, str) and reasoning_content.strip():
             assistant_content.append({
@@ -1867,7 +1860,7 @@ async def _run_agent_loop(
                     "tool_call_id": tc["id"],
                 })
         working_messages.append({"role": "user", "content": tool_result_blocks})
-        # Claude uses "tool_use", OpenAI uses "tool_calls" as stop reason
+        # Accept either tool-call finish reason from the router.
         if (
             not forced_tool_call_override
             and response.get("stop_reason") not in ("tool_use", "tool_calls")
@@ -1892,7 +1885,7 @@ async def _run_agent_loop(
     # regression.
     #
     # Two detection paths:
-    # 1. Provider stop_reason = max_tokens (Anthropic) / length (OpenAI / DeepSeek).
+    # 1. Explicit output limit (max_tokens or length).
     # 2. PART AC C2: text-shape — the reply self-evidently ends mid-sentence
     #    (trailing colon / comma / em-dash / connective word) even when
     #    the provider claimed stop_reason="stop". M3 audit caught this

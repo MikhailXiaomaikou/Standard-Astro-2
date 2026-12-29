@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -24,6 +25,7 @@ PYTHON = VENV / "bin" / "python"
 NEWTON_VENV = ROOT / "backend" / "newton-venv"
 NEWTON_PYTHON = NEWTON_VENV / "bin" / "python"
 CACHE = ROOT / ".local" / "setup"
+NODE_VERSIONS = "Node.js 20.19+（20 系列）、22.12+（22 系列）或 24+"
 
 
 class SetupError(RuntimeError):
@@ -49,6 +51,16 @@ def installer_environment() -> dict[str, str]:
     allowed = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TERM",
                "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS"}
     env = {key: value for key, value in os.environ.items() if key in allowed}
+    # Managed networks may require a proxy even for public downloads. Only
+    # pass plain endpoints, never URL credentials, tokens or registry overrides.
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        value = os.environ.get(key, "")
+        if re.fullmatch(r"https?://(?:[a-z0-9._-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?/?", value, re.I):
+            env[key] = value
+    for key in ("NO_PROXY", "no_proxy"):
+        value = os.environ.get(key, "")
+        if re.fullmatch(r"[a-zA-Z0-9._*:/,\[\] \t-]+", value):
+            env[key] = value
     env.update({
         "PYTHONNOUSERSITE": "1", "UV_CACHE_DIR": str(CACHE / "uv-cache"),
         "UV_PYTHON_INSTALL_DIR": str(CACHE / "python"), "UV_LINK_MODE": "copy",
@@ -65,15 +77,24 @@ def check_mutable_tree(path: Path, *, interpreter_links: bool = False) -> None:
     """A local prefix is insufficient if a package/cache subdirectory is shared."""
     if not path.exists():
         return
+    hardlinks: dict[tuple[int, int], list[Path]] = {}
     for item in path.rglob("*"):
-        if item.is_symlink():
+        info = item.lstat()
+        if stat.S_ISLNK(info.st_mode):
             relative = item.relative_to(path).as_posix()
             if interpreter_links and relative in {"bin/python", "bin/python3", "bin/python3.11", "bin/python3.12"}:
                 continue
             if not item.resolve().is_relative_to(path):
                 raise SetupError(f"依赖或缓存目录含外部链接：{item.relative_to(ROOT)}")
-        elif item.is_file() and item.stat().st_nlink > 1:
-            raise SetupError(f"依赖或缓存目录含共享文件：{item.relative_to(ROOT)}")
+        elif stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+            if path != ROOT / "frontend/node_modules":
+                raise SetupError(f"依赖或缓存目录含共享文件：{item.relative_to(ROOT)}")
+            # esbuild links its binary to the platform package during npm ci.
+            # Every name for that inode must be inside this node_modules tree.
+            hardlinks.setdefault((info.st_dev, info.st_ino), []).append(item)
+    for names in hardlinks.values():
+        if len(names) != names[0].lstat().st_nlink:
+            raise SetupError(f"依赖目录含外部共享文件：{names[0].relative_to(ROOT)}")
 
 
 def run(command: list[str], *, cwd: Path | None = None, capture: bool = False) -> str:
@@ -180,11 +201,11 @@ def prepare_newton_environment(uv: str | None, base_python: str | None) -> None:
 def check_node() -> str:
     node, npm = shutil.which("node"), shutil.which("npm")
     if not node or not npm:
-        raise SetupError("需要 Node.js 和 npm。请安装 Node.js 22.12+（22 系列）或 24+，再双击 Setup.command。")
+        raise SetupError(f"需要 {NODE_VERSIONS} 和 npm。安装后请重新运行安装程序。")
     version = run([node, "--version"], capture=True).lstrip("v").split(".")
     major, minor = int(version[0]), int(version[1])
     if not ((major == 20 and minor >= 19) or (major == 22 and minor >= 12) or major >= 24):
-        raise SetupError("当前 Node.js 不满足前端锁文件要求；请使用 Node.js 22.12+（22 系列）或 24+。")
+        raise SetupError(f"当前 Node.js 不满足前端锁文件要求，请使用 {NODE_VERSIONS}。")
     return npm
 
 
@@ -266,7 +287,7 @@ def main() -> int:
         with (launcher.RUNTIME / "launcher.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             if any(launcher.owned_process(service, record) for service, record in launcher.read_state()["services"].items()):
-                raise SetupError("2.1 正在运行。请先双击 Stop.command，再安装依赖。")
+                raise SetupError("请先运行 backend/venv/bin/python scripts/dev-v2.py stop 或双击 Stop.command，再安装依赖。")
             if not existing:
                 print("正在创建此项目独立的 Python 3.11 环境…", flush=True)
                 if uv:
@@ -295,7 +316,7 @@ def main() -> int:
             run([npm, "ci", "--no-audit", "--no-fund"], cwd=ROOT / "frontend")
             launcher.local_settings()
             enabled = enable_tasks_unless_configured(launcher.RUNTIME / "settings.env")
-        print("安装完成。双击 Start.command 打开 Standard Astro 2.1。")
+        print("安装完成。运行 backend/venv/bin/python scripts/dev-v2.py start 或双击 Start.command 启动 Standard Astro。")
         print("已为本地启用研究任务。" if enabled else "已有任务开关已保留，包括显式关闭的设置。")
         print("已有账户、数据、密钥和其他功能开关均未替换；没有连接旧项目环境。")
         return 0

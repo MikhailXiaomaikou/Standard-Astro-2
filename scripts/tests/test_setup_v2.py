@@ -71,6 +71,34 @@ class SetupIsolationTests(unittest.TestCase):
         self.assertEqual(env["UV_LINK_MODE"], "copy")
         self.assertTrue(Path(env["UV_CACHE_DIR"]).is_relative_to(self.root))
 
+    def test_installer_preserves_plain_download_proxies(self):
+        proxies = {"HTTP_PROXY": "http://proxy.example:8080", "HTTPS_PROXY": "https://[::1]:8443/",
+                   "NO_PROXY": "localhost,127.0.0.1,::1,10.0.0.0/8,.example"}
+        proxies.update({key.lower(): value for key, value in proxies.items()})
+        with patch.dict(os.environ, proxies, clear=True):
+            env = setup.installer_environment()
+        for key, value in proxies.items():
+            self.assertEqual(env[key], value)
+
+    def test_installer_never_passes_proxy_credentials_or_registry_overrides(self):
+        unsafe = {"HTTP_PROXY": "http://user:password@proxy.example",
+                  "https_proxy": "https://proxy.example/?token=value",
+                  "no_proxy": "http://user@proxy.example", "NPM_CONFIG_REGISTRY": "https://other.example",
+                  "UV_INDEX_URL": "https://other.example", "PIP_INDEX_URL": "https://other.example"}
+        with patch.dict(os.environ, unsafe, clear=True):
+            self.assertTrue(set(unsafe).isdisjoint(setup.installer_environment()))
+
+    def test_node_version_boundaries_match_installer_guidance(self):
+        with patch.object(setup.shutil, "which", side_effect=lambda name: name), patch.object(setup, "run") as run:
+            for version in ("v20.19.0", "v22.12.0", "v24.0.0"):
+                with self.subTest(version=version):
+                    run.return_value = version
+                    self.assertEqual(setup.check_node(), "npm")
+            for version in ("v20.18.0", "v21.0.0", "v22.11.0", "v23.0.0"):
+                with self.subTest(version=version), self.assertRaisesRegex(setup.SetupError, r"20\.19.*22\.12.*24"):
+                    run.return_value = version
+                    setup.check_node()
+
     def test_shared_dependency_directory_is_rejected(self):
         external = self.root / "old-env"
         external.mkdir()
@@ -99,6 +127,39 @@ class SetupIsolationTests(unittest.TestCase):
         with self.assertRaises(setup.SetupError):
             setup.check_mutable_tree(setup.CACHE)
         self.assertEqual(previous.read_text(), "old-package")
+
+    def test_npm_hardlinks_are_accepted_only_when_all_names_are_local(self):
+        modules = self.root / "frontend/node_modules"
+        native = modules / "@esbuild/linux-x64/bin/esbuild"
+        executable = modules / "esbuild/bin/esbuild"
+        for binary in (native, executable):
+            binary.parent.mkdir(parents=True)
+        native.write_bytes(b"binary")
+        os.link(native, executable)
+        setup.check_mutable_tree(modules)
+        self.assertTrue(native.samefile(executable))
+        os.link(native, self.root / "frontend/outside")
+        with self.assertRaisesRegex(setup.SetupError, "共享文件"):
+            setup.check_mutable_tree(modules)
+
+    def test_npm_symlink_cannot_mask_an_external_hardlink(self):
+        modules = self.root / "frontend/node_modules"
+        modules.mkdir(parents=True)
+        binary = modules / "binary"
+        binary.touch()
+        os.link(binary, self.root / "outside")
+        (modules / "alias").symlink_to(binary)
+        with self.assertRaisesRegex(setup.SetupError, "共享文件"):
+            setup.check_mutable_tree(modules)
+
+    def test_even_internal_hardlinks_are_rejected_in_cache_and_venvs(self):
+        for directory in (setup.CACHE, setup.VENV, setup.NEWTON_VENV):
+            with self.subTest(directory=directory):
+                directory.mkdir(parents=True)
+                (directory / "first").touch()
+                os.link(directory / "first", directory / "second")
+                with self.assertRaisesRegex(setup.SetupError, "共享文件"):
+                    setup.check_mutable_tree(directory)
 
     def test_check_mode_performs_no_installation_or_setting_write(self):
         with patch.object(setup, "check_node", return_value="npm"), \

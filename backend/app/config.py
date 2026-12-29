@@ -40,8 +40,11 @@ def _ensure_writable_home():
         config_dir = os.path.join(fallback, ".config")
         os.environ["XDG_CACHE_HOME"] = cache_dir
         os.environ["XDG_CONFIG_HOME"] = config_dir
-        os.makedirs(cache_dir, exist_ok=True)
-        os.makedirs(config_dir, exist_ok=True)
+        # Match the launcher's XDG layout. Without these directories Astropy
+        # creates symlinks which the isolated runtime must reject on restart.
+        for base in (cache_dir, config_dir):
+            for package in ("astropy", "astroquery", "lightkurve"):
+                (Path(base) / package).mkdir(mode=0o700, parents=True, exist_ok=True)
 
 _ensure_writable_home()
 

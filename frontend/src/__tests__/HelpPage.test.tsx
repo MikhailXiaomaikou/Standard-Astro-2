@@ -19,6 +19,13 @@ describe("HelpPage does not document M3-deleted surfaces", () => {
     expect(screen.queryByText(/Build processing graphs visually/i)).toBeNull();
   });
 
+  it("shows the sample and published-value comparison before optional model setup", () => {
+    render(<HelpPage />);
+    expect(screen.getByText(/Start with sample.*without an AI key/)).toBeVisible();
+    expect(screen.getByText(/Registered H₀ anchor comparison/)).toBeVisible();
+    expect(screen.getByText(/configure a model service in Account/)).toBeVisible();
+  });
+
   it("FAQ does not reference Data Browser tabs or pipeline inputs", () => {
     render(<HelpPage />);
     fireEvent.click(screen.getByRole("button", { name: "FAQ" }));

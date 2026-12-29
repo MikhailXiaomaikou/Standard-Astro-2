@@ -1,51 +1,48 @@
-# Standard Astro Frontend
+# Standard Astro frontend
 
-React 19 + TypeScript + Vite frontend for the Standard Astro research platform.
+React 19, TypeScript and Vite power the research workbench. For the full local app, follow the [quick start](../docs/QUICKSTART.md). The repository launcher runs both Vite and FastAPI.
 
-## Commands
+## Frontend development
 
-```bash
-npm install
-npm run dev      # Vite dev server on :5173
-npm test         # Vitest
-npm run build    # tsc -b && vite build
-npm run lint     # ESLint
+Use Node.js with npm (20.19+ on 20.x, 22.12+ on 22.x, or 24+). Run the commands below from `frontend/`. For frontend-only development, stop any existing launcher instance before installing dependencies or starting a second Vite server.
+
+```sh
+npm ci
+npm run dev
 ```
 
-`npm run build` is the production gate. TypeScript is strict: `noUnusedLocals`, `noUnusedParameters`, `verbatimModuleSyntax`, and `erasableSyntaxOnly` are enabled, so type-only imports must use `import type`.
+Vite listens on `127.0.0.1:5220` and exits if the port is busy. Development and tests default to the API at `http://127.0.0.1:8020`. The Vite command starts only the frontend. Sign-in, research tasks and saved experiments require a running backend. To use another development API, set `VITE_API_URL` before starting Vite and allow the frontend origin in the backend CORS settings.
 
-## Runtime Configuration
+## Checks and builds
 
-```bash
-export VITE_API_URL=https://your-backend.example
-export VITE_GOOGLE_CLIENT_ID=...
-npm run build
+```sh
+npx tsc -b --noEmit
+npm run lint
+npm test
+VITE_API_URL=http://127.0.0.1:8020 npm run build
 ```
 
-Development and tests default to `http://localhost:8000`. Production builds
-require `VITE_API_URL` and fail closed when it is absent, so a deployment can
-never silently send credentials or jobs to an unrelated fallback backend.
+`npm test` runs Vitest once. Use `npm run test:watch` during development. The build runs `tsc -b` and Vite, including asset and chunk resolution, and writes `dist/`. TypeScript enforces strict checks, unused locals and parameters, `verbatimModuleSyntax` and `erasableSyntaxOnly`. Use `import type` for type-only imports.
 
-## Key Areas
+The example build targets the local API. **For deployment**, set `VITE_API_URL` to the intended backend's public HTTPS origin at build time. Builds fail if this value is missing. Set `VITE_GOOGLE_CLIENT_ID` only for a configured Google sign-in integration. Vite exposes `VITE_*` values to browsers, so keep provider keys and other secrets out of them. See [deployment](../DEPLOYMENT.md).
 
-- `src/App.tsx` — Route table inside the Observatory shell (`src/components/shell/`: side rail, top bar, theme/language, live API status, backend wake-up banner).
-- `src/index.css`, `src/styles/` — Design tokens (night + daylight themes) and the Observatory style layers. New code reads the semantic tokens (`--bg`, `--surface`, `--text`, `--accent`, `--ok`, `--warn`, `--danger`, `--info`); never hardcode light-only colours.
-- `src/pages/Landing/` — Interactive landing: star-chart hero, live instrument card, evidence-chain and result-tier explorers.
-- `src/pages/Chat/ChatPage.tsx` — AI assistant SSE loop, action cards, provenance panels, honest abstention, maintenance-gated tool rendering.
-- `src/components/chat/DataSourcesPanel.tsx` — Per-tool-result provenance display: service, `archive_version`, ivoid, article/bibcode, source authority, field-bibcode counts.
-- `src/components/chat/CosmologyMCMCPanel.tsx` — Posterior summary and ESS/R-hat/publication-readiness display for cosmology MCMC tool results.
-- `src/components/chat/AckButton.tsx` — Clipboard acknowledgement generator from conversation provenance.
-- `src/hooks/useConversationProvenance.ts` — Aggregates and dedupes provenance across chat turns.
-- `src/pages/DataBrowser/*` — Multi-source search UI. Non-v2 sources render as under-maintenance chips during the provenance-v2 rollout.
-- `src/api/client.ts` — Axios + SSE client with one-shot Render cold-start retry.
+Playwright runs separately from Vitest and starts an isolated Vite server on port 15220 by default. Install Chromium once, then run the browser tests.
 
-## Provenance-v2 UI Rules
+```sh
+npx playwright install chromium
+npm run test:e2e
+```
 
-- Active data sources are VizieR, Gaia DR3, SIMBAD, NED, 2MASS, and ALMA observation metadata.
-- Gated sources such as SDSS, Chandra, JWST, MAST, and radio catalogs must display as **Maintenance** / `UNAVAILABLE`, not generic FAILED or EMPTY states.
-- Tool cards may show Data Sources and Copy Acknowledgement controls when nested `provenance` is present.
-- Do not redesign the existing SYNTHETIC, FAILED, or EMPTY semantics when changing provenance UI.
+With Google Chrome already installed, use `PLAYWRIGHT_USE_SYSTEM_CHROME=1 npm run test:e2e` instead. See [playwright.config.ts](playwright.config.ts) for browser and server options.
 
-## Tests
+## Code map
 
-The frontend Vitest suite (run `npm test` for the live count) covers ChatPage, DataSourcesPanel, CosmologyMCMCPanel, AckButton, SearchBar maintenance-gating, visualization components, and common utilities.
+- [App.tsx](src/App.tsx) declares routes. [routes.ts](src/routes.ts) controls navigation, the command palette and the tour. Both `/tasks` and `/galaxy` depend on the backend's `research_tasks_enabled` flag.
+- [ResearchTasks](src/pages/ResearchTasks/) renders saved plans, execution status and evidence. [ChatTaskContext](src/pages/Chat/ChatTaskContext.tsx) links chat sessions to those tasks. [Galaxy](src/pages/Galaxy/) handles saved experiments, plots and downloads.
+- [ChatPage](src/pages/Chat/ChatPage.tsx) handles streaming chat and actions. [Result cards](src/components/chat/) show source records, verification receipts and MCMC diagnostics. [useConversationProvenance](src/hooks/useConversationProvenance.ts) combines source records across turns for acknowledgements.
+- [API client](src/api/client.ts) resolves the backend URL and handles HTTP and streaming requests. [Research tasks](src/api/researchTasks.ts) and [galaxy experiments](src/api/galaxy.ts) have dedicated API modules.
+- [Shell](src/components/shell/), [theme tokens](src/index.css) and [styles](src/styles/) support both light and dark themes. Use semantic colors such as `--surface`, `--text` and `--accent`.
+
+## Preserve evidence and status
+
+Show source versions, identifiers and authority when provided. Keep connector maintenance (`UNAVAILABLE`) distinct from `EMPTY`, `FAILED` and `SYNTHETIC`. The SDSS sample in Galaxy research uses bundled data and can work independently of live archive access. Preserve the backend's scientific status when an execution completes or a user downloads a result.

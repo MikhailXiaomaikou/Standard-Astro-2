@@ -1,9 +1,4 @@
-"""Executable guardrails and cross-file contracts replacing unstructured agent docs.
-
-Covers the mechanically enforceable invariants extracted from CLAUDE.md,
-ARCHITECTURE.md, cosmology_research_module_boundaries.md,
-.claude/agents/*.md, and .claude/skills/*.md.
-"""
+"""Executable scientific guardrails and cross-file contracts for Standard Astro."""
 
 from __future__ import annotations
 

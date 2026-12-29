@@ -8,7 +8,7 @@ and checksummed under `backend/data/newton_sfr/`.
 ## Use in SA2
 
 Open the task center, create a task, and select **Newton–SFR · frozen experiment
-replay** (Chinese: **引力与恒星形成率 · 冻结实验复现**).
+replay** (Chinese: **引力与恒星形成率 · 固定模型重算**).
 Run the task. Its result compares ordinary predictors, analytic Newtonian tidal
 proxies and learned-gravity tidal proxies for both ridge and neural predictors.
 Download the recalculated prediction CSV, Chinese Markdown report or full JSON.
@@ -35,7 +35,8 @@ matching scientific environment is checked and reused without reinstalling it.
 Missing packages are installed there; failed imports or wrong direct dependency
 versions cause setup to fail explicitly instead of reporting a completed install.
 
-On a clean machine, provide Node.js 22.12+ (22.x) or 24+ and `uv` (validated with 0.11.7).
+On a clean machine, use Python 3 with `uv` and Node.js 24 with npm.
+The installer also accepts Node.js 20.19+ on 20.x, 22.12+ on 22.x, and later releases from 24 onward.
 `uv` can obtain Python 3.11 and 3.12 if they are absent. Without `uv`, both Python
 versions must already be available. Installation needs internet access and uses
 the CPU PyTorch package source on Linux; replay itself is local and offline.
@@ -48,7 +49,7 @@ To run the normal install from the repository root:
 
 ```sh
 python3 scripts/setup-v2.py
-python3 scripts/dev-v2.py start
+backend/venv/bin/python scripts/dev-v2.py start
 ```
 
 `python3 scripts/setup-v2.py --check` is a read-only preflight. If an environment

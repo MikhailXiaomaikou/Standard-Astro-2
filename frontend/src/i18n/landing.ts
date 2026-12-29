@@ -4,8 +4,7 @@ import type { Lang } from "./index";
 // must describe only what the backend does: claim_validator.py matches each
 // numeric claim against current-turn tool output; the rest of the trail is
 // recorded, not separately gated; chain_tier rules differ by runner, so the
-// tier copy stays qualitative. Keep it in step with CLAUDE.md "Scientific
-// invariants".
+// tier copy stays qualitative. See the scientific invariants in AGENTS.md.
 export const landingTranslations: Record<string, Record<Lang, string>> = {
   "home.ask.placeholder": {
     en: "Ask a cosmology question — e.g. how does DESI DR2 BAO constrain Ωm?",

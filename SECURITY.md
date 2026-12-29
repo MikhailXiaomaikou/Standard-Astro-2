@@ -38,7 +38,7 @@ public disclosure.
 - Hosted production must keep arbitrary Python execution disabled. The legacy
   in-process and subprocess executors are crash-containment mechanisms, not OS
   security sandboxes.
-- The local Codex/Claude subscription-CLI bridges and Bot Console are for a
+- The local Codex CLI bridge and Bot Console are for a
   trusted, single-user machine. They are rejected in production and must not be
   exposed as a multi-user remote execution service.
 - Model output is untrusted. Numerical and bibliographic claims become

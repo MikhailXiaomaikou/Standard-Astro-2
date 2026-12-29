@@ -2015,8 +2015,13 @@ class TestSpectrumAnalyzer:
         assert s.peaks == []
         assert s.n_points == 100
 
-    def test_build_claude_prompt_basic(self):
-        from app.services.spectrum_analyzer import build_claude_prompt, SpectrumSummary, Peak
+    def test_legacy_spectrum_prompt_import(self):
+        from app.services.spectrum_analyzer import build_claude_prompt, build_spectrum_prompt
+
+        assert build_claude_prompt is build_spectrum_prompt
+
+    def test_build_spectrum_prompt_basic(self):
+        from app.services.spectrum_analyzer import build_spectrum_prompt, SpectrumSummary, Peak
 
         summary = SpectrumSummary(
             wavelength_min=4000, wavelength_max=7000, n_points=200,
@@ -2024,14 +2029,14 @@ class TestSpectrumAnalyzer:
             continuum_shape="flat", continuum_slope=0.0,
             peaks=[Peak(wavelength=6563.0, flux=2e-15, snr=10.0, is_emission=True)],
         )
-        prompt = build_claude_prompt(summary, None)
+        prompt = build_spectrum_prompt(summary, None)
         assert "4000.0" in prompt
         assert "7000.0" in prompt
         assert "6563.0" in prompt
         assert "Emission peaks" in prompt
 
-    def test_build_claude_prompt_with_redshift(self):
-        from app.services.spectrum_analyzer import build_claude_prompt, SpectrumSummary
+    def test_build_spectrum_prompt_with_redshift(self):
+        from app.services.spectrum_analyzer import build_spectrum_prompt, SpectrumSummary
 
         summary = SpectrumSummary(
             wavelength_min=4000, wavelength_max=7000, n_points=100,
@@ -2046,7 +2051,7 @@ class TestSpectrumAnalyzer:
                 {"line": "H-alpha", "rest_wavelength": 6563, "observed_wavelength": 6891},
             ],
         }
-        prompt = build_claude_prompt(summary, z_result)
+        prompt = build_spectrum_prompt(summary, z_result)
         assert "z=0.050000" in prompt
         assert "H-alpha" in prompt
 

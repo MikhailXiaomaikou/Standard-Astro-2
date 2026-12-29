@@ -3309,15 +3309,9 @@ def _cosmology_direct_route_from_prompt(text: str) -> list[dict[str, Any]] | Non
     """Detect explicit single-tool cosmology requests and return a forced
     first-iteration tool call list.
 
-    Both DeepSeek and Anthropic's function-call rankers default to
-    `plan_research_program` for any "research-flavored" user phrasing
-    regardless of how specific the user is. Five rounds of prompt + schema
-    work (2026-05-28 V1-V5) failed to steer them on "Hubble tension" and
-    "Alcock-Paczynski" prompts. This deterministic gate fires BEFORE the
-    first LLM call and pre-executes the right cosmology tool, then lets the
-    LLM continue with the result already in hand — same pattern as
-    `_inline_statistics_tool_call_from_prompt` and
-    `_cosmology_likelihood_run_calls_from_prompt`.
+    An explicit request for a Hubble tension or Alcock-Paczynski calculation
+    can otherwise produce a generic research plan. Dispatch the matched tool
+    before the first model call so the response can use its actual result.
 
     Returns ``None`` when no trigger phrase matches → normal agent loop.
     """

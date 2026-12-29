@@ -923,10 +923,7 @@ async def chat_message_stream(
             trimmed_rounds += 1
 
         if trimmed_rounds > 0:
-            # Prepend a synthetic system-style note so the model knows it
-            # lost context rather than pretending the conversation started
-            # fresh.  Role 'user' with a brief framing is accepted by both
-            # Anthropic and OpenAI schemas.
+            # Mark missing context explicitly in the portable user-message format.
             model_messages.insert(0, {
                 "role": "user",
                 "content": (

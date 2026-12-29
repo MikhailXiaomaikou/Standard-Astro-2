@@ -83,8 +83,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
-      - name: Check isolated installer safety
-        run: python -m unittest discover -s scripts/tests -p test_setup_v2.py -v
+      - name: Check isolated installation and service startup
+        run: python -m unittest discover -s scripts/tests -v
       - name: Install the dedicated CPU runtime using the Setup installer
         run: |
           python -m pip install uv==0.11.7
@@ -149,7 +149,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: "20"
+          node-version: "24"
       - name: Install dependencies
         run: |
           cd frontend
@@ -167,14 +167,12 @@ jobs:
           cd frontend
           npx vitest run
       - name: Build
-        # CLAUDE.md: "npm run build is the final frontend gate" — the vite
-        # build half (rollup resolution, manualChunks, assets) is not covered
-        # by tsc/vitest, so build-only breakage must fail here, not at deploy.
+        # Exercise Vite asset and chunk resolution in addition to type checking.
         run: |
           cd frontend
           npm run build
         env:
-          VITE_API_URL: http://localhost:8000
+          VITE_API_URL: http://127.0.0.1:8020
 
   frontend-e2e:
     needs: frontend-test
@@ -184,7 +182,7 @@ jobs:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install frontend dependencies
@@ -202,8 +200,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install ruff
-        # Pinned to the backend venv's version so the edit-time hook
-        # (.claude/hooks/ruff-check.py) and this gate report identically.
+        # Keep the local lint instructions in CONTRIBUTING.md in sync.
         run: pip install ruff==0.15.13
       - name: Lint backend
         run: cd backend && ruff check app/ --select E,W,F --ignore E501

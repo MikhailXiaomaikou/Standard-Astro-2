@@ -19,7 +19,6 @@
 # --steering, --task-ids, --system-appendix, --lane-override,
 # --record-pregate-drafts, ...).
 #
-#
 # Pre-registration rules (docs/research/standard_astro_v03_exploration_tasks.json):
 # the task file is frozen (its sha256 is committed and written into every
 # sample), strata are never blended by the scorer, and zero-event cells are
@@ -66,19 +65,19 @@ TASKS="$PWD/../docs/research/standard_astro_v03_exploration_tasks.json"
 mkdir -p "$OUT_DIR"
 
 PY="$PWD/venv/bin/python"
-[ -x "$PY" ] || PY="$HOME/Projects/astro-platform/backend/venv/bin/python"
+if [ ! -x "$PY" ]; then
+  echo "Run python3 scripts/setup-v2.py from the repository root first." >&2
+  exit 1
+fi
 
-# A clean terminal may have no CLAUDE*/ANTHROPIC* vars at all; grep then
-# exits 1 and set -e would kill the script (Codex review P2, PR #54).
-SCRUB=$(env | grep -oE '^(CLAUDE|ANTHROPIC)[A-Za-z_]*' | sort -u | sed 's/^/-u /' | tr '\n' ' ' || true)
+# Keep excluded provider settings out of every command, including scoring.
+for key in "${!CLAUDE@}" "${!ANTHROPIC@}"; do
+  unset "$key"
+done
 
 # No LIGHTWEIGHT_VERIFICATION_ENABLED here: the runner sets the switch per
 # sample from --lightweight (default on; C1 runs both states).
-# shellcheck disable=SC2086
-env $SCRUB \
-  ${OPENAI_CLI_ENABLED:+OPENAI_CLI_ENABLED=$OPENAI_CLI_ENABLED} \
-  ${OPENAI_CLI_COMMAND:+OPENAI_CLI_COMMAND=$OPENAI_CLI_COMMAND} \
-  "$PY" -m scripts.evaluate_standard_astro_v02 \
+"$PY" -m scripts.evaluate_standard_astro_v02 \
   --tasks-path "$TASKS" \
   --arm "$ARM" \
   --models "${MODELS[@]}" \
