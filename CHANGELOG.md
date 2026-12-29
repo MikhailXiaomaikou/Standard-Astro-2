@@ -19,6 +19,12 @@ need entries unless they change user-visible behavior or research validity.
 
 ## Unreleased
 
+### Licensing
+
+- Adopted [MITNC-1.1](LICENSE) for original Standard Astro 2 work that the
+  project can license. The [Apache-2.0 baseline](LICENSES/Apache-2.0.txt),
+  previously granted rights and third-party licenses remain unchanged.
+
 ### Lightweight verification v0.2 hardening (2026-08-03 → 2026-08-07)
 
 - Added a dark-launched deterministic source-check path for bounded scalar

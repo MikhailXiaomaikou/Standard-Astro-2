@@ -104,9 +104,15 @@ python3 scripts/setup-redis-v2.py
 
 开发构建：在 `frontend/` 运行 `VITE_API_URL=http://127.0.0.1:8020 npm run build`。启动入口绑定本机；本次交付没有部署到公网。
 
+## 许可证
+
+Standard Astro 2 采用 [MIT + No Capture License（MITNC-1.1）](LICENSE)，适用于本项目有权许可的原创代码和文档。除第 2 条定义的排除方外，使用者在遵守许可条件时可以商用、修改和再分发。分发副本或实质性部分时须保留完整许可和相关声明。
+
+本项目基于 Standard Astro 的 [Apache-2.0](LICENSES/Apache-2.0.txt) 版本开发。原有授权继续有效，已按旧许可分发的版本不受影响。第三方代码、依赖和[科学数据](docs/DATA_LICENSES.md)仍遵循各自的许可。
+
 ## 来源与进一步阅读
 
-源码基线固定为 `f1479346a1baf7a10ed7b69e68c95b8c7980681e`。2.0 使用单独的 Git 仓库、环境、端口和运行数据，原项目保持不变。原 [Apache 2.0 LICENSE](LICENSE) 原样保留，依赖与数据继续遵循各自许可。
+源码基线固定为 `f1479346a1baf7a10ed7b69e68c95b8c7980681e`。2.0 使用单独的 Git 仓库、环境、端口和运行数据，原项目保持不变。
 
 - [2.1 版本变化与验收记录](docs/V2_1_RELEASE.md)
 - [Newton–SFR 使用说明与科学限制](docs/NEWTON_SFR.md)

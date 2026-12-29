@@ -1,9 +1,10 @@
 # Scientific data licenses and acknowledgements
 
-The Apache-2.0 license in the repository root covers Standard Astro source
-code and project-authored documentation. It does **not** automatically cover
-third-party catalogues, likelihood tables, chains, images, papers, or other
-scientific data.
+The [MITNC-1.1 license](../LICENSE) covers original Standard Astro 2 work
+that the project has the right to license. The [Apache-2.0 terms](../LICENSES/Apache-2.0.txt)
+continue to apply to the inherited Standard Astro baseline. Third-party
+catalogues, likelihood tables, chains, images, papers and other scientific
+data retain their own terms.
 
 Every executable dataset or imported analysis product must record:
 

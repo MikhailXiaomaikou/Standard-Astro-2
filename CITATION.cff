@@ -9,8 +9,9 @@ abstract: >-
   claims must trace to current-run server evidence, versioned data with
   pinned checksums, provenance records, and real citations; insufficient
   evidence returns WITHHELD or CAPABILITY_GAP instead of a guess.
-repository-code: "https://github.com/MikhailXiaomaikou/Standard-Astro"
-license: Apache-2.0
+repository-code: "https://github.com/MikhailXiaomaikou/Standard-Astro-2"
+# MITNC-1.1 has no SPDX-listed license ID. CFF 1.2.0 uses a URL for custom terms.
+license-url: "https://github.com/MikhailXiaomaikou/Standard-Astro-2/blob/main/LICENSE"
 keywords:
   - cosmology
   - provenance
