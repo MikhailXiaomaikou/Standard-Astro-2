@@ -1,6 +1,6 @@
-"""Tool definitions and executors for the Claude AI research agent.
+"""Tool definitions and executors for the AI research agent.
 
-Each tool is a function Claude can call. The agent loop in chat.py
+Each tool is a function the agent can call. The agent loop in chat.py
 handles the tool_use → result → next message cycle automatically.
 """
 

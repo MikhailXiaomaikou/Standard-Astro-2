@@ -2,7 +2,7 @@
 
 跑法:
   cd backend
-  ANTHROPIC_API_KEY=sk-ant-... python scripts/spike_llm_extractor.py [arxiv_id]
+  OPENAI_API_KEY=sk-... python scripts/spike_llm_extractor.py [arxiv_id]
 
 默认跑 REBELS Bouwens+2022 (2106.13719). 该论文 overview 表里多半没完整
 FWHM/L[CII], 用来测 "LLM 该返回 null 时是否真的返 null + 反查给 pass"
@@ -24,9 +24,9 @@ from app.services.llm_paper_extractor import extract_with_llm_and_verify
 
 
 def main() -> int:
-    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
-        print("ERROR: set ANTHROPIC_API_KEY env var (this is a paid LLM call)")
+        print("ERROR: set OPENAI_API_KEY env var (this is a paid LLM call)")
         return 1
 
     arxiv_id = sys.argv[1] if len(sys.argv) > 1 else "2106.13719"

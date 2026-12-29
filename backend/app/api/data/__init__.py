@@ -1479,6 +1479,7 @@ async def upload_fits_file(
 
 
 class AnalyzeRequest(BaseModel):
+    api_provider: str | None = None
     fits_path: str
     api_key: str | None = None
 
@@ -1491,7 +1492,7 @@ async def analyze_fits_spectrum(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """AI-powered spectrum analysis: extract features + Claude interpretation."""
+    """AI-powered spectrum analysis: extract features + optional interpretation."""
     from app.services.spectrum_analyzer import (
         extract_spectrum_from_fits,
         analyze_spectrum,
@@ -1550,18 +1551,15 @@ async def analyze_fits_spectrum(
     }
 
     # 5. AI interpretation (optional, requires API key)
-    # BYOK: use only req.api_key or the user's stored key; do not fall back to the platform env key.
-    api_key = req.api_key
-    if not api_key:
-        user_keys = (user.api_keys or {}) if user else {}
-        api_key = (
-            user_keys.get("anthropic")
-            or (user.anthropic_api_key if user and user.anthropic_api_key else None)
-        )
-
+    # Require explicit selection before sending a spectrum to another service.
+    provider = req.api_provider
+    if provider not in ("openai", "deepseek"):
+        result["ai_error"] = "Select OpenAI or DeepSeek for optional interpretation."
+        return result
+    api_key = req.api_key or (user.api_keys or {}).get(provider)
     if api_key:
         try:
-            ai_result = await ai_interpret(summary, redshift_result, api_key)
+            ai_result = await ai_interpret(summary, redshift_result, api_key, {provider: api_key})
             result["ai_classification"] = ai_result.get("classification", "unknown")
             result["ai_confidence"] = ai_result.get("confidence", "low")
             result["ai_redshift"] = ai_result.get("redshift")
@@ -1574,7 +1572,7 @@ async def analyze_fits_spectrum(
             logger.warning("AI interpretation failed", exc_info=True)
             result["ai_error"] = "AI interpretation is temporarily unavailable."
     else:
-        result["ai_error"] = "No API key available for AI analysis. Set your Anthropic key in Settings."
+        result["ai_error"] = "No API key available for AI analysis. Set the selected provider key in Settings."
 
     return result
 

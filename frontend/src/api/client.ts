@@ -1296,7 +1296,7 @@ export async function saveChatSession(
   return data;
 }
 
-// F4.2: report which AI backends (Claude/OpenAI/DeepSeek/local) are
+// F4.2: report which AI backends (OpenAI/DeepSeek/local) are
 // configured so the chat UI can disable Send + show a setup banner when
 // nothing is available.  Checks server env vars + the authenticated
 // user's stored keys.  Never returns the key material itself.
@@ -2790,16 +2790,12 @@ _clearLegacyBrowserApiKeys();
 export const DEFAULT_AI_PROVIDER = isLocalNoAuthEnabledByEnv() ? "local" : "deepseek";
 
 export const DEFAULT_AI_MODEL_BY_PROVIDER: Record<string, string> = {
-  anthropic: "anthropic:default",
   openai: "openai:gpt-5.5",
   deepseek: "deepseek:v4-pro",
   local: isLocalNoAuthEnabledByEnv() ? "local:openai-cli" : "local:default",
 };
 
 export const AI_MODEL_OPTIONS: Record<string, Array<{ id: string; label: string; detail?: string }>> = {
-  anthropic: [
-    { id: "anthropic:default", label: "Claude default" },
-  ],
   openai: [
     { id: "openai:gpt-5.5", label: "GPT-5.5", detail: "API soon; currently resolves to gpt-5.4 fallback" },
     { id: "openai:gpt-5.4", label: "GPT-5.4" },
@@ -2809,7 +2805,6 @@ export const AI_MODEL_OPTIONS: Record<string, Array<{ id: string; label: string;
     { id: "deepseek:v4-flash", label: "DeepSeek V4 Flash" },
   ],
   local: [
-    { id: "local:claude-cli", label: "Claude CLI", detail: "Local only; uses your Claude Code subscription login with backend-executed network/database tools (CLAUDE_CLI_ENABLED=1)" },
     { id: "local:openai-cli", label: "OpenAI CLI", detail: "Local only; uses your CLI subscription login with backend-executed network/database tools (OPENAI_CLI_ENABLED=1)" },
     { id: "local:default", label: "OpenAI-compatible local server", detail: "Requires LOCAL_MODEL_ENABLED=1" },
   ],
@@ -2842,7 +2837,7 @@ export function writeStoredApiKeys(keys: Record<string, string>): void {
   _clearLegacyBrowserApiKeys();
 }
 
-export function getStoredApiKey(provider = "anthropic"): string | null {
+export function getStoredApiKey(provider = DEFAULT_AI_PROVIDER): string | null {
   void provider;
   return null;
 }
@@ -2860,7 +2855,7 @@ export function getStoredAiProvider(): string | null {
   const raw = _readFirstDefined(AI_PROVIDER_STORAGE);
   if (!raw) return null;
   const trimmed = raw.trim();
-  return trimmed ? trimmed : null;
+  return trimmed && !/anthropic|claude/i.test(trimmed) ? trimmed : null;
 }
 
 export function writeStoredAiProvider(provider: string): void {
@@ -2882,7 +2877,7 @@ export function getStoredAiModelProfile(): string | null {
   const raw = _readFirstDefined(AI_MODEL_PROFILE_STORAGE);
   if (!raw) return null;
   const trimmed = raw.trim();
-  return trimmed ? trimmed : null;
+  return trimmed && !/anthropic|claude/i.test(trimmed) ? trimmed : null;
 }
 
 export function writeStoredAiModelProfile(modelProfile: string): void {
@@ -2916,8 +2911,8 @@ export function getStoredApiKeys(): Record<string, string> {
 export function getPreferredAiProvider(): string | null {
   const storedProvider = getStoredAiProvider();
   const allowedProviders = isLocalBrowserRuntime()
-    ? ["anthropic", "openai", "deepseek", "local"]
-    : ["anthropic", "openai", "deepseek"];
+    ? ["openai", "deepseek", "local"]
+    : ["openai", "deepseek"];
   if (storedProvider && allowedProviders.includes(storedProvider)) {
     return storedProvider;
   }
@@ -2991,6 +2986,12 @@ async function _sendChatMessageOnce(
   signal?: AbortSignal,
   onActions?: (actions: ChatAction[]) => void,
 ): Promise<ChatResponse> {
+  // Never send a message to a different provider on an old Claude preference.
+  if ([AI_PROVIDER_STORAGE, AI_MODEL_PROFILE_STORAGE].some(
+    (key) => /anthropic|claude/i.test(_readFirstDefined(key) || ""),
+  )) {
+    throw new Error("Provider excluded under LICENSE Section 2(f). Select another model in Settings.");
+  }
   const apiProvider = getPreferredAiProvider();
   const modelProfile = getPreferredAiModelProfile(apiProvider);
   const body = {
@@ -3667,7 +3668,7 @@ export interface AutomationBotChatResponse {
   provider: AutomationBotProviderId;
 }
 
-export type AutomationBotProviderId = "codex" | "claude";
+export type AutomationBotProviderId = "codex";
 
 export type AutomationBotUnavailableReason =
   | "cli_disabled"
@@ -3732,6 +3733,7 @@ export async function chatWithAutomationBot(
   messages: AutomationBotMessage[],
   provider: AutomationBotProviderId = "codex",
 ): Promise<AutomationBotChatResponse> {
+  if (provider !== "codex") throw new Error("Unsupported local provider");
   const { data } = await api.post<AutomationBotChatResponse>(
     "/api/automation/bot/chat",
     { messages, provider },

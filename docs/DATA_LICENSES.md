@@ -1,6 +1,6 @@
 # Scientific data licenses and acknowledgements
 
-The [MITNC-1.1 license](../LICENSE) covers original Standard Astro 2 work
+The [MITNC-1.1-Modified license](../LICENSE) covers original Standard Astro 2 work
 that the project has the right to license. The [Apache-2.0 terms](../LICENSES/Apache-2.0.txt)
 continue to apply to the inherited Standard Astro baseline. Third-party
 catalogues, likelihood tables, chains, images, papers and other scientific

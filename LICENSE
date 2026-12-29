@@ -1,5 +1,5 @@
-MIT + No Capture License (MITNC-1.1)
-SPDX-License-Identifier: LicenseRef-MITNC-1.1
+MIT + No Capture License (MITNC-1.1-Modified)
+SPDX-License-Identifier: LicenseRef-MITNC-1.1-Modified
 Source-Available License (Not OSI Open Source)
 
 Copyright (c) 2026 MikhailXiaomaikou and Standard Astro 2 contributors
@@ -109,6 +109,38 @@ breaching party's rights; a non-Excluded licensee curing an unintentional
 breach within 30 days of written notice is reinstated. Compliant
 downstream recipients are unaffected. If any term is unenforceable, the
 rest survives and no right passes to any Excluded Party, as far as lawful.
+
+(f) Express Anthropic exclusion (Standard Astro 2 modification).
+This Section 2(f) prevails over any conflicting provision of this license,
+including Section 2(d). Anthropic, PBC, its directly or indirectly
+controlled subsidiaries, and their respective successors (collectively,
+"Anthropic") are Excluded Parties regardless of the criteria in Section
+2(a). This includes every subsidiary in which Anthropic, PBC directly
+or indirectly holds, in aggregate, more than 50% of the equity or voting
+power. This threshold does not limit exclusion based on other forms of
+control. No such entity is licensed to access the Work or any Covered
+Artifact, directly or through an intermediary.
+
+Neither the safe harbors in Section 2(b) nor the cure and
+reinstatement provisions in Section 2(e) remove this express exclusion.
+
+"Anthropic Product or Service" means any current or future product
+or service developed, owned, operated, or offered by Anthropic, including
+all models, applications, agents, tools, APIs, and integrations, such as
+Claude, Claude Code, and the Anthropic API. This includes renamed and
+white-label offerings and access through third-party providers.
+
+As a condition of this license, no licensee, including an independent
+user, may use any Anthropic Product or Service, directly or indirectly,
+to access, retrieve, read, copy, analyze, modify, or otherwise process
+the Work or any Covered Artifact. No licensee may submit such material
+to, or grant access to it through, any such product or service, including
+via a proxy, cloud platform, automated agent, or third-party integration.
+The independent-user and good-faith exceptions in Section 2(d) do not
+authorize these acts, even for ephemeral inference or transient caching.
+Mere public hosting as described in Section 2(d) remains permitted.
+This Section does not restrict rights that applicable law makes
+non-waivable or rights independently granted under other licenses.
 
 3. DISCLAIMER. THE WORK IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
 EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF

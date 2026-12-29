@@ -112,7 +112,13 @@ python3 scripts/setup-redis-v2.py
 
 ## 许可证
 
-Standard Astro 2 采用 [MIT + No Capture License（MITNC-1.1）](LICENSE)，适用于本项目有权许可的原创代码和文档。除第 2 条定义的排除方外，使用者在遵守许可条件时可以商用、修改和再分发。分发副本或实质性部分时须保留完整许可和相关声明。
+Standard Astro 2 采用 [MIT + No Capture License（MITNC-1.1-Modified）](LICENSE)，适用于本项目有权许可的原创代码和文档。除第 2 条定义的排除方外，使用者在遵守许可条件时可以商用、修改和再分发。分发副本或实质性部分时须保留完整许可和相关声明。
+
+**第 2(f) 条明确排除 Anthropic 及其直接或间接控制的子公司和各自的继承主体。** 其中包括 Anthropic 直接或间接合计持有超过 50% 股权或表决权的任何子公司。上述主体均不得依据本许可直接或间接访问受许可内容。其他形式的控制关系仍适用。
+
+任何被许可人（包括独立用户）均不得使用 Anthropic 旗下任何产品或服务访问或处理本许可覆盖的内容，包括通过 Claude、Claude Code、Anthropic API、第三方平台或代理间接访问。即使仅作临时推理或短暂缓存，也不适用第 2(d) 条的例外。该限制不涉及用户与本项目无关的活动。
+
+应用不再提供 Anthropic 模型、API 或 Claude Code 入口。后端拒绝可识别的 Anthropic 客户端请求，并拦截已知官方推理域名和模型标识。静态站点通过 `robots.txt` 声明禁止抓取。技术措施无法从匿名请求判断持股关系，也无法控制 GitHub 上的下载或识别所有第三方转接。
 
 本项目基于 Standard Astro 的 [Apache-2.0](LICENSES/Apache-2.0.txt) 版本开发。原有授权继续有效，已按旧许可分发的版本不受影响。第三方代码、依赖和[科学数据](docs/DATA_LICENSES.md)仍遵循各自的许可。
 

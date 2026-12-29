@@ -4,10 +4,9 @@
     cd backend
     source .venv/bin/activate
     export ASTRO_RESEARCH_FOCUS=cosmology
-    export ANTHROPIC_API_KEY=sk-ant-...    # 或 export CLAUDE_MODEL=claude-sonnet-4-6
-    python scripts/blind_test_cosmology_m0/runner.py              # 全跑 10 case
-    python scripts/blind_test_cosmology_m0/runner.py --case A1    # 单跑一个 dry run
-    python scripts/blind_test_cosmology_m0/runner.py --case A1,B2 # 跑指定子集
+    python scripts/blind_test_cosmology_m0/runner.py --provider deepseek # 全跑 10 case
+    python scripts/blind_test_cosmology_m0/runner.py --provider deepseek --case A1    # 单跑一个 dry run
+    python scripts/blind_test_cosmology_m0/runner.py --provider deepseek --case A1,B2 # 跑指定子集
 
 本地 Codex CLI 路径:
     export OPENAI_CLI_ENABLED=1
@@ -69,14 +68,6 @@ def _check_env(provider: str) -> str | None:
                 "    export OPENAI_CLI_COMMAND=codex"
             )
         return None
-    if provider == "claude-cli":
-        if os.environ.get("CLAUDE_CLI_ENABLED", "").strip().lower() not in {"1", "true", "yes", "on"}:
-            raise SystemExit(
-                "claude-cli provider 需要 CLAUDE_CLI_ENABLED=1 (在干净终端里跑, 不要在 Claude Code 会话内)。\n"
-                "    export CLAUDE_CLI_ENABLED=1\n"
-                "    export CLAUDE_CLI_COMMAND=claude"
-            )
-        return None
     if provider == "deepseek":
         key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
         if not key:
@@ -86,14 +77,7 @@ def _check_env(provider: str) -> str | None:
                 "或在 backend/.env 里设,跑前先 `set -a; source .env; set +a`。"
             )
         return key
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    if not key:
-        raise SystemExit(
-            "缺 ANTHROPIC_API_KEY。\n"
-            "    export ANTHROPIC_API_KEY=sk-ant-...\n"
-            "或在 backend/.env 里设。"
-        )
-    return key
+    raise SystemExit("Unsupported provider")
 
 
 def load_cases() -> list[dict]:
@@ -140,8 +124,6 @@ async def run_one_case(case: dict, api_key: str | None, out_dir: Path, *, provid
     tools = _filter_tools_by_research_focus(TOOLS)
     if provider == "local":
         profile = resolve_model_profile("local", "local:openai-cli")
-    elif provider == "claude-cli":
-        profile = resolve_model_profile("local", "local:claude-cli")
     elif provider == "deepseek":
         # BLIND_DEEPSEEK_PROFILE lets a manual daily.yml dispatch pick the
         # non-thinking deepseek:v4-flash profile as a fallback; the cron
@@ -151,7 +133,7 @@ async def run_one_case(case: dict, api_key: str | None, out_dir: Path, *, provid
             "deepseek", os.environ.get("BLIND_DEEPSEEK_PROFILE", "deepseek:v4-pro")
         )
     else:
-        profile = resolve_model_profile("anthropic", "anthropic:default")
+        raise ValueError("Unsupported provider")
 
     prompts = _case_turn_prompts(case)
     messages: list[dict] = []
@@ -174,7 +156,7 @@ async def run_one_case(case: dict, api_key: str | None, out_dir: Path, *, provid
                 provider_api_keys={provider: api_key} if api_key else {},
                 agent_name="blind_test",
                 python_session_id=python_session_id,
-                preferred_backend="local" if provider == "claude-cli" else provider,
+                preferred_backend=provider,
                 model_profile=profile,
                 user_id=None,
                 chat_session_id=None,
@@ -825,9 +807,9 @@ async def main() -> None:
     parser.add_argument("--group", help="只跑指定 group (A/B/C/D/E)")
     parser.add_argument(
         "--provider",
-        choices=["anthropic", "local", "claude-cli", "deepseek"],
-        default="anthropic",
-        help="LLM backend: anthropic needs ANTHROPIC_API_KEY; deepseek needs DEEPSEEK_API_KEY; local uses the OpenAI-compatible local server (codex CLI); claude-cli uses the local claude CLI bridge (CLAUDE_CLI_ENABLED=1, clean terminal only).",
+        choices=["local", "deepseek"],
+        required=True,
+        help="Select local Codex CLI or DeepSeek with DEEPSEEK_API_KEY.",
     )
     args = parser.parse_args()
 

@@ -3,7 +3,7 @@
 New self-service signups land on the "starter" tier: 50 platform-funded
 chat calls per UTC day. Anonymous callers receive the same allowance per
 trusted client IP. This protects the shared server DeepSeek key (the only
-platform-funded provider — Anthropic and OpenAI stay BYOK, see
+platform-funded provider — OpenAI stays BYOK, see
 app/api/chat.py:_provider_api_keys). Calls that run on a user-supplied key
 are exempt. Pre-existing accounts (solo/lab/institution) are untouched.
 """
@@ -321,7 +321,7 @@ class TestByokExemption:
         usage = daily_quota.get_usage(str(user.id))
         assert usage.get("api_calls") == STARTER_DAILY_API_CALLS
 
-    async def test_own_anthropic_key_with_explicit_provider_exempt(
+    async def test_explicit_openai_preference_with_own_key(
         self, app_client, db_session, platform_key_env
     ):
         user, token = await _make_user(db_session, "starter")
@@ -332,8 +332,8 @@ class TestByokExemption:
                 headers={"Authorization": f"Bearer {token}"},
                 json=_chat_payload(
                     {
-                        "api_keys": {"anthropic": "sk-ant-user-own"},
-                        "api_provider": "anthropic",
+                        "api_keys": {"openai": "sk-openai-user-own"},
+                        "api_provider": "openai",
                     }
                 ),
             )
@@ -342,7 +342,7 @@ class TestByokExemption:
     async def test_provider_preference_without_own_key_still_capped(
         self, app_client, db_session, platform_key_env
     ):
-        # Anti-bypass: claiming api_provider=anthropic without a key would
+        # Anti-bypass: claiming api_provider=openai without a key would
         # fall back to the platform DeepSeek key in the inference router,
         # so the gate must fail closed and still count/deny the call.
         user, token = await _make_user(db_session, "starter")
@@ -351,7 +351,7 @@ class TestByokExemption:
             resp = await app_client.post(
                 "/api/chat/message",
                 headers={"Authorization": f"Bearer {token}"},
-                json=_chat_payload({"api_provider": "anthropic"}),
+                json=_chat_payload({"api_provider": "openai"}),
             )
         assert resp.status_code == 429
 

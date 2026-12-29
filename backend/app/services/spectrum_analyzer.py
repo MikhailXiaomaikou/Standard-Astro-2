@@ -1,7 +1,7 @@
 """Automated spectrum analysis service.
 
 Extracts features from a spectrum (peaks, continuum, redshift) and
-optionally sends a compact summary to Claude for AI interpretation.
+optionally sends a compact summary to the selected model for AI interpretation.
 """
 
 import io
@@ -203,7 +203,7 @@ def analyze_spectrum(wavelength: list[float], flux: list[float]) -> SpectrumSumm
 
 
 def build_claude_prompt(summary: SpectrumSummary, redshift_result: dict | None) -> str:
-    """Build a compact prompt for Claude from the spectrum summary."""
+    """Build a compact prompt for the model from the spectrum summary."""
     lines = [
         f"Spectrum: {summary.n_points} points, "
         f"{summary.wavelength_min:.1f} - {summary.wavelength_max:.1f} Angstroms",
@@ -275,6 +275,7 @@ async def ai_interpret(
         [{"role": "user", "content": prompt_text}],
         system=SPECTRUM_SYSTEM_PROMPT,
         provider_api_keys=provider_api_keys,
+        preferred_backend=next(iter(provider_api_keys)) if provider_api_keys and len(provider_api_keys) == 1 else None,
         max_tokens=1500,
     )
 
@@ -290,7 +291,7 @@ async def ai_interpret(
     try:
         return json.loads(text)
     except json.JSONDecodeError:
-        logger.warning("Claude returned invalid JSON: %s", text[:200])
+        logger.warning("Model returned invalid JSON: %s", text[:200])
         return {
             "classification": "unknown",
             "confidence": "low",

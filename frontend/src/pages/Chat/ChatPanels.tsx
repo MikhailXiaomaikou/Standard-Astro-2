@@ -84,12 +84,11 @@ export function HonestAbstentionCard({
 export function ApiKeyPrompt({ onSaved }: { onSaved: () => void }) {
   const { t } = useI18n();
   const [keyInput, setKeyInput] = useState("");
-  const [provider, setProvider] = useState<"anthropic" | "openai" | "deepseek">("anthropic");
+  const [provider, setProvider] = useState<"openai" | "deepseek">("openai");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const providerInfo: Record<string, { label: string; url: string; placeholder: string; rec?: boolean }> = {
-    anthropic: { label: "Anthropic (Claude)", url: "https://console.anthropic.com/settings/keys", placeholder: "sk-ant-...", rec: true },
     openai:    { label: "OpenAI (GPT)",       url: "https://platform.openai.com/api-keys",        placeholder: "sk-..." },
     deepseek:  { label: "DeepSeek",            url: "https://platform.deepseek.com/api_keys",      placeholder: "sk-..." },
   };
@@ -134,7 +133,7 @@ export function ApiKeyPrompt({ onSaved }: { onSaved: () => void }) {
             key={key}
             type="button"
             className={`btn-small ${provider === key ? "btn-primary" : "btn-secondary"}`}
-            onClick={() => { setProvider(key as "anthropic" | "openai" | "deepseek"); setKeyInput(""); }}
+            onClick={() => { setProvider(key as "openai" | "deepseek"); setKeyInput(""); }}
           >
             {p.label}{p.rec ? " ★" : ""}
           </button>

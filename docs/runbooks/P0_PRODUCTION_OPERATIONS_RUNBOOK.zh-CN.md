@@ -414,7 +414,7 @@ DB/Redis p95 latency、5xx/error rate、queue depth、oldest queued age、stale 
 - 生产切换实际完成；
 - 72h 观察完整且无回归；
 - 旧备份保留计划已落实；
-- [MITNC-1.1](../../LICENSE)、[原 Apache-2.0 许可](../../LICENSES/Apache-2.0.txt)、[贡献签署说明](../DCO.md)、数据许可清单、部署隐私说明和 prerelease 已发布。
+- [MITNC-1.1-Modified](../../LICENSE)、[原 Apache-2.0 许可](../../LICENSES/Apache-2.0.txt)、[贡献签署说明](../DCO.md)、数据许可清单、部署隐私说明和 prerelease 已发布。
 
 在这些条件满足前，状态只能写：
 

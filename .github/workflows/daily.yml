@@ -5,13 +5,7 @@ name: Daily
 # can be manually fired via workflow_dispatch.
 #
 # Requirements (set in repo Settings → Secrets and variables → Actions):
-#   ANTHROPIC_API_KEY   — for the blind-test LLM calls (any provider key
-#                          recognized by app.ai.inference_router will work;
-#                          this is just the default)
-#
-# If no secret is configured the blind-test job is skipped (the if-guard
-# below) but integration tests still run. That keeps the daily cron from
-# spuriously red-X-ing the repo health badge while keys are being set up.
+#   Set DEEPSEEK_API_KEY or PLATFORM_DEEPSEEK_API_KEY before enabling the job.
 
 on:
   schedule:
@@ -31,13 +25,12 @@ on:
         default: ""
         type: string
       provider:
-        description: "LLM provider for the runner. 'auto' picks deepseek when only DEEPSEEK_API_KEY is set (the cheap daily-cron path), otherwise lets the runner default to anthropic."
+        description: "Both auto and deepseek require a configured DeepSeek key."
         required: false
         default: "auto"
         type: choice
         options:
           - auto
-          - anthropic
           - deepseek
       deepseek_profile:
         description: "DeepSeek model profile when provider=deepseek or auto-picked deepseek. v4-pro runs with thinking enabled (the cron default); v4-flash is the non-thinking fallback."
@@ -47,14 +40,6 @@ on:
         options:
           - deepseek:v4-pro
           - deepseek:v4-flash
-      model:
-        description: "Claude model id when provider=anthropic (claude-opus-4-7 or claude-sonnet-4-6). Ignored when provider=deepseek or auto-picked deepseek."
-        required: false
-        default: "claude-sonnet-4-6"
-        type: choice
-        options:
-          - claude-sonnet-4-6
-          - claude-opus-4-7
 
 jobs:
   blind-tests:
@@ -98,7 +83,6 @@ jobs:
           # onto the DEEPSEEK_API_KEY env var the runner actually reads,
           # so a single PLATFORM_DEEPSEEK_API_KEY secret is enough to
           # activate the deepseek path.
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY || secrets.PLATFORM_DEEPSEEK_API_KEY }}
           # cosmology is the only active module; the cron has no inputs, so the
           # `|| 'cosmology'` fallback applies. daily_blind.sh honors --module.
@@ -107,9 +91,6 @@ jobs:
           BLIND_PROVIDER: ${{ inputs.provider || 'auto' }}
           # Read by runner.py when the deepseek provider is active.
           BLIND_DEEPSEEK_PROFILE: ${{ inputs.deepseek_profile || 'deepseek:v4-pro' }}
-          # CLAUDE_MODEL is read directly by app.ai.model_profiles when
-          # provider=anthropic; ignored otherwise.
-          CLAUDE_MODEL: ${{ inputs.model || 'claude-sonnet-4-6' }}
         run: |
           set -- --module "$BLIND_MODULE"
           if [[ -n "$BLIND_CASES" ]]; then

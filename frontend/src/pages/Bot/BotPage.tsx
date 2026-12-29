@@ -33,23 +33,15 @@ interface BotConversation {
   model: string;
 }
 
-const PROVIDER_NAMES = { codex: "Codex", claude: "Claude Code" } as const;
+const PROVIDER_NAMES = { codex: "Codex" } as const;
 const PROVIDER_PREFERENCE_KEY = "astro_bot_provider";
-
-function savedProvider(): AutomationBotProviderId {
-  try {
-    return localStorage.getItem(PROVIDER_PREFERENCE_KEY) === "claude" ? "claude" : "codex";
-  } catch {
-    return "codex";
-  }
-}
 
 function emptyConversation(): BotConversation {
   return { messages: [], input: "", error: null, failedMessage: null, model: "" };
 }
 
 function displayModel(model: string, translate: (key: string) => string): string {
-  return ["codex-config-default", "claude-config-default"].includes(model)
+  return model === "codex-config-default"
     ? translate("bot.provider.default_model")
     : safeDisplayText(model);
 }
@@ -96,7 +88,7 @@ function errorMessage(error: unknown, fallback: string, translate: (key: string)
   const detail = candidate?.response?.data?.detail;
   if (detail && typeof detail === "object" && !Array.isArray(detail)) {
     const diagnostic = detail as { code?: unknown; provider?: unknown };
-    const provider = diagnostic.provider === "codex" || diagnostic.provider === "claude"
+    const provider = diagnostic.provider === "codex"
       ? PROVIDER_NAMES[diagnostic.provider] : translate("bot.provider.unknown");
     const availability = researchUnavailableMessage(diagnostic.code, translate)
       || cliUnavailableMessage(diagnostic.code, provider, translate);
@@ -179,9 +171,9 @@ function formatTimestamp(value: string, language: string): string {
 function BotConsole() {
   const { lang, t } = useI18n();
   const [mobileTab, setMobileTab] = useState<MobileTab>("chat");
-  const [selectedProvider, setSelectedProvider] = useState<AutomationBotProviderId>(savedProvider);
+  const [selectedProvider, setSelectedProvider] = useState<AutomationBotProviderId>("codex");
   const [conversations, setConversations] = useState<Record<AutomationBotProviderId, BotConversation>>(() => ({
-    codex: emptyConversation(), claude: emptyConversation(),
+    codex: emptyConversation(),
   }));
   const [providers, setProviders] = useState<AutomationBotProvider[]>([]);
   const [providersLoading, setProvidersLoading] = useState(true);
@@ -215,7 +207,7 @@ function BotConsole() {
     setProvidersLoading(true);
     try {
       const result = await getAutomationBotProviders();
-      setProviders(result.providers);
+      setProviders(result.providers.filter((item) => item.id === "codex"));
       setProvidersError(null);
       setProviderSignInRequired(false);
     } catch (error) {
@@ -229,7 +221,7 @@ function BotConsole() {
   useEffect(() => { void refreshProviders(); }, [refreshProviders]);
 
   const changeProvider = (value: string) => {
-    if (sending || (value !== "codex" && value !== "claude")) return;
+    if (sending || value !== "codex") return;
     setSelectedProvider(value);
     try {
       localStorage.setItem(PROVIDER_PREFERENCE_KEY, value);
@@ -461,7 +453,6 @@ function BotConsole() {
               <label htmlFor="bot-provider">{t("bot.provider.label")}</label>
               <select id="bot-provider" value={selectedProvider} onChange={(event) => changeProvider(event.target.value)} disabled={sending}>
                 <option value="codex">Codex</option>
-                <option value="claude">Claude Code</option>
               </select>
             </div>
             <button type="button" className="btn-journal-ghost small" onClick={() => { void refreshProviders(); }} disabled={sending || providersLoading}>

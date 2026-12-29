@@ -27,10 +27,10 @@ class TestNoCleartextKeyAtRest:
         self, app_client, test_user, db_session
     ):
         user, token = test_user
-        secret = "sk-ant-regression-cleartext-check-000111222333"
+        secret = "sk-openai-regression-cleartext-check-000111222333"
         resp = await app_client.put(
             "/api/settings/api-keys",
-            json={"provider": "anthropic", "key": secret},
+            json={"provider": "openai", "key": secret},
             headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 200
@@ -49,7 +49,7 @@ class TestNoCleartextKeyAtRest:
         )
         assert resp.status_code == 200
         providers = [k["provider"] for k in resp.json()["keys"]]
-        assert "anthropic" in providers
+        assert "openai" in providers
 
     async def test_legacy_endpoint_save_does_not_store_cleartext(
         self, app_client, test_user, db_session
@@ -61,12 +61,12 @@ class TestNoCleartextKeyAtRest:
             json={"provider": "anthropic", "key": secret},
             headers={"Authorization": f"Bearer {token}"},
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 403
 
         legacy_raw, api_keys_raw = await _raw_user_columns(db_session, user.id)
         assert legacy_raw is None
-        assert api_keys_raw is not None
-        assert secret not in api_keys_raw
+        assert api_keys_raw is None
+        assert secret not in resp.text
 
     async def test_legacy_cleartext_row_readable_then_scrubbed_on_next_save(
         self, app_client, test_user, db_session

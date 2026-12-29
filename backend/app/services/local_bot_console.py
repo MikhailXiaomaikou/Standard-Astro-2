@@ -3,7 +3,7 @@
 The browser never talks to Telegram, ``launchctl``, or local CLIs directly.
 This module exposes the two server-side capabilities needed by the local UI:
 
-* a strict, no-tools, no-fallback completion from the selected Codex or Claude Code CLI;
+* a strict, no-tools, no-fallback completion from the selected Codex CLI;
 * read-only research status/report access plus one fixed launchd trigger.
 
 All paths and process arguments are chosen by the server.  Nothing supplied by
@@ -33,6 +33,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
+from app.ai.access_policy import excluded_product
 from app.ai.inference_router import LocalBackend, LocalCliAuthenticationError, _cli_child_env
 from app.ai.model_profiles import resolve_model_profile
 
@@ -47,12 +48,11 @@ _MAX_STATE_BYTES = 1_048_576
 _MAX_REPORT_BYTES = 1_048_576
 _MAX_REPORT_CHARS = 200_000
 _SOL_CONCURRENCY = asyncio.Semaphore(1)
-BotProvider = Literal["codex", "claude"]
+BotProvider = Literal["codex"]
 CliUnavailableReason = Literal["cli_disabled", "cli_not_installed", "cli_not_authenticated", "cli_probe_failed"]
 CliErrorCode = Literal["cli_disabled", "cli_not_installed", "cli_not_authenticated", "cli_probe_failed", "cli_request_failed"]
 _CLI_PROVIDERS = {
     "codex": ("Codex", "OPENAI_CLI_ENABLED", "OPENAI_CLI_COMMAND", "codex", "local:openai-cli"),
-    "claude": ("Claude Code", "CLAUDE_CLI_ENABLED", "CLAUDE_CLI_COMMAND", "claude", "local:claude-cli"),
 }
 _CLI_ERROR_MESSAGES = {
     "cli_disabled": "The selected local CLI is disabled.",
@@ -86,12 +86,12 @@ def sol_model(provider: BotProvider = "codex") -> str:
 
     if provider == "codex":
         return os.getenv("BOT_CONSOLE_MODEL_ID", "").strip() or os.getenv("OPENAI_CLI_MODEL", "").strip() or "codex-config-default"
-    return os.getenv("CLAUDE_CLI_MODEL", "").strip() or "claude-config-default"
+    raise SolUnavailable("Unsupported provider")
 
 
 def _sol_profile(provider: BotProvider = "codex") -> str:
-    if provider == "claude":
-        return "local:claude-cli"
+    if provider != "codex":
+        raise SolUnavailable("Unsupported provider")
     profile = os.getenv("BOT_CONSOLE_MODEL_PROFILE", "").strip() or "local:openai-cli"
     if profile != "local:openai-cli":
         raise SolUnavailable("the Bot Console only supports the local OpenAI CLI")
@@ -198,15 +198,19 @@ def allowed_local_origins() -> set[str]:
 def _probe_cli(provider: BotProvider) -> CliUnavailableReason | None:
     """Read local login metadata only; never generate text or start login."""
 
+    if provider not in _CLI_PROVIDERS:
+        return "cli_disabled"
     _, enabled_env, command_env, default_command, _ = _CLI_PROVIDERS[provider]
     if not local_runtime_enabled() or not _env_truthy(enabled_env):
         return "cli_disabled"
     child_env = _cli_child_env()
     command = os.getenv(command_env, default_command).strip() or default_command
+    if excluded_product(Path(command).name, sol_model(provider)):
+        return "cli_disabled"
     executable = shutil.which(command, path=child_env.get("PATH", os.defpath))
     if not executable:
         return "cli_not_installed"
-    arguments = [executable, "login", "status"] if provider == "codex" else [executable, "auth", "status"]
+    arguments = [executable, "login", "status"]
     try:
         with tempfile.TemporaryDirectory(prefix="standard-astro-cli-status-") as directory:
             result = subprocess.run(
@@ -220,30 +224,16 @@ def _probe_cli(provider: BotProvider) -> CliUnavailableReason | None:
         return "cli_probe_failed"
     if len(result.stdout or "") + len(result.stderr or "") > 65_536:
         return "cli_probe_failed"
-    if provider == "codex":
-        lines = {line.strip().casefold() for line in ((result.stdout or "") + "\n" + (result.stderr or "")).splitlines()}
-        if result.returncode == 0 and "logged in using chatgpt" in lines:
-            return None
-        if "not logged in" in lines:
-            return "cli_not_authenticated"
-        return "cli_probe_failed"
-    try:
-        payload = json.loads(result.stdout or "")
-    except (ValueError, TypeError):
-        return "cli_probe_failed"
-    if isinstance(payload, dict) and payload.get("loggedIn") is False:
-        return "cli_not_authenticated"
-    if (
-        result.returncode == 0 and isinstance(payload, dict)
-        and payload.get("loggedIn") is True and payload.get("authMethod") == "claude.ai"
-        and ("apiProvider" not in payload or payload["apiProvider"] == "firstParty")
-    ):
+    lines = {line.strip().casefold() for line in ((result.stdout or "") + "\n" + (result.stderr or "")).splitlines()}
+    if result.returncode == 0 and "logged in using chatgpt" in lines:
         return None
+    if "not logged in" in lines:
+        return "cli_not_authenticated"
     return "cli_probe_failed"
 
 
 async def bot_providers() -> list[dict[str, Any]]:
-    providers: tuple[BotProvider, ...] = ("codex", "claude")
+    providers: tuple[BotProvider, ...] = ("codex",)
     reasons = await asyncio.gather(*(asyncio.to_thread(_probe_cli, provider) for provider in providers))
     return [{
         "id": provider, "name": _CLI_PROVIDERS[provider][0], "model": sol_model(provider),

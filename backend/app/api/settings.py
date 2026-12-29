@@ -12,7 +12,6 @@ router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 # Supported AI providers
 PROVIDERS = {
-    "anthropic": {"name": "Anthropic (Claude)", "prefix": "sk-ant-"},
     "openai": {"name": "OpenAI (GPT)", "prefix": "sk-"},
     "google": {"name": "Google (Gemini)", "prefix": "AI"},
     "deepseek": {"name": "DeepSeek", "prefix": "sk-"},
@@ -81,6 +80,8 @@ async def save_api_key(
     key = req.key.strip()
     if not key:
         raise HTTPException(status_code=400, detail="API key cannot be empty")
+    if req.provider == "anthropic" or key.startswith("sk-ant-"):
+        raise HTTPException(403, "Provider excluded under LICENSE Section 2(f)")
     if req.provider not in PROVIDERS:
         raise HTTPException(status_code=400, detail=f"Unknown provider: {req.provider}")
 
@@ -132,13 +133,7 @@ async def save_api_key_legacy(
     key = req.key.strip()
     if not key:
         raise HTTPException(status_code=400, detail="API key cannot be empty")
-    keys = _get_keys(user)
-    keys["anthropic"] = key
-    user.api_keys = keys
-    # Never write the cleartext legacy column (see save_api_key above).
-    user.anthropic_api_key = None
-    await db.commit()
-    return {"saved": True, "masked_key": _mask_key(key)}
+    raise HTTPException(403, "Provider excluded under LICENSE Section 2(f)")
 
 
 @router.delete("/api-key")

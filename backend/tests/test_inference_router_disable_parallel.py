@@ -7,9 +7,6 @@ router source.
 """
 from __future__ import annotations
 
-import sys
-from types import SimpleNamespace
-
 import pytest
 
 
@@ -25,78 +22,18 @@ def _tool_spec() -> dict:
 
 
 @pytest.mark.asyncio
-async def test_anthropic_payload_disables_parallel_tool_use(monkeypatch):
-    from app.ai.inference_router import ClaudeBackend
-
-    captured: dict = {}
-
-    class FakeMessages:
-        def create(self, **kwargs):
-            captured.update(kwargs)
-            return SimpleNamespace(
-                content=[SimpleNamespace(type="text", text="ok")],
-                usage=SimpleNamespace(input_tokens=1, output_tokens=1),
-                stop_reason="stop",
-            )
-
-    class FakeAnthropicClient:
-        def __init__(self, api_key):
-            self.messages = FakeMessages()
-
-    monkeypatch.setitem(
-        sys.modules,
-        "anthropic",
-        SimpleNamespace(Anthropic=FakeAnthropicClient),
-    )
-
-    result = await ClaudeBackend().complete(
-        [{"role": "user", "content": "Run a cosmology fit"}],
-        tools=[_tool_spec()],
-        api_key="sk-ant-test",
-    )
-
-    assert result["content"] == "ok"
-    expected_tool = {**_tool_spec(), "cache_control": {"type": "ephemeral"}}
-    assert captured["tools"] == [expected_tool]
-    assert captured["tool_choice"] == {
-        "type": "auto",
-        "disable_parallel_tool_use": True,
-    }
-
-
-@pytest.mark.asyncio
-async def test_anthropic_payload_omits_tool_choice_without_tools(monkeypatch):
-    from app.ai.inference_router import ClaudeBackend
-
-    captured: dict = {}
-
-    class FakeMessages:
-        def create(self, **kwargs):
-            captured.update(kwargs)
-            return SimpleNamespace(
-                content=[SimpleNamespace(type="text", text="ok")],
-                usage=SimpleNamespace(input_tokens=1, output_tokens=1),
-                stop_reason="stop",
-            )
-
-    class FakeAnthropicClient:
-        def __init__(self, api_key):
-            self.messages = FakeMessages()
-
-    monkeypatch.setitem(
-        sys.modules,
-        "anthropic",
-        SimpleNamespace(Anthropic=FakeAnthropicClient),
-    )
-
-    await ClaudeBackend().complete(
-        [{"role": "user", "content": "No tools"}],
-        tools=[],
-        api_key="sk-ant-test",
-    )
-
-    assert "tools" not in captured
-    assert "tool_choice" not in captured
+@pytest.mark.parametrize("backend", ["claude", "anthropic", "Anthropic/Claude-4"])
+@pytest.mark.parametrize("tools", [None, [_tool_spec()]])
+async def test_excluded_provider_cannot_use_any_fallback(monkeypatch, backend, tools):
+    from app.ai.inference_router import InferenceRouter, InferenceError
+    router = InferenceRouter()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    assert "claude" not in router.backends
+    for target in router.backends.values():
+        monkeypatch.setattr(target, "complete", lambda *a, **kw: pytest.fail("fallback invoked"))
+    with pytest.raises(InferenceError, match="excluded"):
+        await router.route("test", [], preferred_backend=backend, tools=tools)
 
 
 @pytest.mark.asyncio

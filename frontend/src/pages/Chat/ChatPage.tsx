@@ -2,6 +2,7 @@ import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import type { MouseEvent } from "react";
 import {
   sendChatMessage,
+  getPreferredAiProvider,
   executeChatAction,
   logOperation,
   uploadFITS,
@@ -1008,7 +1009,7 @@ export default function ChatPage() {
       setMessages((prev) => prev.map((m) => (m.id === pendingId ? errorMsg : m)));
       track("error.ai_failed", {
         agent_name: "chat_assistant",
-        backend: "anthropic",
+        backend: getPreferredAiProvider() || "unknown",
         error_type: "chat_failed",
       });
     } finally {

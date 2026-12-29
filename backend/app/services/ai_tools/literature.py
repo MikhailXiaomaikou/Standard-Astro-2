@@ -306,8 +306,8 @@ async def _extract_and_cache_paper_measurements(
         return {
             "success": False,
             "error": (
-                "LLM-based paper extraction requires a Claude API key. "
-                "Configure your Anthropic key in /account (BYOK)."
+                "LLM-based paper extraction requires OpenAI as the selected provider. "
+                "Configure your OpenAI key in /account (BYOK)."
             ),
             "error_class": "missing_api_key",
         }

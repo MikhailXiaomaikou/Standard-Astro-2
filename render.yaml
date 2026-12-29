@@ -325,8 +325,6 @@ services:
           name: standard-astro-frontend
           type: web
           envVarKey: RENDER_EXTERNAL_URL
-      - key: ANTHROPIC_API_KEY
-        sync: false
       - key: GOOGLE_CLIENT_ID
         sync: false
       # PART AI Phase 5 #2 Track 2 — external_cobaya likelihood backend.

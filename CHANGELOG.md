@@ -21,9 +21,21 @@ need entries unless they change user-visible behavior or research validity.
 
 ### Licensing
 
-- Adopted [MITNC-1.1](LICENSE) for original Standard Astro 2 work that the
+- Added Section 2(f) to the MITNC-1.1 base terms. It expressly excludes
+  Anthropic and its controlled subsidiaries, including those with over
+  50% direct or indirect equity or voting ownership, and bars all licensees, including independent users, from
+  accessing or processing covered material through any Anthropic product
+  or service, even via third parties or for temporary inference.
+
+- Adopted [MITNC-1.1-Modified](LICENSE) for original Standard Astro 2 work that the
   project can license. The [Apache-2.0 baseline](LICENSES/Apache-2.0.txt),
   previously granted rights and third-party licenses remain unchanged.
+
+- Removed Anthropic API and CLI routes and blocked identifiable clients.
+  Existing keys remain removable. Table extraction requires explicit OpenAI
+  selection and a user key. FITS interpretation requires an explicit
+  `api_provider` of `openai` or `deepseek`. Local measurements still work
+  without an AI provider.
 
 ### Lightweight verification v0.2 hardening (2026-08-03 → 2026-08-07)
 

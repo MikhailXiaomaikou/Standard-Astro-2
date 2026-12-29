@@ -2718,7 +2718,7 @@ class TestChatHelpers:
     def test_preferred_backend_anthropic(self):
         from app.api.chat import _preferred_backend
 
-        assert _preferred_backend({"api_provider": "anthropic"}) == "claude"
+        assert _preferred_backend({"api_provider": "anthropic"}) is None
 
     def test_preferred_backend_openai(self):
         from app.api.chat import _preferred_backend
@@ -2835,7 +2835,7 @@ class TestChatHelpers:
 
         ctx = {"api_key": "sk-ant-test123", "api_provider": "anthropic"}
         result = _provider_api_keys(ctx, None)
-        assert result.get("anthropic") == "sk-ant-test123"
+        assert "anthropic" not in result and "sk-ant-test123" not in result.values()
 
     def test_provider_api_keys_empty(self):
         from app.api.chat import _provider_api_keys

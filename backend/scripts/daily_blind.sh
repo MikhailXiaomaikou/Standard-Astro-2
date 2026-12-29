@@ -8,7 +8,7 @@
 #
 # Requirements:
 #   - backend/venv/ exists with requirements.lock installed.
-#   - One of ANTHROPIC_API_KEY / DEEPSEEK_API_KEY / PLATFORM_DEEPSEEK_API_KEY
+#   - DEEPSEEK_API_KEY (the workflow also maps PLATFORM_DEEPSEEK_API_KEY)
 #     in the environment (the runner uses inference_router).
 #   - Each runner accepts --provider local for the local Codex/OpenAI path
 #     if no API key is available.
@@ -28,12 +28,7 @@ if [[ ! -x "$PY" ]]; then
   exit 2
 fi
 
-# Default-provider policy (2026-05-28 update): always prefer DeepSeek
-# when its key is present and the caller didn't pass --provider
-# explicitly. The runner's argparse default is "anthropic"; the daily
-# cron should NEVER silently bill Anthropic just because both keys are
-# configured. Manual dispatch via daily.yml inputs.provider=anthropic
-# still overrides this (it sets --provider anthropic in the args).
+# Use the daily DeepSeek route only when its key is configured.
 if [[ "$*" != *"--provider"* ]]; then
   if [[ -n "${DEEPSEEK_API_KEY:-}" ]]; then
     set -- "$@" --provider deepseek

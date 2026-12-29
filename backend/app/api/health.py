@@ -682,7 +682,6 @@ async def health_deep():
     except Exception:
         settings_deepseek_key = ""
     provider_keys = [
-        os.getenv("ANTHROPIC_API_KEY"),
         os.getenv("OPENAI_API_KEY"),
         os.getenv("PLATFORM_DEEPSEEK_API_KEY"),
         os.getenv("DEEPSEEK_API_KEY"),

@@ -916,7 +916,7 @@ async def test_provider_list_is_available_without_weekly_research_configuration(
     response = await app_client.get("/api/automation/bot/providers", headers=_auth_headers(test_user[1]))
     assert response.status_code == 200
     providers = response.json()["providers"]
-    assert [item["id"] for item in providers] == ["codex", "claude"]
+    assert [item["id"] for item in providers] == ["codex"]
     assert all(item["available"] is False and item["unavailable_reason"] == "cli_disabled" for item in providers)
 
 
@@ -940,9 +940,8 @@ async def test_selected_disabled_claude_does_not_fall_back_to_codex(app_client, 
     response = await app_client.post("/api/automation/bot/chat", headers=_auth_headers(test_user[1]), json={
         "messages": [{"role": "user", "content": "hello"}], "provider": "claude",
     })
-    assert response.status_code == 503
-    assert response.json()["detail"]["code"] == "cli_disabled"
-    assert response.json()["detail"]["provider"] == "claude"
+    assert response.status_code == 422
+    assert console._probe_cli("claude") == "cli_disabled"
 
 
 @pytest.mark.parametrize("provider, output, error_output, returncode, reason", [
@@ -950,16 +949,6 @@ async def test_selected_disabled_claude_does_not_fall_back_to_codex(app_client, 
     ("codex", "Logged in using ChatGPT\n", "", 0, None),
     ("codex", "", "Not logged in\n", 1, "cli_not_authenticated"),
     ("codex", "unknown status", "private /Users/operator/account", 0, "cli_probe_failed"),
-    ("claude", '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"private@example.invalid"}', "", 0, None),
-    ("claude", '{"loggedIn":true,"authMethod":"claude.ai"}', "", 0, None),
-    ("claude", '{"loggedIn":true,"authMethod":"api_key"}', "", 0, "cli_probe_failed"),
-    ("claude", '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"bedrock"}', "", 0, "cli_probe_failed"),
-    ("claude", '{"loggedIn":true}', "", 0, "cli_probe_failed"),
-    ("claude", '{"loggedIn":false}', "", 1, "cli_not_authenticated"),
-    ("claude", '{"loggedIn":"yes"}', "", 0, "cli_probe_failed"),
-    ("claude", '[]', "", 0, "cli_probe_failed"),
-    ("claude", 'invalid JSON', "", 0, "cli_probe_failed"),
-    ("claude", '{"loggedIn":true}', "", 1, "cli_probe_failed"),
 ])
 def test_cli_readiness_uses_bounded_read_only_probe_and_safe_environment(
     monkeypatch, provider, output, error_output, returncode, reason,
@@ -987,7 +976,7 @@ def test_cli_readiness_uses_bounded_read_only_probe_and_safe_environment(
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize("provider", ["codex", "claude"])
+@pytest.mark.parametrize("provider", ["codex"])
 def test_missing_cli_is_distinct_from_unverifiable_login(monkeypatch, provider):
     monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
     monkeypatch.setattr(console.shutil, "which", lambda *args, **kwargs: None)
@@ -1013,7 +1002,6 @@ def test_cli_probe_errors_are_classified_without_private_output(monkeypatch, err
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider, profile_id, model", [
     ("codex", "local:openai-cli", "codex-config-default"),
-    ("claude", "local:claude-cli", "claude-config-default"),
 ])
 async def test_chat_uses_exact_selected_cli_and_reports_its_identity(
     app_client, test_user, monkeypatch, provider, profile_id, model,
@@ -1056,13 +1044,13 @@ async def test_selected_cli_request_errors_are_safe_without_fallback(app_client,
         raise exception
     monkeypatch.setattr(console.LocalBackend, "complete", complete)
     response = await app_client.post("/api/automation/bot/chat", headers=_auth_headers(test_user[1]), json={
-        "messages": [{"role": "user", "content": "hello"}], "provider": "claude",
+        "messages": [{"role": "user", "content": "hello"}], "provider": "codex",
     })
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == code
-    assert response.json()["detail"]["provider"] == "claude"
+    assert response.json()["detail"]["provider"] == "codex"
     assert "private" not in response.text and "/Users/" not in response.text
-    assert calls == ["local:claude-cli"]
+    assert calls == ["local:openai-cli"]
 
 
 @pytest.mark.asyncio
@@ -1077,7 +1065,7 @@ async def test_provider_metadata_does_not_expose_cli_account_fields(app_client, 
     assert response.status_code == 200
     assert all(item["available"] is True for item in response.json()["providers"])
     assert "private" not in response.text
-    assert response.json()["providers"][1]["model"] == "claude-config-default"
+    assert [p["id"] for p in response.json()["providers"]] == ["codex"]
 
 
 @pytest.mark.asyncio

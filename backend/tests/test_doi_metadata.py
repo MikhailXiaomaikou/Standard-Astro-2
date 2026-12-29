@@ -50,9 +50,16 @@ def test_citation_cff_parses_with_required_keys():
     assert data["license-url"] == f"{data['repository-code']}/blob/main/LICENSE"
     license_text = (citation_path.parent / "LICENSE").read_text(encoding="utf-8")
     assert license_text.startswith(
-        "MIT + No Capture License (MITNC-1.1)\n"
-        "SPDX-License-Identifier: LicenseRef-MITNC-1.1\n"
+        "MIT + No Capture License (MITNC-1.1-Modified)\n"
+        "SPDX-License-Identifier: LicenseRef-MITNC-1.1-Modified\n"
     )
+    exclusion = license_text.split("(f) Express Anthropic exclusion", 1)[1]
+    assert "Anthropic, PBC" in exclusion
+    normalized = " ".join(exclusion.split())
+    assert "directly or indirectly holds, in aggregate, more than 50% of the equity or voting power" in normalized
+    assert "No such entity is licensed to access" in normalized
+    assert "including an independent user" in " ".join(exclusion.split())
+    assert "even for ephemeral inference or transient caching" in exclusion
     assert data["authors"], "authors must not be empty"
     # A fabricated DOI must never reappear through the citation file either.
     assert "doi" not in data

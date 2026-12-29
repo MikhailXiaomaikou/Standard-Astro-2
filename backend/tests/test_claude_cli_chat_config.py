@@ -19,7 +19,7 @@ def _clear_local_flags(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("enabled_value", ["1", "true", "YES", "on"])
-def test_claude_cli_is_a_configured_local_backend_in_development(
+def test_claude_cli_is_not_a_configured_local_backend_in_development(
     monkeypatch: pytest.MonkeyPatch,
     enabled_value: str,
 ) -> None:
@@ -29,7 +29,7 @@ def test_claude_cli_is_a_configured_local_backend_in_development(
     monkeypatch.setenv("ENV", "dev")
     monkeypatch.setenv("CLAUDE_CLI_ENABLED", enabled_value)
 
-    assert _local_backend_configured() is True
+    assert _local_backend_configured() is False
 
 
 @pytest.mark.parametrize("disabled_value", ["", "0", "false", "no", "off"])
@@ -62,7 +62,7 @@ def test_subscription_clis_are_never_configured_in_production(
 
 
 @pytest.mark.asyncio
-async def test_backend_status_reports_claude_cli_as_local(
+async def test_backend_status_rejects_claude_cli(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.api.chat import ai_backend_status
@@ -74,26 +74,21 @@ async def test_backend_status_reports_claude_cli_as_local(
     monkeypatch.delenv("PLATFORM_DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
 
-    result = await ai_backend_status(
-        request=None,
-        api_provider="local",
-        model_profile="local:claude-cli",
-        user=None,
-    )
-
-    assert result["configured_backends"] == ["local"]
-    assert result["needs_setup"] is False
-    assert result["selected_model_status"]["id"] == "local:claude-cli"
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as exc:
+        await ai_backend_status(request=None, api_provider="local", model_profile="local:claude-cli", user=None)
+    assert exc.value.status_code == 403
+    result = await ai_backend_status(request=None, api_provider=None, model_profile=None, user=None)
+    assert result["configured_backends"] == []
+    assert result["needs_setup"] is True
+    assert "local:claude-cli" not in [p["id"] for p in result["available_models"]]
 
 
-def test_claude_cli_local_call_does_not_consume_platform_quota(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_openai_cli_local_call_does_not_consume_platform_quota(monkeypatch):
     from app.api import chat
-
     _clear_local_flags(monkeypatch)
     monkeypatch.setenv("ENV", "dev")
-    monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
+    monkeypatch.setenv("OPENAI_CLI_ENABLED", "1")
     monkeypatch.setattr(chat, "_server_deepseek_api_key", lambda: "server-key")
 
     def fail_if_charged(*args, **kwargs):

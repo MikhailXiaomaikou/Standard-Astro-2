@@ -369,7 +369,7 @@ class TestInferenceRouting:
         )
 
         assert keys["openai"] == "sk-openai-test"
-        assert keys["anthropic"] == "sk-ant-test"
+        assert "anthropic" not in keys
 
     def test_chat_provider_keys_infer_openai_for_legacy_generic_key(self):
         from app.api.chat import _provider_api_keys
@@ -382,7 +382,7 @@ class TestInferenceRouting:
         from app.api.chat import _preferred_backend
 
         assert _preferred_backend({"api_provider": "openai"}) == "openai"
-        assert _preferred_backend({"api_provider": "anthropic"}) == "claude"
+        assert _preferred_backend({"api_provider": "anthropic"}) is None
         assert _preferred_backend({"api_provider": "google"}) is None
 
     def test_preferred_model_profile_validates_provider(self):
@@ -417,16 +417,14 @@ class TestInferenceRouting:
         assert profile.resolved_model_id == "gpt-5.4"
         assert profile.supports_tools is True
 
-    def test_local_claude_cli_profile_uses_tool_bridge(self, monkeypatch):
+    @pytest.mark.parametrize("provider, model", [
+        ("local", "claude-cli"), ("local", "local:claude-cli"),
+        ("anthropic", None), ("openai", "anthropic/claude-sonnet-4"),
+    ])
+    def test_excluded_profiles_never_resolve_to_a_fallback(self, provider, model):
         from app.ai.model_profiles import resolve_model_profile
-
-        monkeypatch.setenv("CLAUDE_CLI_MODEL", "claude-sonnet-5")
-        profile = resolve_model_profile("local", "claude-cli")
-
-        assert profile.id == "local:claude-cli"
-        assert profile.provider == "local"
-        assert profile.resolved_model_id == "claude-sonnet-5"
-        assert profile.supports_tools is True
+        with pytest.raises(ValueError, match="excluded"):
+            resolve_model_profile(provider, model)
 
     def test_local_kimi_cli_profile_uses_tool_bridge(self, monkeypatch):
         from app.ai.model_profiles import resolve_model_profile
@@ -447,182 +445,14 @@ class TestInferenceRouting:
         assert _local_cli_enabled("CLAUDE_CLI_ENABLED") is False
 
     @pytest.mark.asyncio
-    async def test_local_backend_can_call_claude_cli(self, monkeypatch):
-        from app.ai.inference_router import LocalBackend
-        from app.ai.model_profiles import resolve_model_profile
-
-        backend = LocalBackend()
-        profile = resolve_model_profile("local", "local:claude-cli")
-        captured: dict = {}
-
-        class FakeProc:
-            returncode = 0
-
-            def __init__(self, cmd):
-                self.cmd = cmd
-
-            async def communicate(self, stdin):
-                captured["stdin"] = stdin.decode("utf-8")
-                return (
-                    b'{"is_error":false,"result":"{\\"tool_calls\\":[{\\"name\\":\\"search_objects\\",\\"input\\":{\\"query\\":\\"M31\\"}}]}"}',
-                    b"",
-                )
-
-        async def fake_create_subprocess_exec(*cmd, **kwargs):
-            captured["cmd"] = list(cmd)
-            captured["kwargs"] = kwargs
-            captured["git_head"] = (Path(kwargs["cwd"]) / ".git" / "HEAD").read_text(
-                encoding="utf-8"
-            )
-            return FakeProc(list(cmd))
-
-        monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
-        monkeypatch.setenv("CLAUDE_CLI_COMMAND", "claude")
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "must-not-leak")
-        monkeypatch.setenv("JWT_SECRET", "must-not-leak")
-        monkeypatch.setenv("S3_SECRET_ACCESS_KEY", "must-not-leak")
-        monkeypatch.setattr("app.ai.inference_router.shutil.which", lambda name: "/usr/bin/claude")
-        monkeypatch.setattr("app.ai.inference_router.asyncio.create_subprocess_exec", fake_create_subprocess_exec)
-
-        result = await backend.complete(
-            [{"role": "user", "content": "hello"}],
-            system="You are local.",
-            tools=[{"name": "search_objects", "input_schema": {"type": "object"}}],
-            model_profile=profile,
-        )
-
-        assert result["content"] == ""
-        assert len(result["tool_calls"]) == 1
-        assert result["tool_calls"][0]["name"] == "search_objects"
-        assert result["model_profile"] == "local:claude-cli"
-        # Isolation contract: pure completion endpoint, no CLI tools, no
-        # settings, no persisted session, empty temporary Git sandbox.
-        cmd = captured["cmd"]
-        assert "--print" in cmd
-        assert "--safe-mode" in cmd
-        assert "--bare" not in cmd
-        assert cmd[cmd.index("--output-format") + 1] == "json"
-        assert cmd[cmd.index("--tools") + 1] == ""
-        assert cmd[cmd.index("--setting-sources") + 1] == ""
-        assert "--no-session-persistence" in cmd
-        assert captured["kwargs"]["cwd"]
-        assert captured["git_head"] == "ref: refs/heads/main\n"
-        # Subscription auth contract: API-key variables never reach the CLI.
-        child_env = captured["kwargs"]["env"]
-        assert "ANTHROPIC_API_KEY" not in child_env
-        assert "JWT_SECRET" not in child_env
-        assert "S3_SECRET_ACCESS_KEY" not in child_env
-        assert "JSON bridge" in captured["stdin"]
-        assert "search_objects" in captured["stdin"]
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("exit_code", [0, 1])
-    async def test_claude_cli_expired_oauth_is_typed_without_stderr(self, monkeypatch, exit_code):
-        from app.ai.inference_router import LocalBackend, LocalCliAuthenticationError
-        from app.ai.model_profiles import resolve_model_profile
-
-        class FakeProc:
-            returncode = exit_code
-
-            async def communicate(self, stdin):
-                return (
-                    b'{"type":"result","subtype":"success","is_error":true,"result":"Failed to authenticate: OAuth session expired and could not be refreshed"}',
-                    b"",
-                )
-
-        async def fake_spawn(*cmd, **kwargs):
-            return FakeProc()
-
-        monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
-        monkeypatch.setattr("app.ai.inference_router.asyncio.create_subprocess_exec", fake_spawn)
-        with pytest.raises(LocalCliAuthenticationError, match="^Claude CLI authentication requires sign-in\\.$"):
-            await LocalBackend().complete(
-                [{"role": "user", "content": "hello"}],
-                model_profile=resolve_model_profile("local", "local:claude-cli"),
-            )
-
-    @pytest.mark.asyncio
-    async def test_claude_cli_success_with_authentication_words_remains_a_completion(self, monkeypatch):
-        from app.ai.inference_router import LocalBackend
-        from app.ai.model_profiles import resolve_model_profile
-
-        class FakeProc:
-            returncode = 0
-
-            async def communicate(self, stdin):
-                return (
-                    b'{"type":"result","is_error":false,"result":"Failed to authenticate: OAuth session expired and could not be refreshed"}',
-                    b"",
-                )
-
-        async def fake_spawn(*cmd, **kwargs):
-            return FakeProc()
-
-        monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
-        monkeypatch.setattr("app.ai.inference_router.asyncio.create_subprocess_exec", fake_spawn)
-        result = await LocalBackend().complete(
-            [{"role": "user", "content": "hello"}],
-            model_profile=resolve_model_profile("local", "local:claude-cli"),
-        )
-        assert result["content"] == "Failed to authenticate: OAuth session expired and could not be refreshed"
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("envelope", [
-        {"type": "result", "is_error": True, "result": "OAuth provider failed for another reason"},
-        {"type": "other", "is_error": True, "result": "Failed to authenticate: OAuth session expired and could not be refreshed"},
-        {"type": "result", "is_error": "true", "result": "Failed to authenticate: OAuth session expired and could not be refreshed"},
-    ])
-    async def test_claude_cli_unknown_errors_are_not_authentication_failures(self, monkeypatch, envelope):
-        import json
-
-        from app.ai.inference_router import InferenceError, LocalBackend, LocalCliAuthenticationError
-        from app.ai.model_profiles import resolve_model_profile
-
-        class FakeProc:
-            returncode = 1
-
-            async def communicate(self, stdin):
-                return json.dumps(envelope).encode(), b""
-
-        async def fake_spawn(*cmd, **kwargs):
-            return FakeProc()
-
-        monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
-        monkeypatch.setattr("app.ai.inference_router.asyncio.create_subprocess_exec", fake_spawn)
-        with pytest.raises(InferenceError) as raised:
-            await LocalBackend().complete(
-                [{"role": "user", "content": "hello"}],
-                model_profile=resolve_model_profile("local", "local:claude-cli"),
-            )
-        assert not isinstance(raised.value, LocalCliAuthenticationError)
-        assert envelope["result"] not in str(raised.value)
-
-    @pytest.mark.asyncio
-    async def test_local_backend_rejects_claude_cli_error_envelope(self, monkeypatch):
+    @pytest.mark.parametrize("flag", ["1", "0"])
+    async def test_local_backend_never_starts_claude_cli(self, monkeypatch, flag):
         from app.ai.inference_router import InferenceError, LocalBackend
-        from app.ai.model_profiles import resolve_model_profile
-
-        class FakeProc:
-            returncode = 0
-
-            async def communicate(self, stdin):
-                return b'{"is_error":true,"result":"model unavailable"}', b""
-
-        async def fake_create_subprocess_exec(*cmd, **kwargs):
-            return FakeProc()
-
-        monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
-        monkeypatch.setattr("app.ai.inference_router.shutil.which", lambda name: "/usr/bin/claude")
-        monkeypatch.setattr(
-            "app.ai.inference_router.asyncio.create_subprocess_exec",
-            fake_create_subprocess_exec,
-        )
-
-        with pytest.raises(InferenceError, match="model unavailable"):
-            await LocalBackend().complete(
-                [{"role": "user", "content": "hello"}],
-                model_profile=resolve_model_profile("local", "local:claude-cli"),
-            )
+        monkeypatch.setenv("CLAUDE_CLI_ENABLED", flag)
+        monkeypatch.setenv("LOCAL_MODEL_ENABLED", "1")
+        monkeypatch.setattr("asyncio.create_subprocess_exec", lambda *a, **k: pytest.fail("CLI spawned"))
+        with pytest.raises(InferenceError, match="excluded"):
+            await LocalBackend().complete([], model_profile="local:claude-cli")
 
     @pytest.mark.asyncio
     async def test_local_backend_can_call_kimi_cli(self, monkeypatch):
@@ -725,20 +555,12 @@ class TestInferenceRouting:
             )
 
     @pytest.mark.asyncio
-    async def test_local_claude_cli_disabled_flag_falls_back_to_local_model_error(self, monkeypatch):
+    async def test_cli_rejects_excluded_command_override(self, monkeypatch):
         from app.ai.inference_router import InferenceError, LocalBackend
-        from app.ai.model_profiles import resolve_model_profile
-
-        backend = LocalBackend()
-        profile = resolve_model_profile("local", "local:claude-cli")
-        monkeypatch.delenv("CLAUDE_CLI_ENABLED", raising=False)
-        monkeypatch.delenv("LOCAL_MODEL_ENABLED", raising=False)
-
-        with pytest.raises(InferenceError):
-            await backend.complete(
-                [{"role": "user", "content": "hello"}],
-                model_profile=profile,
-            )
+        monkeypatch.setenv("OPENAI_CLI_ENABLED", "1")
+        monkeypatch.setenv("OPENAI_CLI_COMMAND", "/usr/bin/claude")
+        with pytest.raises(InferenceError, match="excluded"):
+            await LocalBackend().complete([], model_profile="local:openai-cli")
 
     def test_local_openai_cli_prompt_prioritizes_paper_workflow_tools(self):
         from app.ai.inference_router import _cli_tool_specs_for_prompt, _format_cli_prompt
@@ -814,7 +636,7 @@ class TestInferenceRouting:
         monkeypatch.delenv("LOCAL_MODEL_ENABLED", raising=False)
         monkeypatch.setattr(router.backends["openai"], "complete", fake_openai_complete)
         monkeypatch.setattr(router.backends["local"], "complete", fail_if_called)
-        monkeypatch.setattr(router.backends["claude"], "complete", fail_if_called)
+        assert "claude" not in router.backends
         monkeypatch.setattr(router.backends["deepseek"], "complete", fail_if_called)
         monkeypatch.setattr(router, "log_inference", no_op_log)
 
@@ -852,7 +674,7 @@ class TestInferenceRouting:
         monkeypatch.delenv("CLAUDE_CLI_ENABLED", raising=False)
         monkeypatch.delenv("KIMI_CLI_ENABLED", raising=False)
         monkeypatch.setattr(router.backends["openai"], "complete", fail_openai)
-        monkeypatch.setattr(router.backends["claude"], "complete", fail_if_platform_called)
+        assert "claude" not in router.backends
         monkeypatch.setattr(router.backends["deepseek"], "complete", fail_if_platform_called)
         monkeypatch.setattr(router.backends["local"], "complete", fail_if_platform_called)
         monkeypatch.setattr(router, "log_inference", no_op_log)
@@ -939,28 +761,23 @@ class TestInferenceRouting:
         from app.ai.model_profiles import resolve_model_profile
 
         backend = LocalBackend()
-        profile = resolve_model_profile("local", "local:claude-cli")
+        from pathlib import Path
+        profile = resolve_model_profile("local", "local:openai-cli")
 
         class FakeProc:
             returncode = 0
 
             async def communicate(self, stdin):
-                return (
-                    b'{"is_error":false,"result":"{\\"tool_calls\\":[{\\"name\\":\\"run_python\\",\\"input\\":{}}]}"}',
-                    b"",
-                )
+                return b"", b""
 
         async def fake_create_subprocess_exec(*cmd, **kwargs):
+            Path(cmd[cmd.index("--output-last-message") + 1]).write_text(
+                '{"tool_calls":[{"name":"run_python","input":{}}]}', encoding="utf-8"
+            )
             return FakeProc()
 
-        monkeypatch.setenv("CLAUDE_CLI_ENABLED", "1")
-        monkeypatch.setattr(
-            "app.ai.inference_router.shutil.which", lambda name: "/usr/bin/claude"
-        )
-        monkeypatch.setattr(
-            "app.ai.inference_router.asyncio.create_subprocess_exec",
-            fake_create_subprocess_exec,
-        )
+        monkeypatch.setenv("OPENAI_CLI_ENABLED", "1")
+        monkeypatch.setattr("asyncio.create_subprocess_exec", fake_create_subprocess_exec)
 
         with pytest.raises(InferenceError, match="unavailable tool.*run_python"):
             await backend.complete(

@@ -171,9 +171,6 @@ async def inference_health(_: None = Depends(require_admin_any)):
     for name, backend in inference_router.backends.items():
         configured = True
         message = "configured"
-        if name == "claude" and not os.getenv("ANTHROPIC_API_KEY", ""):
-            configured = False
-            message = "ANTHROPIC_API_KEY missing"
         if name == "openai" and not os.getenv("OPENAI_API_KEY", ""):
             configured = False
             message = "OPENAI_API_KEY missing"

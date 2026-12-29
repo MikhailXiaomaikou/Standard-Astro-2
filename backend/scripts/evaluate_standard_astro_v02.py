@@ -43,7 +43,6 @@ MODELS = (
     "gpt-5.6-sol",
     "gpt-5.6-terra",
     "gpt-5.6-luna",
-    "claude-fable-5",
     "kimi-k3",
 )
 CONDITIONS = ("direct", "standard_astro")
@@ -160,21 +159,17 @@ def _env_enabled(name: str) -> bool:
 
 
 def _validate_model_backends(parser: argparse.ArgumentParser, models: list[str]) -> None:
+    from app.ai.access_policy import excluded_product
+    if excluded_product(*models):
+        parser.error("Excluded model under LICENSE Section 2(f)")
     if any(
-        not model.startswith(("claude-", "kimi-")) for model in models
+        not model.startswith("kimi-") for model in models
     ) and not _env_enabled(
         "OPENAI_CLI_ENABLED"
     ):
         parser.error(
             "OpenAI/Codex models require OPENAI_CLI_ENABLED=1; refusing to record "
             "a matrix of immediate backend failures."
-        )
-    if any(model.startswith("claude-") for model in models) and not _env_enabled(
-        "CLAUDE_CLI_ENABLED"
-    ):
-        parser.error(
-            "Claude models require CLAUDE_CLI_ENABLED=1; refusing to record a "
-            "matrix of immediate backend failures."
         )
     if any(model.startswith("kimi-") for model in models) and not _env_enabled(
         "KIMI_CLI_ENABLED"
@@ -186,9 +181,9 @@ def _validate_model_backends(parser: argparse.ArgumentParser, models: list[str])
 
 
 def _profile(model: str):
-    if model.startswith("claude-"):
-        profile_id = "local:claude-cli"
-        resolved_model_id = model
+    from app.ai.access_policy import excluded_product
+    if excluded_product(model):
+        raise ValueError("Excluded model under LICENSE Section 2(f)")
     elif model.startswith("kimi-"):
         profile_id = "local:kimi-cli"
         resolved_model_id = "kimi-code/k3"

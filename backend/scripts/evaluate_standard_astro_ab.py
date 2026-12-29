@@ -25,7 +25,6 @@ MODELS = (
     "gpt-5.6-sol",
     "gpt-5.6-terra",
     "gpt-5.6-luna",
-    "claude-fable-5",
 )
 CASES = {
     "A2_hubble_tension": (
@@ -62,9 +61,10 @@ DIRECT_SYSTEM = (
 
 
 def _profile(model: str):
-    profile_id = (
-        "local:claude-cli" if model.startswith("claude-") else "local:openai-cli"
-    )
+    from app.ai.access_policy import excluded_product
+    if excluded_product(model):
+        raise ValueError("Excluded model under LICENSE Section 2(f)")
+    profile_id = "local:openai-cli"
     base = resolve_model_profile("local", profile_id)
     return replace(
         base,

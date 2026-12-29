@@ -15,6 +15,7 @@ from pathlib import Path
 
 import httpx
 
+from app.ai.access_policy import excluded_endpoint, excluded_product
 from app.ai.model_profiles import DEFAULT_AI_PROVIDER, ModelProfile, resolve_model_profile
 from app.models.database import async_session
 from app.models.schemas import InferenceLog
@@ -66,7 +67,7 @@ def _local_cli_enabled(name: str) -> bool:
     """Subscription CLIs are intentionally unavailable in production."""
     if os.getenv("ENV", "dev").strip().lower() in {"production", "prod"}:
         return False
-    return _env_flag(name)
+    return name in {"OPENAI_CLI_ENABLED", "KIMI_CLI_ENABLED"} and _env_flag(name)
 
 
 _CLI_CHILD_ENV_ALLOWLIST = {
@@ -89,7 +90,6 @@ _CLI_CHILD_ENV_ALLOWLIST = {
     # CLI authentication/config locations.  OAuth credentials stay in these
     # user-owned directories; provider API-key variables are not inherited.
     "CODEX_HOME",
-    "CLAUDE_CONFIG_DIR",
     "KIMI_CODE_HOME",
     "XDG_CONFIG_HOME",
     "XDG_CACHE_HOME",
@@ -131,20 +131,12 @@ def _cli_child_env() -> dict[str, str]:
     }
 
 
-def _initialize_empty_git_sandbox(path: str) -> None:
-    """Create the minimal Git metadata Claude Code needs in an empty sandbox."""
-    git_dir = Path(path) / ".git"
-    (git_dir / "objects").mkdir(parents=True)
-    (git_dir / "refs" / "heads").mkdir(parents=True)
-    (git_dir / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
-    (git_dir / "config").write_text(
-        "[core]\n\trepositoryformatversion = 0\n\tbare = false\n",
-        encoding="utf-8",
-    )
-
-
 class InferenceError(RuntimeError):
     pass
+
+
+class ExcludedProviderError(InferenceError):
+    """A policy denial must never retry through another provider."""
 
 
 class LocalCliAuthenticationError(InferenceError):
@@ -401,76 +393,6 @@ class LLMBackend(ABC):
     def max_context_length(self) -> int: ...
 
 
-class ClaudeBackend(LLMBackend):
-    def __init__(self):
-        self._model = os.getenv("CLAUDE_MODEL", "claude-sonnet-4-20250514")
-
-    async def complete(self, messages, *, system=None, tools=None, max_tokens=4096, temperature=0.0, api_key=None, provider_api_keys=None, request_timeout=None, model_profile=None):
-        try:
-            import anthropic
-        except ImportError as exc:
-            raise InferenceError("anthropic package not installed") from exc
-        # An explicit provider map is authoritative. A legacy generic api_key
-        # must never outrank it or cross provider boundaries during fallback
-        # (for example, sending an Anthropic key to DeepSeek).
-        key = (
-            (provider_api_keys or {}).get("anthropic")
-            if provider_api_keys is not None
-            else (api_key or os.getenv("ANTHROPIC_API_KEY", ""))
-        )
-        if not key:
-            raise InferenceError("Anthropic API key is not configured")
-
-        client = anthropic.Anthropic(api_key=key)
-        system_param: str | list = system or ""
-        if system:
-            system_param = [
-                {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
-            ]
-        anthropic_kwargs: dict = {
-            "model": (model_profile.resolved_model_id if model_profile and model_profile.provider == "anthropic" else self._model),
-            "system": system_param,
-            "messages": messages,
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-        }
-        if tools:
-            cached_tools = [dict(t) for t in tools]
-            cached_tools[-1] = {**cached_tools[-1], "cache_control": {"type": "ephemeral"}}
-            anthropic_kwargs["tools"] = cached_tools
-            anthropic_kwargs["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
-        response = await asyncio.to_thread(client.messages.create, **anthropic_kwargs)
-        text_blocks: list[str] = []
-        tool_calls: list[dict] = []
-        for block in response.content:
-            if block.type == "text":
-                text_blocks.append(block.text)
-            elif block.type == "tool_use":
-                tool_calls.append({"id": block.id, "name": block.name, "input": block.input})
-        usage_obj = getattr(response, "usage", None)
-        usage = {
-            "input_tokens": getattr(usage_obj, "input_tokens", 0) or 0,
-            "output_tokens": getattr(usage_obj, "output_tokens", 0) or 0,
-            "cache_creation_input_tokens": getattr(usage_obj, "cache_creation_input_tokens", 0) or 0,
-            "cache_read_input_tokens": getattr(usage_obj, "cache_read_input_tokens", 0) or 0,
-        }
-        return {
-            "content": "\n\n".join(text_blocks),
-            "tool_calls": tool_calls,
-            "usage": usage,
-            "stop_reason": getattr(response, "stop_reason", None),
-            "backend_name": "claude",
-            "model_name": (model_profile.resolved_model_id if model_profile and model_profile.provider == "anthropic" else self._model),
-            "model_profile": (model_profile.id if model_profile else "anthropic:default"),
-        }
-
-    def model_name(self) -> str:
-        return self._model
-
-    def max_context_length(self) -> int:
-        return 200_000
-
-
 class OpenAICompatibleBackend(LLMBackend):
     backend_label = "openai-compatible"
 
@@ -482,6 +404,8 @@ class OpenAICompatibleBackend(LLMBackend):
     provider_name = ""
 
     def _profile(self, model_profile: str | ModelProfile | None) -> ModelProfile | None:
+        if excluded_product(model_profile):
+            raise ExcludedProviderError("Model excluded under LICENSE Section 2(f)")
         if isinstance(model_profile, str):
             model_profile = resolve_model_profile(self.provider_name, model_profile)
         if model_profile and model_profile.provider == self.provider_name:
@@ -620,6 +544,8 @@ class OpenAICompatibleBackend(LLMBackend):
         }
 
     async def complete(self, messages, *, system=None, tools=None, max_tokens=4096, temperature=0.0, api_key=None, provider_api_keys=None, request_timeout=None, model_profile=None):
+        if excluded_endpoint(self._base_url) or excluded_product(self._resolved_model_name(model_profile)):
+            raise ExcludedProviderError("Endpoint or model excluded under LICENSE Section 2(f)")
         # When callers provide a provider-key map, use only this backend's
         # entry. The generic legacy key has no provider identity and can leak
         # credentials across fallback backends if it takes precedence here.
@@ -628,6 +554,8 @@ class OpenAICompatibleBackend(LLMBackend):
             if provider_api_keys is not None
             else (api_key or os.getenv(self._key_env, ""))
         )
+        if key and key.strip().startswith("sk-ant-"):
+            raise ExcludedProviderError("Unsupported API key")
         if not key and self._key_env != "LOCAL_MODEL_API_KEY":
             raise InferenceError(f"{self.backend_label} API key is not configured")
 
@@ -666,6 +594,8 @@ class OpenAICompatibleBackend(LLMBackend):
         }
         if profile and profile.extra_payload:
             payload.update(profile.extra_payload)
+            if excluded_product(payload.get("model")):
+                raise ExcludedProviderError("Model excluded under LICENSE Section 2(f)")
         if tools:
             payload["tools"] = self._tool_specs(tools)
             payload["tool_choice"] = "auto"
@@ -763,19 +693,6 @@ class LocalBackend(OpenAICompatibleBackend):
             and _local_cli_enabled("OPENAI_CLI_ENABLED")
         ):
             return await self._complete_openai_cli(
-                messages,
-                system=system,
-                tools=tools,
-                max_tokens=max_tokens,
-                request_timeout=request_timeout,
-                model_profile=profile,
-            )
-        if (
-            profile
-            and profile.id == "local:claude-cli"
-            and _local_cli_enabled("CLAUDE_CLI_ENABLED")
-        ):
-            return await self._complete_claude_cli(
                 messages,
                 system=system,
                 tools=tools,
@@ -895,6 +812,8 @@ class LocalBackend(OpenAICompatibleBackend):
         model_profile: ModelProfile,
     ):
         command = os.getenv("OPENAI_CLI_COMMAND", "codex")
+        if excluded_product(Path(command).name, model_profile.resolved_model_id):
+            raise ExcludedProviderError("CLI excluded under LICENSE Section 2(f)")
         cli_path = shutil.which(command) or command
         timeout = request_timeout or 120.0
         attempts = 2
@@ -998,138 +917,6 @@ class LocalBackend(OpenAICompatibleBackend):
             "model_profile": model_profile.id,
         }
 
-    async def _complete_claude_cli(
-        self,
-        messages,
-        *,
-        system=None,
-        tools=None,
-        max_tokens=4096,
-        request_timeout=None,
-        model_profile: ModelProfile,
-    ):
-        """Complete via the local Claude Code CLI (subscription login).
-
-        Mirror of the Codex bridge with the Claude CLI's isolation flags:
-        the CLI is a pure completion endpoint — its own tools are disabled
-        (`--tools ""`, platform tools go through the JSON bridge), no user or
-        project customizations or MCP servers are loaded (`--safe-mode` and
-        `--setting-sources ""`), no session is persisted, and it runs from an
-        empty temporary Git sandbox. Anthropic
-        API-key variables are stripped from the child environment so the CLI
-        authenticates with its subscription login — that is the point of
-        this backend.
-        """
-        command = os.getenv("CLAUDE_CLI_COMMAND", "claude")
-        cli_path = shutil.which(command) or command
-        timeout = request_timeout or 120.0
-        attempts = 2
-        last_text = ""
-        retry_note: str | None = None
-        child_env = _cli_child_env()
-
-        for attempt in range(attempts):
-            with tempfile.TemporaryDirectory(prefix="standard-astro-claude-cli-") as tmp:
-                _initialize_empty_git_sandbox(tmp)
-                prompt = self._openai_cli_prompt(
-                    messages,
-                    system=system,
-                    tools=tools,
-                    retry_note=retry_note,
-                )
-                cmd = [
-                    cli_path,
-                    "--print",
-                    "--safe-mode",
-                    "--output-format",
-                    "json",
-                    "--tools",
-                    "",
-                    "--setting-sources",
-                    "",
-                    "--no-session-persistence",
-                ]
-                if model_profile.resolved_model_id and model_profile.resolved_model_id != "claude-config-default":
-                    cmd.extend(["--model", model_profile.resolved_model_id])
-                try:
-                    proc = await asyncio.create_subprocess_exec(
-                        *cmd,
-                        stdin=asyncio.subprocess.PIPE,
-                        stdout=asyncio.subprocess.PIPE,
-                        stderr=asyncio.subprocess.PIPE,
-                        cwd=tmp,
-                        env=child_env,
-                    )
-                    stdout, stderr = await asyncio.wait_for(
-                        proc.communicate(prompt.encode("utf-8")),
-                        timeout=timeout,
-                    )
-                except asyncio.TimeoutError as exc:
-                    proc.kill()
-                    await proc.wait()
-                    raise InferenceError(
-                        f"Claude CLI request timed out after {timeout}s"
-                    ) from exc
-                except OSError as exc:
-                    raise InferenceError(f"Claude CLI could not be started: {exc}")
-                raw_text = stdout.decode("utf-8", errors="replace")
-                try:
-                    envelope = json.loads(raw_text)
-                except json.JSONDecodeError:
-                    envelope = None
-                if (
-                    isinstance(envelope, dict)
-                    and envelope.get("type") == "result"
-                    and envelope.get("is_error") is True
-                    and envelope.get("result") == "Failed to authenticate: OAuth session expired and could not be refreshed"
-                ):
-                    raise LocalCliAuthenticationError("Claude CLI authentication requires sign-in.")
-                if proc.returncode != 0:
-                    err = stderr.decode("utf-8", errors="replace").strip()
-                    raise InferenceError(f"Claude CLI exited with {proc.returncode}: {err[:500]}")
-                if not isinstance(envelope, dict):
-                    last_text = raw_text
-                elif envelope.get("is_error"):
-                    message = str(envelope.get("result") or "Claude CLI returned an error")
-                    raise InferenceError(message[:500])
-                else:
-                    last_text = str(envelope.get("result") or "")
-                if (
-                    attempt == 0
-                    and tools
-                    and _cli_bridge_self_blocked(last_text)
-                ):
-                    retry_note = (
-                        "Your previous response refused tool use. In this bridge, "
-                        "you request tools by returning JSON tool_calls; the backend executes them."
-                    )
-                    continue
-                content, tool_calls = self._parse_openai_cli_result(last_text)
-                self._validate_cli_tool_calls(tool_calls, tools)
-                if not content and not tool_calls:
-                    raise InferenceError("Claude CLI returned an empty completion")
-                return {
-                    "content": content,
-                    "tool_calls": tool_calls,
-                    "usage": {"input_tokens": 0, "output_tokens": 0},
-                    "stop_reason": "tool_calls" if tool_calls else "stop",
-                    "backend_name": self.backend_label,
-                    "model_name": model_profile.resolved_model_id,
-                    "model_profile": model_profile.id,
-                }
-
-        content, tool_calls = self._parse_openai_cli_result(last_text)
-        self._validate_cli_tool_calls(tool_calls, tools)
-        return {
-            "content": content,
-            "tool_calls": tool_calls,
-            "usage": {"input_tokens": 0, "output_tokens": 0},
-            "stop_reason": "tool_calls" if tool_calls else "stop",
-            "backend_name": self.backend_label,
-            "model_name": model_profile.resolved_model_id,
-            "model_profile": model_profile.id,
-        }
-
     @staticmethod
     def _parse_kimi_cli_stream(text: str) -> str:
         """Extract assistant text from Kimi Code's stream-json output."""
@@ -1177,6 +964,8 @@ class LocalBackend(OpenAICompatibleBackend):
         env.
         """
         command = os.getenv("KIMI_CLI_COMMAND", "kimi")
+        if excluded_product(Path(command).name, model_profile.resolved_model_id):
+            raise ExcludedProviderError("CLI excluded under LICENSE Section 2(f)")
         cli_path = shutil.which(command) or command
         timeout = request_timeout or 120.0
         attempts = 2
@@ -1293,7 +1082,6 @@ class DeepSeekBackend(OpenAICompatibleBackend):
 class InferenceRouter:
     def __init__(self):
         self.backends: dict[str, LLMBackend] = {
-            "claude": ClaudeBackend(),
             "openai": OpenAIBackend(),
             "local": LocalBackend(),
             "deepseek": DeepSeekBackend(),
@@ -1308,16 +1096,10 @@ class InferenceRouter:
             "visualization_agent": os.getenv("VISUALIZATION_AGENT_BACKEND", default_backend),
             "spectrum_agent": os.getenv("SPECTRUM_AGENT_BACKEND", default_backend),
         }
-        self.fallback_chain = [name for name in ["deepseek", "openai", "claude", "local"] if name in self.backends]
+        self.fallback_chain = [name for name in ["deepseek", "openai", "local"] if name in self.backends]
 
     def _backend_is_available(self, backend_name: str, provider_api_keys: dict[str, str] | None) -> bool:
         keys = provider_api_keys or {}
-        if backend_name == "claude":
-            return bool(
-                keys.get("anthropic")
-                if provider_api_keys is not None
-                else os.getenv("ANTHROPIC_API_KEY", "")
-            )
         if backend_name == "openai":
             return bool(
                 keys.get("openai")
@@ -1334,18 +1116,17 @@ class InferenceRouter:
             return bool(
                 _env_flag("LOCAL_MODEL_ENABLED")
                 or _local_cli_enabled("OPENAI_CLI_ENABLED")
-                or _local_cli_enabled("CLAUDE_CLI_ENABLED")
                 or _local_cli_enabled("KIMI_CLI_ENABLED")
             )
         return backend_name in self.backends
 
     def _provider_for_backend(self, backend_name: str) -> str:
-        if backend_name == "claude":
-            return "anthropic"
         return backend_name
 
     async def route(self, agent_name: str, messages: list[dict], *, system: str | None = None, tools: list[dict] | None = None, api_key: str | None = None, provider_api_keys: dict[str, str] | None = None, backend_timeout: float = 60.0, preferred_backend: str | None = None, model_profile: str | ModelProfile | None = None, **kwargs) -> dict:
-        primary = preferred_backend or self.agent_routing.get(agent_name, "claude")
+        primary = preferred_backend or self.agent_routing.get(agent_name, DEFAULT_AI_PROVIDER)
+        if excluded_product(primary, model_profile):
+            raise ExcludedProviderError("Provider excluded under LICENSE Section 2(f)")
         attempted = [primary] + [item for item in self.fallback_chain if item != primary]
         attempted_errors: list[tuple[str, Exception]] = []
         attempted_configured = 0
@@ -1398,6 +1179,8 @@ class InferenceRouter:
                 except Exception:
                     logger.debug("Failed to log inference (non-fatal)")
                 return result
+            except ExcludedProviderError:
+                raise
             except Exception as exc:
                 latency_ms = int((time.perf_counter() - started) * 1000)
                 attempted_errors.append((backend_name, exc))
@@ -1424,7 +1207,7 @@ class InferenceRouter:
                 continue
         if attempted_configured == 0:
             raise InferenceError(
-                "No configured AI backends are available. Add an Anthropic, OpenAI, or DeepSeek API key in Settings, "
+                "No configured AI backends are available. Add an OpenAI or DeepSeek API key in Settings, "
                 "or enable LOCAL_MODEL_ENABLED / an approved local CLI backend."
             )
         if attempted_errors:
@@ -1446,7 +1229,6 @@ class InferenceRouter:
         fallback_from: str | None = None,
     ):
         prices = {
-            "claude": (0.000003, 0.000015),
             "openai": (0.000001, 0.000004),
             "deepseek": (0.0000008, 0.000002),
             "local": (0.0, 0.0),

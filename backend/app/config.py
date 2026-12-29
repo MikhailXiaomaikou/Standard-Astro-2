@@ -596,7 +596,7 @@ class Settings(BaseSettings):
             self.openai_cli_enabled or self.claude_cli_enabled
         ):
             raise ValueError(
-                "OPENAI_CLI_ENABLED and CLAUDE_CLI_ENABLED are local-only. "
+                "OPENAI_CLI_ENABLED is local-only. CLAUDE_CLI_ENABLED is unsupported. "
                 "Hosted production must use an isolated model service or a "
                 "provider API backend."
             )

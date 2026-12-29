@@ -239,55 +239,15 @@ describe("BotPage", () => {
     expect(conversation.getByRole("button", { name: "Send" })).toBeEnabled();
   });
 
-  it("sends each provider only its own history and remembers the selection", async () => {
-    api.chatWithAutomationBot
-      .mockResolvedValueOnce({ reply: "Codex reply", model: "codex-config-default", provider: "codex" })
-      .mockResolvedValueOnce({ reply: "Claude reply", model: "claude-config-default", provider: "claude" })
-      .mockResolvedValueOnce({ reply: "Codex follow-up", model: "codex-config-default", provider: "codex" });
+  it("ignores retired provider preferences and stale discovery data", async () => {
+    localStorage.setItem("astro_bot_provider", "claude");
     render(<BotPage />);
     expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
     const picker = screen.getByRole("combobox", { name: "Conversation provider" });
-    const input = screen.getByLabelText("Message for SOL");
-    fireEvent.change(input, { target: { value: "Only Codex sees this" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText("Codex reply")).toBeInTheDocument();
-    fireEvent.change(input, { target: { value: "Codex draft" } });
-
+    expect(picker).toHaveValue("codex");
+    expect(screen.queryByRole("option", { name: /Claude/i })).not.toBeInTheDocument();
     fireEvent.change(picker, { target: { value: "claude" } });
-    expect(input).toHaveValue("");
-    expect(screen.queryByText("Only Codex sees this")).not.toBeInTheDocument();
-    expect(localStorage.getItem("astro_bot_provider")).toBe("claude");
-    fireEvent.change(input, { target: { value: "Only Claude sees this" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText("Claude reply")).toBeInTheDocument();
-    expect(api.chatWithAutomationBot).toHaveBeenNthCalledWith(2, [
-      { role: "user", content: "Only Claude sees this" },
-    ], "claude");
-
-    fireEvent.change(picker, { target: { value: "codex" } });
-    expect(input).toHaveValue("Codex draft");
-    expect(screen.getByText("Codex reply")).toBeInTheDocument();
-    expect(screen.queryByText("Claude reply")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    expect(await screen.findByText("Codex follow-up")).toBeInTheDocument();
-    expect(api.chatWithAutomationBot).toHaveBeenNthCalledWith(3, [
-      { role: "user", content: "Only Codex sees this" },
-      { role: "assistant", content: "Codex reply" },
-      { role: "user", content: "Codex draft" },
-    ], "codex");
-  });
-
-  it("restores a saved provider without falling back when it is unavailable", async () => {
-    localStorage.setItem("astro_bot_provider", "claude");
-    api.getAutomationBotProviders.mockResolvedValue({ providers: [
-      PROVIDERS.providers[0],
-      { ...PROVIDERS.providers[1], available: false, unavailable_reason: "cli_not_authenticated" },
-    ] });
-    render(<BotPage />);
-
-    expect(await screen.findByText("Open Claude Code on this computer and sign in, then refresh.")).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Conversation provider" })).toHaveValue("claude");
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(picker).toHaveValue("codex");
     expect(api.chatWithAutomationBot).not.toHaveBeenCalled();
   });
 
@@ -320,35 +280,29 @@ describe("BotPage", () => {
     expect(screen.getByRole("combobox", { name: "Conversation provider" })).toBeEnabled();
   });
 
-  it("handles an expired Claude login discovered during chat without sending its retry to Codex", async () => {
+  it("handles an expired Codex login discovered during chat and retries only after refresh", async () => {
     api.chatWithAutomationBot
       .mockRejectedValueOnce({ response: { status: 503, data: { detail: {
-        code: "cli_not_authenticated", provider: "claude", message: "Private detail /Users/operator/credentials",
+        code: "cli_not_authenticated", provider: "codex", message: "Private detail /Users/operator/credentials",
       } } } })
-      .mockResolvedValueOnce({ reply: "Claude recovered", model: "claude-config-default", provider: "claude" });
+      .mockResolvedValueOnce({ reply: "Codex recovered", model: "codex-config-default", provider: "codex" });
     render(<BotPage />);
     expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
-    const picker = screen.getByRole("combobox", { name: "Conversation provider" });
-    fireEvent.change(picker, { target: { value: "claude" } });
-    fireEvent.change(screen.getByLabelText("Message for SOL"), { target: { value: "Claude-only question" } });
+    fireEvent.change(screen.getByLabelText("Message for SOL"), { target: { value: "Codex-only question" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
-    await screen.findAllByText("Open Claude Code on this computer and sign in, then refresh.");
+    await screen.findAllByText("Open Codex on this computer and sign in, then refresh.");
     expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
     expect(screen.queryByText(/Private detail/)).not.toBeInTheDocument();
-    fireEvent.change(picker, { target: { value: "codex" } });
-    expect(screen.queryByText("Claude-only question")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
-    fireEvent.change(picker, { target: { value: "claude" } });
-    expect(screen.getByText("Claude-only question")).toBeInTheDocument();
+    expect(screen.getByText("Codex-only question")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Refresh model connection" }));
     expect(await screen.findByText("Ready to chat")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(await screen.findByText("Claude recovered")).toBeInTheDocument();
+    expect(await screen.findByText("Codex recovered")).toBeInTheDocument();
     expect(api.chatWithAutomationBot).toHaveBeenCalledTimes(2);
     for (const call of api.chatWithAutomationBot.mock.calls) {
-      expect(call).toEqual([[{ role: "user", content: "Claude-only question" }], "claude"]);
+      expect(call).toEqual([[{ role: "user", content: "Codex-only question" }], "codex"]);
     }
   });
 

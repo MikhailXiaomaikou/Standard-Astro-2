@@ -23,7 +23,6 @@ Design philosophy:
 Dependencies:
   - httpx (already used by the project)
   - beautifulsoup4 (already used by the project)
-  - anthropic SDK (already used by the project)
 """
 
 from __future__ import annotations
@@ -272,22 +271,17 @@ PARSED TABLES:
 """
 
 
-def call_llm_anthropic(prompt: str, api_key: str, model: str = "claude-opus-4-7") -> str:
-    """Single-shot LLM call via Anthropic SDK. Returns raw text content."""
-    from anthropic import Anthropic
+def call_extractor(prompt: str, api_key: str, model: str) -> str:
+    """Use the caller's explicit OpenAI key only, without provider fallback."""
+    import asyncio
+    from app.ai.inference_router import OpenAIBackend
 
-    client = Anthropic(api_key=api_key)
-    response = client.messages.create(
-        model=model,
-        max_tokens=4096,
-        messages=[{"role": "user", "content": prompt}],
-    )
-    parts = []
-    for block in response.content:
-        text = getattr(block, "text", None)
-        if text:
-            parts.append(text)
-    return "".join(parts)
+    result = asyncio.run(OpenAIBackend().complete(
+        [{"role": "user", "content": prompt}],
+        provider_api_keys={"openai": api_key},
+        model_profile=model,
+    ))
+    return result["content"]
 
 
 def parse_llm_json(raw: str) -> list[dict[str, Any]]:
@@ -485,7 +479,7 @@ def extract_with_llm_and_verify(
     arxiv_id: str,
     fields: list[str],
     api_key: str,
-    model: str = "claude-opus-4-7",
+    model: str = "openai:gpt-5.4",
 ) -> list[ExtractedMeasurement]:
     """End-to-end: fetch paper → parse tables → LLM extract → ±1% verify.
 
@@ -501,7 +495,7 @@ def extract_with_llm_and_verify(
 
     excerpt = build_html_excerpt(tables)
     prompt = build_llm_prompt(excerpt, fields)
-    raw = call_llm_anthropic(prompt, api_key, model=model)
+    raw = call_extractor(prompt, api_key, model=model)
     try:
         records = parse_llm_json(raw)
     except json.JSONDecodeError as exc:

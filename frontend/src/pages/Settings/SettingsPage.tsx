@@ -21,7 +21,6 @@ import { useAuth } from "../../context/AuthContext";
 import { useI18n } from "../../i18n";
 
 const PROVIDERS: Record<string, ProviderMeta> = {
-  anthropic: { name: "Anthropic (Claude)", prefix: "sk-ant-" },
   openai: { name: "OpenAI (GPT)", prefix: "sk-" },
   google: { name: "Google (Gemini)", prefix: "AI" },
   deepseek: { name: "DeepSeek", prefix: "sk-" },
@@ -33,8 +32,8 @@ const IS_LOCAL_BROWSER =
   && ["localhost", "127.0.0.1", "::1", ""].includes(window.location.hostname || "");
 const CHAT_PROVIDERS: readonly string[] = (
   IS_LOCAL_BROWSER
-    ? ["anthropic", "openai", "deepseek", "local"]
-    : ["anthropic", "openai", "deepseek"]
+    ? ["openai", "deepseek", "local"]
+    : ["openai", "deepseek"]
 );
 
 function getStoredPreferredProvider(): string {

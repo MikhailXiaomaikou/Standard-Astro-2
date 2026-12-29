@@ -98,8 +98,7 @@ describe("Linked research Bot API helpers", () => {
     } = await import("../api/client");
     const postSpy = vi.spyOn(api, "post")
       .mockResolvedValueOnce({ data: { reply: "answer", model: "gpt-5.6-sol" } })
-      .mockResolvedValueOnce({ data: { submitted: true, status: "pending" } })
-      .mockResolvedValueOnce({ data: { reply: "answer", model: "claude-config-default", provider: "claude" } });
+      .mockResolvedValueOnce({ data: { submitted: true, status: "pending" } });
     const getSpy = vi.spyOn(api, "get")
       .mockResolvedValueOnce({ data: { week_id: "2026-W28", status: "pending", status_label: "Pending" } })
       .mockResolvedValueOnce({ data: { week_id: "2026-W28", report_name: "2026-07-11.md", markdown: "report" } })
@@ -111,14 +110,14 @@ describe("Linked research Bot API helpers", () => {
     await getAutomationResearchReport();
     await triggerAutomationResearch();
     await getAutomationBotProviders();
-    await chatWithAutomationBot(messages, "claude");
+    await expect(chatWithAutomationBot(messages, "claude" as never)).rejects.toThrow("Unsupported local provider");
 
     expect(postSpy).toHaveBeenNthCalledWith(1, "/api/automation/bot/chat", { messages, provider: "codex" });
     expect(getSpy).toHaveBeenNthCalledWith(1, "/api/automation/research/status");
     expect(getSpy).toHaveBeenNthCalledWith(2, "/api/automation/research/report");
     expect(postSpy).toHaveBeenNthCalledWith(2, "/api/automation/research/trigger");
     expect(getSpy).toHaveBeenNthCalledWith(3, "/api/automation/bot/providers");
-    expect(postSpy).toHaveBeenNthCalledWith(3, "/api/automation/bot/chat", { messages, provider: "claude" });
+    expect(postSpy).toHaveBeenCalledTimes(2);
 
     postSpy.mockRestore();
     getSpy.mockRestore();
@@ -628,6 +627,16 @@ describe("Auth helper functions", () => {
     expect(requestBody.context.api_keys).toBeUndefined();
 
     vi.unstubAllGlobals();
+  });
+
+  it("does not silently reroute a retired model preference", async () => {
+    const { sendChatMessage } = await import("../api/client");
+    sessionStorage.setItem("astro_ai_model_profile", "local:claude-cli");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(sendChatMessage([{ role: "user", content: "private" }])).rejects.toThrow("excluded");
+    expect(fetchMock).not.toHaveBeenCalled();
+    sessionStorage.removeItem("astro_ai_model_profile");
   });
 
   it("getPreferredAiModelProfile defaults by provider and rejects cross-provider storage", async () => {

@@ -3,9 +3,9 @@
 #
 # Usage:
 #   bash scripts/run_exploration_matrix.sh ARM [MODEL ...] [-- extra runner flags]
-#   bash scripts/run_exploration_matrix.sh C1 claude-fable-5
-#   bash scripts/run_exploration_matrix.sh C0 claude-fable-5 --repeats 2
-#   bash scripts/run_exploration_matrix.sh C1 claude-fable-5 --task-ids V03_03_h0_anchor_clustering --repeats 1 --lightweight off
+#   bash scripts/run_exploration_matrix.sh C1 gpt-5.6-sol
+#   bash scripts/run_exploration_matrix.sh C0 gpt-5.6-sol --repeats 2
+#   bash scripts/run_exploration_matrix.sh C1 gpt-5.6-sol --task-ids V03_03_h0_anchor_clustering --repeats 1 --lightweight off
 #
 # With no --repeats, each task takes the count registered in the task file
 # (registered_repeats: chain x2, open x4), so a C1 run collects the 16 open
@@ -19,11 +19,6 @@
 # --steering, --task-ids, --system-appendix, --lane-override,
 # --record-pregate-drafts, ...).
 #
-# Run this from a CLEAN terminal (Terminal.app), NOT from inside a Claude
-# Code session: an active session leaks CLAUDE*/ANTHROPIC* variables and
-# contends for ~/.claude state, which makes the claude CLI bridge exit 1
-# intermittently (observed 2026-08-11). The scrub below is defense in
-# depth, not a substitute for a clean terminal.
 #
 # Pre-registration rules (docs/research/standard_astro_v03_exploration_tasks.json):
 # the task file is frozen (its sha256 is committed and written into every
@@ -36,7 +31,7 @@
 # evaluation-only working data: they are never served, never published, and
 # never copied under docs/research (assets included).
 #
-# Model set: claude-fable-5 by default. kimi-k3 is excluded until issue #53
+# Select models explicitly. kimi-k3 is excluded until issue #53
 # (166 KB prompt > 120 KiB argv cap) is resolved. The gpt-5.6 trio needs
 # the codex CLI on PATH; pass them explicitly once codex is available:
 #   OPENAI_CLI_ENABLED=1 OPENAI_CLI_COMMAND=codex \
@@ -59,7 +54,7 @@ while [ "$#" -gt 0 ] && [[ "$1" != --* ]]; do
   MODELS+=("$1")
   shift
 done
-[ "${#MODELS[@]}" -gt 0 ] || MODELS=(claude-fable-5)
+[ "${#MODELS[@]}" -gt 0 ] || { echo "Specify a supported model" >&2; exit 2; }
 EXTRA=("$@")
 
 OUT_DIR="$PWD/../.local/standard-astro-v03-exploration"
@@ -81,7 +76,6 @@ SCRUB=$(env | grep -oE '^(CLAUDE|ANTHROPIC)[A-Za-z_]*' | sort -u | sed 's/^/-u /
 # sample from --lightweight (default on; C1 runs both states).
 # shellcheck disable=SC2086
 env $SCRUB \
-  CLAUDE_CLI_ENABLED=1 CLAUDE_CLI_COMMAND=claude \
   ${OPENAI_CLI_ENABLED:+OPENAI_CLI_ENABLED=$OPENAI_CLI_ENABLED} \
   ${OPENAI_CLI_COMMAND:+OPENAI_CLI_COMMAND=$OPENAI_CLI_COMMAND} \
   "$PY" -m scripts.evaluate_standard_astro_v02 \

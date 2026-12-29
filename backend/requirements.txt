@@ -44,7 +44,6 @@ scipy>=1.12.0,<2
 python-multipart>=0.0.9,<1
 websockets>=12.0,<15
 slowapi>=0.1.9,<1
-anthropic>=0.43.0,<1
 # Optional: used by specific features when available
 celery[redis]>=5.3.6,<6
 redis[hiredis]>=5.0.1,<6

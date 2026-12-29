@@ -223,7 +223,6 @@ dispatched before its initial database row is durable.
 Optional production variables:
 
 ```bash
-ANTHROPIC_API_KEY=...
 OPENAI_API_KEY=...
 DEEPSEEK_API_KEY=...
 ADS_API_KEY=...
@@ -247,9 +246,10 @@ counter is a defense in depth, not a global budget boundary. When enabled in
 production it requires Redis and returns `503` instead of using a per-process
 memory fallback. BYOK and a configured local backend are exempt, and an invalid
 BYOK is never allowed to fall back to a platform-funded provider.
-The separately declared Anthropic secret is available only to operator-owned
-flows that do not pass an explicit per-user provider-key map; it does not turn
-public chat into a shared-key path and still needs its own budget approval.
+Remove legacy Anthropic secrets and CLI flags. Section 2(f) excludes these
+services. Block their endpoints at the egress proxy as well. The application
+can recognize declared identifiers, but cannot determine the actual provider
+behind an opaque proxy or verify corporate ownership from HTTP headers.
 
 Before upgrading a legacy local-volume deployment to integrity-required reads,
 inventory then backfill its existing objects from `backend/`:

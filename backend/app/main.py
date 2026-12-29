@@ -74,6 +74,7 @@ from app.config import settings
 from app.logging_config import CorrelationIdMiddleware
 from app.models.database import engine, Base, async_session
 from app.rate_limit import limiter
+from app.ai.access_policy import ROBOTS, excluded_client
 from app.middleware.event_tracking import EventTrackingMiddleware
 from app.middleware.request_body_limit import RequestBodyLimitMiddleware
 from app.services.event_collector import event_collector, periodic_flush
@@ -634,11 +635,22 @@ _NULL_ORIGIN_ALLOWED_PREFIXES = (
 )
 
 
+@app.get("/robots.txt", include_in_schema=False)
+async def robots_txt():
+    from starlette.responses import PlainTextResponse
+    return PlainTextResponse(ROBOTS)
+
+
 @app.middleware("http")
 async def security_headers(request, call_next):
     """Set security headers on every response and enforce a 1 MB body-size
     limit for endpoints other than the FITS upload route (which uses its own
     ``MAX_UPLOAD_SIZE`` setting)."""
+    if request.url.path != "/robots.txt" and any(
+        excluded_client(agent) for agent in request.headers.getlist("user-agent")
+    ):
+        from starlette.responses import PlainTextResponse
+        return PlainTextResponse("Access denied under LICENSE Section 2(f)", status_code=403)
     # --- T5: null-origin path restriction (before body-size check) ---
     origin = request.headers.get("origin", "")
     if origin == "null":

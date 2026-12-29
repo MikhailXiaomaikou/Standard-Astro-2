@@ -1774,11 +1774,12 @@ class TestInferenceAdminEndpoints:
 
         update_resp = await app_client.put(
             "/api/admin/inference/config",
-            json={"routing": {"analysis_agent": "claude"}},
+            json={"routing": {"analysis_agent": "openai"}},
             headers=headers,
         )
         assert update_resp.status_code == 200
 
         health_resp = await app_client.get("/api/admin/inference/health", headers=headers)
         assert health_resp.status_code == 200
-        assert any(item["backend"] == "claude" for item in health_resp.json()["backends"])
+        assert "openai" in {item["backend"] for item in health_resp.json()["backends"]}
+        assert "claude" not in {item["backend"] for item in health_resp.json()["backends"]}

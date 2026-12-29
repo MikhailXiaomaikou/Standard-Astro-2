@@ -61,9 +61,7 @@ So we changed the success criterion to match reality:
   the model took to get there is recorded in the trace JSON but no
   longer forced.
 - The "ideal" direct route is recorded in `alt_expected_tools` for
-  documentation. When this repo eventually ships an ANTHROPIC_API_KEY
-  secret, Claude is expected to follow the prompt + schema steering
-  more strictly and naturally hit the `alt_expected_tools`. If a future
+  documentation. If a future
   blind run shows A2 / A3 hitting their `alt_expected_tools`, tighten
   `expect_tools_called` back to the strict version.
 

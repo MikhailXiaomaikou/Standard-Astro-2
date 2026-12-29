@@ -36,7 +36,7 @@ TOOL_SCHEMAS = [
             "measurement rows. Three input modes (pick ONE): "
             "(1) `arxiv_id` — let the tool LLM-extract measurements from that arXiv paper "
             "with ±1% cell verification (replaces the deprecated extract_paper_measurements_with_llm "
-            "two-step flow; requires BYOK Anthropic key). "
+            "two-step flow; requires BYOK OpenAI key). "
             "(2) `cache_key` — read a single cached measurement set from a prior extract_literature_tables call. "
             "(3) `cache_keys` — UNION multiple surveys' caches before fitting. "
             "This tool consumes real row-level table provenance; do not replace it "
@@ -49,7 +49,7 @@ TOOL_SCHEMAS = [
                     "type": "string",
                     "description": (
                         "arXiv ID, e.g. '2002.00962' or 'arXiv:2002.00962'. When set, the tool "
-                        "first calls the LLM paper extractor (BYOK Anthropic) to read tables, "
+                        "first calls the LLM paper extractor (BYOK OpenAI) to read tables, "
                         "verifies each numeric value against the original cell text (±1% "
                         "tolerance), writes passed rows to the latest_literature_tables cache, "
                         "then runs the fit. Mismatched / unverified numbers never enter cache, "

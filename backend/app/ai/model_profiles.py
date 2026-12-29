@@ -10,9 +10,10 @@ import os
 from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
+from app.ai.access_policy import excluded_product
 
-Provider = Literal["anthropic", "openai", "deepseek", "local"]
-EndpointKind = Literal["anthropic_messages", "chat_completions", "responses"]
+Provider = Literal["openai", "deepseek", "local"]
+EndpointKind = Literal["chat_completions", "responses"]
 
 DEFAULT_AI_PROVIDER: Provider = "deepseek"
 
@@ -39,7 +40,6 @@ class ModelProfile:
 
 
 DEFAULT_MODEL_BY_PROVIDER: dict[str, str] = {
-    "anthropic": "anthropic:default",
     "openai": "openai:gpt-5.5",
     "deepseek": "deepseek:v4-pro",
     "local": "local:default",
@@ -59,16 +59,6 @@ def _profiles() -> dict[str, ModelProfile]:
         or "deepseek-v4-pro"
     )
     return {
-        "anthropic:default": ModelProfile(
-            id="anthropic:default",
-            provider="anthropic",
-            model_id="default",
-            display_name="Claude default",
-            api_ready=True,
-            resolved_model_id=os.getenv("CLAUDE_MODEL", "claude-sonnet-4-20250514"),
-            supports_reasoning=True,
-            endpoint="anthropic_messages",
-        ),
         "openai:gpt-5.5": ModelProfile(
             id="openai:gpt-5.5",
             provider="openai",
@@ -150,22 +140,6 @@ def _profiles() -> dict[str, ModelProfile]:
                 "backend-executed JSON bridge."
             ),
         ),
-        "local:claude-cli": ModelProfile(
-            id="local:claude-cli",
-            provider="local",
-            model_id="claude-cli",
-            display_name="Claude CLI (local subscription)",
-            api_ready=True,
-            resolved_model_id=os.getenv("CLAUDE_CLI_MODEL", "claude-config-default"),
-            supports_tools=True,
-            endpoint="chat_completions",
-            note=(
-                "Local-only backend. Uses the installed Claude Code CLI login "
-                "(subscription auth; Anthropic API-key variables are stripped "
-                "from the child process) and requests platform tools through "
-                "the same backend-executed JSON bridge as the OpenAI CLI."
-            ),
-        ),
         "local:kimi-cli": ModelProfile(
             id="local:kimi-cli",
             provider="local",
@@ -196,9 +170,6 @@ def normalize_model_profile_id(raw: str | None) -> str | None:
     if not value:
         return None
     aliases = {
-        "claude": "anthropic:default",
-        "anthropic": "anthropic:default",
-        "anthropic:claude": "anthropic:default",
         "openai": "openai:gpt-5.5",
         "gpt-5.5": "openai:gpt-5.5",
         "gpt-5.5-alias": "openai:gpt-5.5",
@@ -210,8 +181,6 @@ def normalize_model_profile_id(raw: str | None) -> str | None:
         "openai-cli": "local:openai-cli",
         "codex-cli": "local:openai-cli",
         "local:codex": "local:openai-cli",
-        "claude-cli": "local:claude-cli",
-        "local:claude": "local:claude-cli",
         "kimi-cli": "local:kimi-cli",
         "kimi-k3": "local:kimi-cli",
         "local:kimi": "local:kimi-cli",
@@ -222,8 +191,8 @@ def normalize_model_profile_id(raw: str | None) -> str | None:
 def resolve_model_profile(provider: str | None, requested: str | ModelProfile | None = None) -> ModelProfile:
     profiles = all_model_profiles()
     provider_key = str(provider or "").strip().lower()
-    if provider_key == "claude":
-        provider_key = "anthropic"
+    if excluded_product(provider_key, requested):
+        raise ValueError("Provider excluded under LICENSE Section 2(f)")
     if provider_key not in DEFAULT_MODEL_BY_PROVIDER:
         provider_key = DEFAULT_AI_PROVIDER
 

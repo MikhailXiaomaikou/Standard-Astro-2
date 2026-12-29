@@ -18,6 +18,7 @@ from starlette.requests import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.inference_router import InferenceError
+from app.ai.access_policy import excluded_product
 from app.ai.model_profiles import (
     DEFAULT_AI_PROVIDER,
     DEFAULT_MODEL_BY_PROVIDER,
@@ -362,6 +363,17 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(..., max_length=_CHAT_MAX_MESSAGES)
     context: dict | None = None  # optional context like current workspace files
 
+    @field_validator("context")
+    @classmethod
+    def _check_provider(cls, context):
+        if context and str(context.get("api_key") or "").strip().startswith("sk-ant-"):
+            raise HTTPException(403, "Unsupported API key")
+        if context and excluded_product(*(context.get(k) for k in (
+            "api_provider", "model_profile", "ai_model_profile", "model"
+        ))):
+            raise HTTPException(403, "Provider excluded under LICENSE Section 2(f)")
+        return context
+
     @field_validator("messages")
     @classmethod
     def _check_total_content_size(cls, v: list[ChatMessage]) -> list[ChatMessage]:
@@ -414,7 +426,7 @@ def _env_flag_enabled(name: str, *, default: bool = True) -> bool:
 def _server_deepseek_api_key() -> str:
     """Server-funded DeepSeek key for public/anonymous chat.
 
-    Anthropic/OpenAI remain BYOK. DeepSeek is the only supported hosted shared
+    OpenAI remains BYOK. DeepSeek is the only supported hosted shared
     provider, but it is disabled unless the operator explicitly opts in.
     """
 
@@ -446,8 +458,6 @@ def _provider_api_keys(context: dict | None, user: User | None) -> dict[str, str
     keys: dict[str, str] = {}
     if user and isinstance(user.api_keys, dict):
         keys.update({str(k): str(v) for k, v in user.api_keys.items() if v})
-    if user and user.anthropic_api_key and "anthropic" not in keys:
-        keys["anthropic"] = user.anthropic_api_key
     context_api_keys = (context or {}).get("api_keys")
     if isinstance(context_api_keys, dict):
         keys.update({str(k): str(v) for k, v in context_api_keys.items() if v})
@@ -455,28 +465,28 @@ def _provider_api_keys(context: dict | None, user: User | None) -> dict[str, str
     context_key = str((context or {}).get("api_key") or "").strip()
     context_provider = str((context or {}).get("api_provider") or "").strip().lower()
     if context_key:
-        if context_provider in {"anthropic", "openai", "deepseek", "local"}:
+        if context_provider in {"openai", "deepseek", "local"}:
             keys[context_provider] = context_key
-        elif context_key.startswith("sk-ant-"):
-            keys["anthropic"] = context_key
-        else:
+        elif not excluded_product(context_provider):
             # Legacy fallback: the generic api_key field was historically used
             # for the primary hosted backend. Treat untyped keys as OpenAI-style.
             keys.setdefault("openai", context_key)
+    keys = {k: v for k, v in keys.items()
+            if not excluded_product(k) and not v.strip().startswith("sk-ant-")}
     # A user-selected BYOK/local route must never fall back to the platform
     # DeepSeek key after their backend fails. Otherwise an invalid BYOK can
     # obtain quota-exempt, platform-funded inference through the router's
     # fallback chain. Retain user-owned cross-provider keys: those fallbacks
     # are still paid by the user.
     selected_uses_own_backend = (
-        context_provider in {"anthropic", "openai", "deepseek"}
+        context_provider in {"openai", "deepseek"}
         and bool(keys.get(context_provider))
     ) or (context_provider == "local" and _local_backend_configured())
     if "deepseek" not in keys and not selected_uses_own_backend:
         server_key = _server_deepseek_api_key()
         if server_key:
             keys["deepseek"] = server_key
-    # Anthropic/OpenAI never fall back to platform env keys: they remain BYOK.
+    # OpenAI remains BYOK.
     return keys
 
 
@@ -492,7 +502,7 @@ def _enforce_starter_daily_quota(
     Decision 2B (2026-07): self-service signups land on the "starter" tier
     (app/rate_limit.py TIER_LIMITS) so a fresh registration cannot burn the
     shared server DeepSeek key — the only platform-funded provider;
-    Anthropic/OpenAI stay BYOK (see _provider_api_keys). Only calls that
+    OpenAI stays BYOK (see _provider_api_keys). Only calls that
     would run on the platform key count against the cap:
 
     - The user's own DeepSeek key shadows the platform key entirely in
@@ -524,7 +534,7 @@ def _enforce_starter_daily_quota(
     own_key_providers = {
         provider
         for provider, key in provider_api_keys.items()
-        if provider in {"anthropic", "openai", "deepseek"}
+        if provider in {"openai", "deepseek"}
         and key
         and not (provider == "deepseek" and key == server_key)
     }
@@ -582,7 +592,7 @@ def _enforce_starter_daily_quota(
                 f"Daily limit reached: {subject} {limit} platform-funded "
                 f"chat messages per day, and you have used all {limit}. The "
                 "counter resets at midnight UTC. To keep working now, add your "
-                "own API key (Anthropic, OpenAI, or DeepSeek) under Settings "
+                "own API key (OpenAI or DeepSeek) under Settings "
                 "-> API Keys — messages that run on your own key do not count "
                 "against this limit."
             ),
@@ -592,7 +602,6 @@ def _enforce_starter_daily_quota(
 def _preferred_backend(context: dict | None) -> str | None:
     provider = str((context or {}).get("api_provider") or "").strip().lower()
     provider_to_backend = {
-        "anthropic": "claude",
         "openai": "openai",
         "deepseek": "deepseek",
         "local": "local",
@@ -602,7 +611,7 @@ def _preferred_backend(context: dict | None) -> str | None:
 
 def _preferred_model_profile(context: dict | None) -> ModelProfile | None:
     provider = str((context or {}).get("api_provider") or "").strip().lower()
-    if provider not in {"anthropic", "openai", "deepseek", "local"}:
+    if provider not in {"openai", "deepseek", "local"}:
         return None
     requested = (
         (context or {}).get("model_profile")
@@ -627,7 +636,6 @@ def _local_backend_configured() -> bool:
     return (
         _env_truthy("LOCAL_MODEL_ENABLED")
         or _subscription_cli_enabled("OPENAI_CLI_ENABLED")
-        or _subscription_cli_enabled("CLAUDE_CLI_ENABLED")
     )
 
 
@@ -886,15 +894,15 @@ async def chat_message_stream(
         preferred_backend = _preferred_backend(req.context)
         preferred_model_profile = _preferred_model_profile(req.context)
 
-        claude_messages: list[dict] = _normalize_messages(req.messages)
+        model_messages: list[dict] = _normalize_messages(req.messages)
 
         # G6.2 / G6.3: payload pre-flight.  The reviewer reported the chat
         # endpoint returning "payload likely rejected before the app server
         # handled it" — a symptom of the previous turn's giant tool_result
         # being forwarded verbatim into this request.  Trim oversized tool
         # result blocks (>30 KB each) down to a shape+size+preview summary
-        # so the LLM's context stays under Anthropic's 200 KB cap.
-        claude_messages = _trim_large_tool_results(claude_messages)
+        # so the LLM's context stays under the 200 KB cap.
+        model_messages = _trim_large_tool_results(model_messages)
 
         # G6.3 v2 (post-audit): earlier version hard-rejected the request at
         # 180 KB, which blocked legitimate long chats entirely.  New posture:
@@ -909,9 +917,9 @@ async def chat_message_stream(
             return sum(len(_json.dumps(m, default=str)) for m in msgs)
 
         trimmed_rounds = 0
-        while _payload_size(claude_messages) > CAP_BYTES and len(claude_messages) > KEEP_TAIL_MIN:
+        while _payload_size(model_messages) > CAP_BYTES and len(model_messages) > KEEP_TAIL_MIN:
             # Drop the oldest two messages (one turn: user + assistant)
-            claude_messages = claude_messages[2:]
+            model_messages = model_messages[2:]
             trimmed_rounds += 1
 
         if trimmed_rounds > 0:
@@ -919,7 +927,7 @@ async def chat_message_stream(
             # lost context rather than pretending the conversation started
             # fresh.  Role 'user' with a brief framing is accepted by both
             # Anthropic and OpenAI schemas.
-            claude_messages.insert(0, {
+            model_messages.insert(0, {
                 "role": "user",
                 "content": (
                     f"[SYSTEM NOTE — context pre-flight dropped {trimmed_rounds} "
@@ -933,7 +941,7 @@ async def chat_message_stream(
         # Final guard: if a SINGLE message is still over the cap (e.g.
         # user pasted a huge blob), there's nothing more we can safely
         # do — return the structured error only in this edge case.
-        total_bytes = _payload_size(claude_messages)
+        total_bytes = _payload_size(model_messages)
         if total_bytes > CAP_BYTES:
             yield (
                 "data: "
@@ -1123,7 +1131,7 @@ async def chat_message_stream(
                     asyncio.wait_for(
                         _run_orchestrated_chat(
                             runtime=runtime,
-                            messages=claude_messages,
+                            messages=model_messages,
                             provider_api_keys=provider_api_keys,
                             python_session_id=python_session_id,
                             preferred_backend=preferred_backend,
@@ -2309,7 +2317,7 @@ async def ai_backend_status(
 
     Response is shape:
       {
-        "configured_backends": ["anthropic", "openai"],
+        "configured_backends": ["openai"],
         "needs_setup": false,
       }
     We check (a) env vars set server-side and (b) any per-user keys the
@@ -2326,12 +2334,9 @@ async def ai_backend_status(
     # Also check user's stored keys if authenticated.
     if user is not None:
         try:
-            if getattr(user, "anthropic_api_key", None):
-                if "anthropic" not in configured:
-                    configured.append("anthropic")
             api_keys = getattr(user, "api_keys", None) or {}
             if isinstance(api_keys, dict):
-                for provider in ("anthropic", "openai", "deepseek"):
+                for provider in ("openai", "deepseek"):
                     if api_keys.get(provider) and provider not in configured:
                         configured.append(provider)
         except Exception:
@@ -2342,6 +2347,8 @@ async def ai_backend_status(
         if DEFAULT_AI_PROVIDER in configured
         else (configured[0] if configured else DEFAULT_AI_PROVIDER)
     )
+    if excluded_product(selected_provider, model_profile):
+        raise HTTPException(403, "Provider excluded under LICENSE Section 2(f)")
     selected_profile = resolve_model_profile(selected_provider, model_profile)
     profiles_by_id = all_model_profiles()
     default_models = {
@@ -2369,7 +2376,7 @@ async def chat_message(
 ):
     """Send a message to the AI research agent.
 
-    Uses Claude's native tool_use to call search/query/analysis tools,
+    Uses model tool calls to call search/query/analysis tools,
     inspect results, and automatically plan next steps — a true agentic loop.
     Falls back to single-turn with <actions> tags if tool_use is unavailable.
     """
@@ -2384,7 +2391,7 @@ async def chat_message(
     preferred_model_profile = _preferred_model_profile(req.context)
     workflow_budget = _workflow_budget_config(_infer_workflow_budget_mode(req))
 
-    claude_messages: list[dict] = _normalize_messages(req.messages)
+    model_messages: list[dict] = _normalize_messages(req.messages)
     chat_session_id = await _validated_current_session_id(req.context, user, db)
     runtime = await _build_runtime(req, user, db)
     from app.services.ai_tools import build_trusted_python_session_id
@@ -2403,7 +2410,7 @@ async def chat_message(
     try:
         response = await _run_orchestrated_chat(
             runtime=runtime,
-            messages=claude_messages,
+            messages=model_messages,
             provider_api_keys=provider_api_keys,
             python_session_id=python_session_id,
             preferred_backend=preferred_backend,

@@ -120,7 +120,7 @@ class LauncherIsolationTests(unittest.TestCase):
         ):
             env = launcher.build_environment(False)
         self.assertEqual(env.get("OPENAI_CLI_COMMAND"), "/installed/bin/codex")
-        self.assertEqual(env.get("CLAUDE_CLI_COMMAND"), "/installed/bin/claude")
+        self.assertNotIn("CLAUDE_CLI_COMMAND", env)
         self.assertNotIn("OPENAI_CLI_ENABLED", env)
         self.assertNotIn("CLAUDE_CLI_ENABLED", env)
 
@@ -143,7 +143,8 @@ class LauncherIsolationTests(unittest.TestCase):
         with patch.dict(os.environ, {"OPENAI_API_KEY": "old-key", "ANTHROPIC_API_KEY": "old-key"}):
             env = launcher.build_environment(False)
         self.assertEqual(env["OPENAI_CLI_ENABLED"], "1")
-        self.assertEqual(env["CLAUDE_CLI_ENABLED"], "1")
+        self.assertNotIn("CLAUDE_CLI_ENABLED", env)
+        self.assertNotIn("CLAUDE_CLI_COMMAND", env)
         self.assertNotIn("OPENAI_API_KEY", env)
         self.assertNotIn("ANTHROPIC_API_KEY", env)
 

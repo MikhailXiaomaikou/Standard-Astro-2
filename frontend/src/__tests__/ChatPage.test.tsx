@@ -5,7 +5,7 @@
  * and basic UI elements. All API calls and context providers are mocked.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BrowserRouter } from "react-router-dom";
 
 // ── Mock scrollIntoView (not available in jsdom) ──
@@ -93,27 +93,26 @@ vi.mock("../api/client", () => ({
   sendChatMessage: vi.fn(),
   executeChatAction: vi.fn(),
   getStoredApiKeys: vi.fn(() => ({})),
-  saveApiKey: vi.fn(() => Promise.resolve({ saved: true, masked_key: "sk-ant-...test" })),
+  saveApiKey: vi.fn(() => Promise.resolve({ saved: true, masked_key: "sk-openai-...test" })),
   writeStoredAiProvider: vi.fn(),
-  getPreferredAiProvider: vi.fn(() => "anthropic"),
-  getPreferredAiModelProfile: vi.fn(() => "anthropic:default"),
+  getPreferredAiProvider: vi.fn(() => "openai"),
+  getPreferredAiModelProfile: vi.fn(() => "openai:gpt-5.5"),
   DEFAULT_AI_PROVIDER: "deepseek",
   getAIBackendStatus: vi.fn(() => Promise.resolve({
     configured_backends: [],
     needs_setup: true,
     selected_model_status: {
-      id: "anthropic:default",
-      provider: "anthropic",
+      id: "openai:gpt-5.5",
+      provider: "openai",
       model_id: "default",
-      display_name: "Claude default",
+      display_name: "GPT-5.5",
       api_ready: true,
-      resolved_model_id: "claude-sonnet-4-20250514",
+      resolved_model_id: "gpt-5.4",
       supports_tools: true,
       supports_reasoning: true,
     },
   })),
   AI_MODEL_OPTIONS: {
-    anthropic: [{ id: "anthropic:default", label: "Claude default" }],
     openai: [{ id: "openai:gpt-5.5", label: "GPT-5.5" }],
     deepseek: [{ id: "deepseek:v4-pro", label: "DeepSeek V4 Pro" }],
   },
@@ -222,14 +221,14 @@ describe("ChatPage", () => {
     expect(sendChatMessage).not.toHaveBeenCalled();
     expect(input).toHaveValue("Wait for the server configuration");
     await waitFor(() => expect(getAIBackendStatus).toHaveBeenCalled());
-    resolveStatus({ configured_backends: ["anthropic"], needs_setup: false });
+    resolveStatus({ configured_backends: ["openai"], needs_setup: false });
     await waitFor(() => expect(document.querySelector(".btn-chat-send")).toBeEnabled());
     fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
     await waitFor(() => expect(sendChatMessage).toHaveBeenCalledTimes(1));
     expect(input).toHaveValue("");
   });
 
-  it.each(["anthropic", "local"])("allows Enter with backend-provided %s readiness and no browser key", async (backend) => {
+  it.each(["openai", "local"])("allows Enter with backend-provided %s readiness and no browser key", async (backend) => {
     vi.mocked(getStoredApiKeys).mockReturnValue({});
     vi.mocked(getAIBackendStatus).mockResolvedValue({ configured_backends: [backend], needs_setup: false });
     vi.mocked(sendChatMessage).mockResolvedValue({ reply: "Ready reply", actions: [] });
@@ -306,7 +305,7 @@ describe("ChatPage", () => {
     i18nState.lang = "zh";
     vi.mocked(getStoredApiKeys).mockReturnValue({});
     vi.mocked(getAIBackendStatus).mockResolvedValue({ configured_backends: ["local"], needs_setup: false });
-    vi.mocked(sendChatMessage).mockRejectedValueOnce(new Error("All configured AI backends failed: anthropic: timeout"));
+    vi.mocked(sendChatMessage).mockRejectedValueOnce(new Error("All configured AI backends failed: openai: timeout"));
     renderChatPage();
     const input = screen.getByRole("textbox", { name: "消息输入框" });
     fireEvent.change(input, { target: { value: "检查本轮证据" } });
@@ -340,7 +339,7 @@ describe("ChatPage", () => {
   });
 
   it("does not show legacy global chat history to a signed-in account", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     authState.user = {
       id: "user-b",
       username: "user-b",
@@ -408,7 +407,10 @@ describe("ChatPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "tasks.channel.create_here" }));
     fireEvent.change(screen.getByLabelText("tasks.name"), { target: { value: "Reviewed draft" } });
     fireEvent.change(screen.getByLabelText("tasks.workflow"), { target: { value: "h0_anchor_comparison" } });
-    fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+    // Flush the mocked session save and task creation before querying the new controls.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "tasks.create" }));
+    });
     expect(await screen.findByRole("button", { name: "tasks.start" })).toBeInTheDocument();
     expect(saveChatSession).toHaveBeenCalledWith([expect.objectContaining({ role: "user", content: savedTask.goal })], undefined);
     expect(taskApi.create).toHaveBeenCalledWith(expect.objectContaining({ chat_session_id: "task-session", goal: savedTask.goal, workflow: "h0_anchor_comparison" }));
@@ -416,7 +418,7 @@ describe("ChatPage", () => {
   });
 
   it.each([true, false])("restores a pending reply after refresh (validation metadata: %s)", async (hasMetadata) => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     authState.user = {
       id: "restore-user",
       username: "restore-user",
@@ -488,8 +490,8 @@ describe("ChatPage", () => {
     renderChatPage();
 
     expect(
-      screen.getByText(/Anthropic \(Claude\)/),
-    ).toBeInTheDocument();
+      screen.queryByText(/Anthropic \(Claude\)/),
+    ).not.toBeInTheDocument();
     expect(screen.getByText(/OpenAI \(GPT\)/)).toBeInTheDocument();
     expect(screen.getByText(/DeepSeek/)).toBeInTheDocument();
   });
@@ -508,12 +510,12 @@ describe("ChatPage", () => {
     renderChatPage();
 
     fireEvent.change(document.querySelector(".chat-apikey-input") as HTMLInputElement, {
-      target: { value: "sk-ant-secret-sentinel" },
+      target: { value: "sk-openai-secret-sentinel" },
     });
     fireEvent.click(screen.getByRole("button", { name: /Save & Start/i }));
 
     await waitFor(() => {
-      expect(saveApiKey).toHaveBeenCalledWith("anthropic", "sk-ant-secret-sentinel");
+      expect(saveApiKey).toHaveBeenCalledWith("openai", "sk-openai-secret-sentinel");
     });
     expect(sessionStorage.getItem("astro_api_keys")).toBeNull();
     expect(localStorage.getItem("astro_api_keys")).toBeNull();
@@ -559,21 +561,21 @@ describe("ChatPage", () => {
   // ── New chat / Import buttons ──
 
   it("shows new chat button", () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     renderChatPage();
 
     expect(screen.getByText("chat.new_chat")).toBeInTheDocument();
   });
 
   it("shows import button", () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     renderChatPage();
 
     expect(screen.getByText("chat.import")).toBeInTheDocument();
   });
 
   it("sends an immediate post-new-chat message with empty history and no session id", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     localStorage.setItem(
       "astro_chat_history:anon",
       JSON.stringify([
@@ -607,7 +609,7 @@ describe("ChatPage", () => {
   });
 
   it("sidebar new chat clears local session state immediately", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     localStorage.setItem(
       "astro_chat_history:anon",
       JSON.stringify([{ id: "old-u", role: "user", content: "old sidebar contamination" }]),
@@ -629,7 +631,7 @@ describe("ChatPage", () => {
   // ── Template cards ──
 
   it("renders template cards when key is configured and no messages", () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     renderChatPage();
 
     // Should show the research assistant prompt
@@ -647,7 +649,7 @@ describe("ChatPage", () => {
   });
 
   it("renders difficulty badges on template cards", () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     const { container } = renderChatPage();
 
     // Check that difficulty badges exist (6 templates = 6 badges)
@@ -658,7 +660,7 @@ describe("ChatPage", () => {
   // ── Message input ──
 
   it("renders message input textarea when key is configured", () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     renderChatPage();
 
     const textarea = document.querySelector("textarea.chat-input");
@@ -667,7 +669,7 @@ describe("ChatPage", () => {
   });
 
   it("renders send button (disabled when input is empty)", () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     renderChatPage();
 
     const sendBtn = document.querySelector(".btn-chat-send");
@@ -676,7 +678,7 @@ describe("ChatPage", () => {
   });
 
   it("shows chat hint text", () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     renderChatPage();
 
     // The hint is rendered with the i18n key
@@ -684,7 +686,7 @@ describe("ChatPage", () => {
   });
 
   it("persists streamed tool actions to localStorage before the turn finishes", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockImplementation(async (
       _messages,
       _context,
@@ -733,7 +735,7 @@ describe("ChatPage", () => {
   });
 
   it("does not drop a later streamed ADQL success when earlier final actions replay", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockImplementation(async (
       _messages,
       _context,
@@ -814,7 +816,7 @@ describe("ChatPage", () => {
   });
 
   it("shows a tool-grounded fallback when synthesis fails after streamed tools", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockImplementationOnce(async (
       _messages,
       _context,
@@ -850,7 +852,7 @@ describe("ChatPage", () => {
     // Regression: ChatPage used to substring-match the English
     // "Could not reach the backend server" text and rewrite real outages
     // into "payload too large — start a new chat (clears history)".
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     const outage = new Error(
       "Could not reach the backend server. Check whether the API service is up.",
     ) as Error & { error_class?: string };
@@ -870,7 +872,7 @@ describe("ChatPage", () => {
   });
 
   it("localizes the payload-too-large recovery button", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     const payloadTooLarge = new Error("Request payload too large") as Error & {
       error_class?: string;
     };
@@ -894,7 +896,7 @@ describe("ChatPage", () => {
   });
 
   it("does not expose provider internals when synthesis fails before tools stream", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockRejectedValueOnce(
       new Error("All configured AI backends failed: deepseek: upstream timeout"),
     );
@@ -912,7 +914,7 @@ describe("ChatPage", () => {
   });
 
   it("renders run_python stderr even when the tool succeeds", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "Done",
       actions: [{
@@ -939,7 +941,7 @@ describe("ChatPage", () => {
   });
 
   it("folds repeated run_python stderr warnings", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "Done",
       actions: [{
@@ -969,7 +971,7 @@ describe("ChatPage", () => {
   });
 
   it("does not render literal undefined in search_objects cards", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "Done",
       actions: [{
@@ -994,7 +996,7 @@ describe("ChatPage", () => {
   });
 
   it("labels synthetic run_python stdout as audit-only", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "I cannot cite that output.",
       actions: [{
@@ -1023,7 +1025,7 @@ describe("ChatPage", () => {
   });
 
   it("shows literature table measurements as fit-ready and renders line-fit results", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "Fit completed.",
       actions: [
@@ -1090,7 +1092,7 @@ describe("ChatPage", () => {
   });
 
   it("labels extraction/schema warnings as data warnings", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "Tables extracted.",
       actions: [{
@@ -1127,7 +1129,7 @@ describe("ChatPage", () => {
   });
 
   it("keeps physical range warnings labeled as sanity warnings", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "Done",
       actions: [{
@@ -1153,7 +1155,7 @@ describe("ChatPage", () => {
   });
 
   it("does not render literal undefined in object info cards", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "Done",
       actions: [{
@@ -1179,7 +1181,7 @@ describe("ChatPage", () => {
   });
 
   it("marks malformed run_python crash output as failed", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "The sandbox crashed.",
       actions: [{
@@ -1206,7 +1208,7 @@ describe("ChatPage", () => {
   });
 
   it("marks synthetic-declared sandbox crashes as failed", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "The sandbox failed.",
       actions: [{
@@ -1238,7 +1240,7 @@ describe("ChatPage", () => {
   });
 
   it("marks suppressed run_python fallback as empty", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "No citeable data was returned.",
       actions: [{
@@ -1267,7 +1269,7 @@ describe("ChatPage", () => {
   });
 
   it("surfaces provenance controls on auto-executed tool results", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "Gaia result ready.",
       actions: [{
@@ -1311,7 +1313,7 @@ describe("ChatPage", () => {
   });
 
   it("renders unavailable sources as maintenance rather than failed", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockResolvedValueOnce({
       reply: "SDSS is temporarily unavailable.",
       actions: [{
@@ -1344,7 +1346,7 @@ describe("ChatPage", () => {
   });
 
   it("shows attempted tool process before an honest abstention card", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     vi.mocked(sendChatMessage).mockImplementationOnce(async (
       _history,
       _context,
@@ -1400,7 +1402,7 @@ describe("ChatPage", () => {
   });
 
   it("shows signed-in user tools in the chat sidebar and prepares a run prompt", async () => {
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     authState.user = {
       id: "user-tools-owner",
       username: "tool-user",
@@ -1575,7 +1577,7 @@ describe("ChatPage saved evidence flows", () => {
     localStorage.clear();
     sessionStorage.clear();
     window.history.replaceState(null, "", "/chat");
-    vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
+    vi.mocked(getStoredApiKeys).mockReturnValue({ openai: "sk-openai-test" });
     authState.user = {
       id: "evidence-user",
       username: "evidence-user",
