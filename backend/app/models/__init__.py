@@ -12,6 +12,7 @@ from app.models.claim_audit_records import (
     Invitation,
     PrivacyPreference,
 )
+from app.models.galaxy_records import GalaxyExperiment, GalaxyProject
 from app.models.research_records import ProvenanceRecord, ResearchJob
 from app.models.task_records import (
     ResearchTask,
@@ -62,6 +63,8 @@ __all__ = [
     "PrivacyPreference",
     "ProvenanceRecord",
     "ResearchJob",
+    "GalaxyExperiment",
+    "GalaxyProject",
     "ResearchTask",
     "ResearchTaskPlan",
     "ResearchTaskStep",

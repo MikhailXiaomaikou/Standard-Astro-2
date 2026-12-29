@@ -2,8 +2,10 @@
 
 Standard Astro is a cosmology-only research alpha, so proposed changes must
 preserve the distinction between model suggestions and backend-verified
-evidence. Source code is licensed under Apache-2.0. Contributions use the
-Developer Certificate of Origin described in `docs/DCO.md`.
+evidence. Submit original code and documentation under [MITNC-1.1](LICENSE)
+and follow the [sign-off instructions](docs/DCO.md). Preserve the
+[Apache-2.0](LICENSES/Apache-2.0.txt) terms for inherited code and the
+applicable notices for third-party material.
 
 ## Before starting
 

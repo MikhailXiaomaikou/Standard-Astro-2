@@ -108,6 +108,11 @@ api.interceptors.response.use(
     if (!config || !COLD_START_STATUSES.has(status)) {
       return Promise.reject(error);
     }
+    // A failed SkyServer request does not mean the API is asleep. Retrying
+    // an experiment creation can duplicate a saved run after a lost response.
+    if (config.url?.startsWith("/api/galaxy/") && config.method === "post") {
+      return Promise.reject(error);
+    }
     // A reachable research endpoint can report a missing local program.
     // Retrying cannot configure it and must not label the whole backend offline.
     if (status === 503

@@ -44,9 +44,21 @@ def test_sqlite_alpha_task_schema_upgrade_preserves_history_and_constraints(tmp_
         assert {item["referred_table"] for item in inspector.get_foreign_keys("research_tasks")} >= {"users", "research_workspaces", "chat_sessions"}
         connection.exec_driver_sql("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
         connection.exec_driver_sql("INSERT INTO alembic_version VALUES ('0b21c5d6e7f8')")
+        with pytest.raises(RuntimeError, match="alembic upgrade head"):
+            upgrade_legacy_task_schema(connection)
+        galaxy_path = next(migrations.glob("0c32d6e7f809_*.py"))
+        spec = importlib.util.spec_from_file_location("galaxy_schema", galaxy_path)
+        galaxy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(galaxy)
+        with Operations.context(MigrationContext.configure(connection)):
+            galaxy.upgrade()
+        inspector = sa.inspect(connection)
+        assert inspector.get_foreign_keys("galaxy_projects")[0]["referred_table"] == "users"
+        assert inspector.get_foreign_keys("galaxy_experiments")[0]["referred_table"] == "galaxy_projects"
+        connection.exec_driver_sql("UPDATE alembic_version SET version_num='0c32d6e7f809'")
         assert upgrade_legacy_task_schema(connection) is False
         assert connection.exec_driver_sql("SELECT title FROM research_tasks").scalar_one() == "Saved study"
-        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0b21c5d6e7f8"
+        assert connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() == "0c32d6e7f809"
     engine.dispose()
     backups = list(tmp_path.glob("legacy.db.before-task-v2-*.bak"))
     assert len(backups) == 1
@@ -102,7 +114,7 @@ def test_versioned_head_with_missing_task_schema_is_rejected(tmp_path):
     engine = sa.create_engine(f"sqlite:///{tmp_path / 'incomplete-versioned.db'}")
     with engine.begin() as connection:
         connection.exec_driver_sql("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
-        connection.exec_driver_sql("INSERT INTO alembic_version VALUES ('0b21c5d6e7f8')")
+        connection.exec_driver_sql("INSERT INTO alembic_version VALUES ('0c32d6e7f809')")
         with pytest.raises(RuntimeError, match="Incomplete task schema"):
             upgrade_legacy_task_schema(connection)
     engine.dispose()

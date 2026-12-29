@@ -1556,6 +1556,10 @@ joblib==1.5.3 \
     # via
     #   -r requirements.txt
     #   scikit-learn
+kcorrect==5.1.9 \
+    --hash=sha256:6234e449d3b3088e3132d1193f8c7e7a544b73e241c07fbfbda2c08da80622e2 \
+    --hash=sha256:af00579d3ef4733fee76a56cbecd6dbdaa695c4245c56f03ea3b009215db9561
+    # via -r requirements.txt
 keyring==25.7.0 \
     --hash=sha256:be4a0b195f149690c166e850609a477c532ddbfbaed96a404d4e43f8d5e2689f \
     --hash=sha256:fe01bd85eb3f8fb3dd0405defdeac9a5b4f6f0439edbb3149577f244a2e8245b

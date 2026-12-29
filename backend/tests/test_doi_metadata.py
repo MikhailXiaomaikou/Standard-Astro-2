@@ -44,7 +44,15 @@ def test_citation_cff_parses_with_required_keys():
 
     assert data["cff-version"] == "1.2.0"
     assert data["title"] == "Standard Astro"
-    assert data["license"] == "Apache-2.0"
+    assert data["repository-code"] == "https://github.com/MikhailXiaomaikou/Standard-Astro-2"
+    # CFF 1.2.0 reserves the license field for SPDX-listed licenses.
+    assert "license" not in data
+    assert data["license-url"] == f"{data['repository-code']}/blob/main/LICENSE"
+    license_text = (citation_path.parent / "LICENSE").read_text(encoding="utf-8")
+    assert license_text.startswith(
+        "MIT + No Capture License (MITNC-1.1)\n"
+        "SPDX-License-Identifier: LicenseRef-MITNC-1.1\n"
+    )
     assert data["authors"], "authors must not be empty"
     # A fabricated DOI must never reappear through the citation file either.
     assert "doi" not in data

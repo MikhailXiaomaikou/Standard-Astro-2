@@ -43,6 +43,7 @@ from app.api.foundry_materialization import (
 from app.api.public_evidence import router as public_evidence_router
 from app.api.research_workspaces import router as research_workspaces_router
 from app.api.research_tasks import router as research_tasks_router
+from app.api.galaxy import router as galaxy_router
 from app.api.worker_control import router as worker_control_router
 from app.api.isochrones import router as isochrones_router
 from app.api.inference import router as inference_router
@@ -735,6 +736,7 @@ app.include_router(foundry_materialization_internal_router)
 app.include_router(public_evidence_router)
 app.include_router(research_workspaces_router)
 app.include_router(research_tasks_router)
+app.include_router(galaxy_router)
 app.include_router(worker_control_router)
 app.include_router(paper_router)
 app.include_router(privacy_router)

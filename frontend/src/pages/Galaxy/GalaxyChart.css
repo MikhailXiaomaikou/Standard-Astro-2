@@ -1,0 +1,60 @@
+.galaxy-chart {
+  margin: 0;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.galaxy-chart__plot { position: relative; border-radius: var(--radius-sm); cursor: crosshair; }
+.galaxy-chart__plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.galaxy-chart__plot svg { display: block; width: 100%; height: auto; font-family: var(--font-sans); }
+/* Change axes, paths and symbols together on resize, including reduced motion. */
+.galaxy-chart__plot svg, .galaxy-chart__plot svg * { transition-property: none; }
+.galaxy-chart__paper { fill: transparent; }
+.galaxy-chart__crosshair { color: #253eb6; }
+
+[data-theme="dark"] .galaxy-chart__plot svg { fill: #acbada; }
+[data-theme="dark"] .galaxy-chart__key { fill: #e6ecff; }
+[data-theme="dark"] .galaxy-chart__point { fill: #78a4ff; }
+[data-theme="dark"] .galaxy-chart__grid { stroke: #33415b; }
+[data-theme="dark"] .galaxy-chart__axis { stroke: #546382; }
+[data-theme="dark"] .galaxy-chart__median { fill: #ffbd5e; stroke: var(--surface); }
+[data-theme="dark"] .galaxy-chart__fit { stroke: #d0c1ff; }
+[data-theme="dark"] .galaxy-chart__halo { stroke: #171d38; }
+[data-theme="dark"] .galaxy-chart__crosshair { color: #c5d9ff; }
+
+.galaxy-chart__tip {
+  position: absolute;
+  z-index: 1;
+  max-width: 100%;
+  width: max-content;
+  overflow-wrap: anywhere;
+  background: #15203a;
+  color: #bfd0ed;
+  box-shadow: 0 5px 18px #1023542e, 0 0 0 1px #9eb0e036;
+  border-radius: 11px;
+  padding: 10px 14px 11px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+.galaxy-chart__tip strong {
+  display: block;
+  color: #fff;
+  font: 500 12px/1.6 var(--font-mono);
+  letter-spacing: -.02em;
+}
+.galaxy-chart__id, .galaxy-chart__readout { display: flex; gap: 14px; justify-content: space-between; }
+.galaxy-chart__id { align-items: center; padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid #b7cfff2e; }
+.galaxy-chart__id strong { font-size: 11px; }
+.galaxy-chart figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  color: var(--galaxy-muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+.galaxy-chart figcaption > span { flex: 1 1 180px; }
+.galaxy-chart figcaption .btn-secondary { gap: 6px; font-size: 12.5px; min-height: 36px; color: var(--text-2); }

@@ -316,6 +316,29 @@ describe("ChatPage", () => {
     expect(screen.queryByText(/All configured AI backends failed/)).not.toBeInTheDocument();
   });
 
+  it("opens an unsent study draft only for its owner and clears it on account change", async () => {
+    authState.user = { id: "owner-a", username: "a", email: "a@example.com", subscription_tier: "solo",
+      stripe_customer_id: null, display_name: null, avatar_url: null, google_linked: false };
+    const state = { galaxyOwner: "owner-a", galaxyPrompt: "Private study summary" };
+    window.history.replaceState({ usr: state }, "", "/chat");
+    localStorage.setItem("astro_chat_history:user:owner-a", JSON.stringify([
+      { id: "previous", role: "user", content: "Previous conversation" },
+    ]));
+    const view = renderChatPage();
+    const input = () => screen.getByRole("textbox", { name: "Message input" });
+    await waitFor(() => expect(input()).toHaveValue(state.galaxyPrompt));
+    expect(screen.queryByText("Previous conversation")).not.toBeInTheDocument();
+    expect(window.history.state.usr).toBeNull();
+    authState.user = { ...authState.user, id: "owner-b" };
+    view.rerender(<BrowserRouter><ChatPage /></BrowserRouter>);
+    await waitFor(() => expect(input()).toHaveValue(""));
+    view.unmount();
+    window.history.replaceState({ usr: state }, "", "/chat");
+    renderChatPage();
+    await waitFor(() => expect(input()).toHaveValue(""));
+    expect(sendChatMessage).not.toHaveBeenCalled();
+  });
+
   it("does not show legacy global chat history to a signed-in account", async () => {
     vi.mocked(getStoredApiKeys).mockReturnValue({ anthropic: "sk-ant-test" });
     authState.user = {
